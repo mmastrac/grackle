@@ -63,6 +63,7 @@ fn group_keys(row: &dyn filter::Row, spec: &str) -> Vec<GroupKey> {
         filter::Value::Bool(b) => vec![mk(SortKey::Str(b.to_string()), b.to_string())],
         filter::Value::Content(_)
         | filter::Value::Outline(_)
+        | filter::Value::Embedding(_)
         | filter::Value::Map(_)
         | filter::Value::Null => Vec::new(),
     }

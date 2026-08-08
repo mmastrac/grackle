@@ -130,13 +130,18 @@ impl Config {
 
     /// One computed field: a CEL expression over the row, whose return
     /// type the checker infers, the name is free, so a site computes whatever
-    /// column it likes. `whose` names the table for errors.
-    fn check_computed_field(&self, fname: &str, f: &Field, whose: &str) -> Result<()> {
+    /// column it likes. `whose` names the table for errors. Returns the
+    /// inferred type so the caller can gate where an embedding may live.
+    fn check_computed_field(
+        &self,
+        fname: &str,
+        f: &Field,
+        whose: &str,
+    ) -> Result<grackle_db::Type> {
         match f {
-            Field::Expr(src) => {
-                grackle_db::FieldExpr::infer(src, &self.field_expr_schema())
-                    .map_err(|e| anyhow::anyhow!("{whose}: field {fname:?}: {e}"))?;
-            }
+            Field::Expr(src) => grackle_db::FieldExpr::infer(src, &self.field_expr_schema())
+                .map(|e| e.returns())
+                .map_err(|e| anyhow::anyhow!("{whose}: field {fname:?}: {e}")),
             // A computed column is derived from the row; a bare literal renders
             // nothing, so it is a config mistake rather than a silent no-op.
             Field::Value(_) => {
@@ -145,7 +150,6 @@ impl Config {
                 );
             }
         }
-        Ok(())
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
@@ -231,9 +235,19 @@ impl Config {
                 }
             }
             for (fname, f) in &v.fields {
-                self.check_computed_field(fname, f, &format!("view {vname}"))?;
+                let ty = self.check_computed_field(fname, f, &format!("view {vname}"))?;
+                // The embed pass reads [schema.fields] only, so a view's
+                // embedding would never be embedded — refuse rather than
+                // silently not participate.
+                if ty == grackle_db::Type::Embedding {
+                    anyhow::bail!(
+                        "view {vname}: field {fname:?} is an embedding, and an \
+                         embedding is site-wide — declare it in [schema.fields]"
+                    );
+                }
             }
         }
+        let mut embeddings: Vec<&str> = Vec::new();
         for (fname, f) in &cfg.schema.fields {
             // `queryable` is a bool column, spelled as a predicate.
             if fname == "queryable" {
@@ -244,7 +258,22 @@ impl Config {
                     .map_err(|e| anyhow::anyhow!("[schema.fields]: queryable: {e}"))?;
                 continue;
             }
-            self.check_computed_field(fname, f, "[schema.fields]")?;
+            if self.check_computed_field(fname, f, "[schema.fields]")?
+                == grackle_db::Type::Embedding
+            {
+                embeddings.push(fname);
+            }
+        }
+        // One site, one embedding: `embedding_similarity` reads THE site
+        // embedding, so a second field would be dead weight wearing a
+        // declaration's clothes.
+        if embeddings.len() > 1 {
+            anyhow::bail!(
+                "[schema.fields]: {} embedding fields ({}) — a site embeds \
+                 each row once, keep one",
+                embeddings.len(),
+                embeddings.join(", ")
+            );
         }
         // archives
         {

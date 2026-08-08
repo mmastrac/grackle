@@ -1040,11 +1040,11 @@ impl I18nCfg {
     }
 }
 
-/// Field declarations + embeddings/search consumers.
+/// Field declarations + the search consumer. Embeddings are not a bag of
+/// their own: an embedding is a computed field (`[schema.fields] embedding =
+/// 'embed(…)'`), declared in the same language as every other column.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SchemaBag {
-    #[serde(default)]
-    pub embeddings: EmbeddingsSchema,
     #[serde(default)]
     pub search: SearchSchema,
     /// `[schema.fields]`: computed columns on every row, the document
@@ -1055,13 +1055,6 @@ pub struct SchemaBag {
     /// Typed field decls (`draft = { type = "bool" }`, ...), the rest of `[schema]`.
     #[serde(flatten)]
     pub decls: toml::Table,
-}
-
-/// Embed text template; `{body}` + row fields (lists join with `", "`).
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct EmbeddingsSchema {
-    #[serde(default)]
-    pub string: String,
 }
 
 /// Search index vs store fields; `body` is stripped text.

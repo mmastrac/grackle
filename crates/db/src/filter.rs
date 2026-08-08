@@ -42,6 +42,11 @@ pub enum Type {
     /// A heading tree from `outline(content, max)`. Internal to
     /// field expressions; the part layer turns it into `outline_entry` maps.
     Outline,
+    /// A row's declared embedding, from `embed(text)`. Internal to field
+    /// expressions and opaque: no operator or function accepts it, so the
+    /// only consumer is the engine's embed pass, which reads the text and
+    /// owns the text -> vector cache. The vector never enters the language.
+    Embedding,
     /// A CEL map literal (`{"a": 1}`). Keys are int/bool/string; values are
     /// whatever the language already types.
     Map,
@@ -68,6 +73,7 @@ impl fmt::Display for Type {
             Type::List => "list",
             Type::Content => "content",
             Type::Outline => "outline",
+            Type::Embedding => "embedding",
             Type::Map => "map",
             Type::Any => "any",
         })
@@ -382,6 +388,13 @@ fn html_to_blocks(html: &str) -> Vec<Block> {
     out
 }
 
+/// `i` advanced past the char starting there. The scanners below slice
+/// `html[i..]`, which panics off a char boundary, so every step through
+/// prose (which is UTF-8, not ASCII) must be a whole char.
+fn next_char(html: &str, i: usize) -> usize {
+    i + html[i..].chars().next().map_or(1, char::len_utf8)
+}
+
 fn collect_html_blocks(html: &str, out: &mut Vec<Block>) {
     let mut i = 0;
     let n = html.len();
@@ -395,7 +408,7 @@ fn collect_html_blocks(html: &str, out: &mut Vec<Block>) {
         if !html[i..].starts_with('<') {
             let start = i;
             while i < n && !html[i..].starts_with('<') {
-                i += 1;
+                i = next_char(html, i);
             }
             let text = html[start..i].trim();
             if !text.is_empty() {
@@ -412,7 +425,7 @@ fn collect_html_blocks(html: &str, out: &mut Vec<Block>) {
             continue;
         }
         let Some((tag, end)) = take_element(html, i) else {
-            i += 1;
+            i = next_char(html, i);
             continue;
         };
         let outer = html[i..end].to_string();
@@ -504,7 +517,7 @@ fn take_element(html: &str, start: usize) -> Option<(String, usize)> {
                 continue;
             }
         }
-        i += 1;
+        i = next_char(html, i);
     }
     Some((tag, html.len()))
 }
@@ -694,6 +707,11 @@ pub enum Value {
     List(Vec<Value>),
     Content(Content),
     Outline(Vec<OutlineNode>),
+    /// The declared text of a row's embedding, wrapped by `embed()`. The
+    /// text, not the vector: it is the cache identity the embed pass hashes,
+    /// and keeping the wrapper opaque is what stops an expression from
+    /// observing whether the vector behind it is fresh or stale.
+    Embedding(String),
     /// CEL map: key/value pairs in literal order. Keys are int/bool/string.
     Map(Vec<(Value, Value)>),
     Null,
@@ -729,6 +747,7 @@ impl Value {
             Value::List(_) => "a list",
             Value::Content(_) => "content",
             Value::Outline(_) => "an outline",
+            Value::Embedding(_) => "an embedding",
             Value::Map(_) => "a map",
             Value::Null => "null",
         }
@@ -783,7 +802,7 @@ impl Value {
             Value::Double(d) => *d != 0.0,
             Value::Str(s) => !s.is_empty(),
             Value::List(v) => !v.is_empty(),
-            Value::Content(_) | Value::Outline(_) | Value::Map(_) => false,
+            Value::Content(_) | Value::Outline(_) | Value::Embedding(_) | Value::Map(_) => false,
             Value::Null => false,
         }
     }
@@ -1041,6 +1060,35 @@ fn eval_relative(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     })
 }
 
+/// Wrap the evaluated text as the row's embedding declaration. Null when
+/// the text is (a row with nothing to say embeds as nothing); the model
+/// never runs here — the embed pass hashes the text and owns the cache.
+fn eval_embed(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
+    str_arg(args).map_or(Value::Null, |s| Value::Embedding(s.to_string()))
+}
+
+/// String elements of a list, `", "`-joined; non-strings skip. The list
+/// spelling of "say it as text", `keywords = 'join(tags)'`.
+fn eval_join(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
+    match args.first() {
+        Some(v @ Value::List(_)) => Value::Str(v.as_str_list().join(", ")),
+        _ => Value::Null,
+    }
+}
+
+/// Content as a plain string: text passes through, HTML strips tags,
+/// markdown renders then strips. The Content -> Str bridge `as_text`
+/// (Content -> Content) deliberately is not.
+fn eval_plain(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
+    content_arg(args)
+        .and_then(|c| c.as_text())
+        .and_then(|c| match c.body {
+            ContentBody::Text(s) => Some(Value::Str(s)),
+            _ => None,
+        })
+        .unwrap_or(Value::Null)
+}
+
 fn eval_truncate_blocks(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     content_int_arg(args)
         .and_then(|(c, n)| c.truncate_blocks(n.max(0) as usize))
@@ -1187,6 +1235,7 @@ fn value_to_json_value(v: &Value) -> serde_json::Value {
             "truncated": c.truncated,
         }),
         Value::Outline(_) => J::String("<outline>".into()),
+        Value::Embedding(_) => J::String("<embedding>".into()),
         Value::Null => J::Null,
     }
 }
@@ -1376,6 +1425,12 @@ const FUNCS: &[Func] = &[
         eval_as_markdown,
     ),
     Func::simple("as_text", &[Type::Content], Type::Content, eval_as_text),
+    Func::simple("plain", &[Type::Content], Type::Str, eval_plain),
+    Func::simple("join", &[Type::List], Type::Str, eval_join),
+    // The embedding declaration: what text this row embeds as. The value is
+    // opaque (no operator takes an embedding), so the expression can shape
+    // the text and nothing else.
+    Func::simple("embed", &[Type::Str], Type::Embedding, eval_embed),
     Func::simple("word_count", &[Type::Content], Type::Int, eval_word_count),
     Func::simple("links", &[Type::Content], Type::List, eval_links),
     Func::simple("images", &[Type::Content], Type::List, eval_images),
@@ -2353,8 +2408,9 @@ fn parse_field_operand(p: &mut Parser) -> Result<Operand> {
     p.parse_arith()
 }
 
-/// Schema for `fields.NAME` expressions: binds `content`. Row fields come
-/// from the site's `[schema]` (via `Config::field_expr_schema`).
+/// Schema for `fields.NAME` expressions: binds `content`. The built-in row
+/// columns and the site's `[schema]` fields join it via
+/// `Config::field_expr_schema`.
 pub fn field_schema() -> Schema {
     let mut s = Schema::new();
     s.insert("content", Type::Content);
@@ -2459,10 +2515,17 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
             let (l, r) = (operand_value(a, row, ctx), operand_value(b, row, ctx));
             // String `+` concatenates (checked at parse time). A Null side
             // reads as empty rather than poisoning the whole expression:
-            // `date + "T00:00:00+00:00"` on an undated row is guarded by a
-            // conditional, and a bare concat should still say something.
-            if let (Value::Str(x), Value::Str(y)) = (&l, &r) {
-                return Value::Str(format!("{x}{y}"));
+            // `"title: " + title` on an untitled row still says "title: ",
+            // the same "an absent field says nothing" the text sinks have.
+            // Null + Null stays Null — that is numeric absence (an unrankable
+            // score), and a chain of concats hits a Str side first anyway.
+            if matches!(op, ArithOp::Add) {
+                match (&l, &r) {
+                    (Value::Str(x), Value::Str(y)) => return Value::Str(format!("{x}{y}")),
+                    (Value::Str(x), Value::Null) => return Value::Str(x.clone()),
+                    (Value::Null, Value::Str(y)) => return Value::Str(y.clone()),
+                    _ => {}
+                }
             }
             match (l.as_f64(), r.as_f64()) {
                 (Some(x), Some(y)) => Value::Double(op.apply(x, y)),
@@ -2893,6 +2956,16 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("needs numbers"), "{e}");
+    }
+
+    /// A Null side of string `+` reads as empty instead of poisoning the
+    /// chain: `"title: " + title` on an untitled row still says "title: ".
+    #[test]
+    fn a_null_side_of_concat_says_nothing() {
+        let t = Text::parse(r#""title: " + description"#, &schema()).unwrap();
+        assert_eq!(t.eval(&TestRow::default()), "title: ");
+        let t = Text::parse(r#"description + "!""#, &schema()).unwrap();
+        assert_eq!(t.eval(&TestRow::default()), "!");
     }
 
     /// `relative` recovers the root-relative path of an absolute URL, the
@@ -3465,6 +3538,81 @@ mod tests {
             }),
             Value::Str("from-body.png".into())
         );
+    }
+
+    /// The embedding declaration: `embed()` wraps the evaluated text,
+    /// `join` says a list as text, `plain` says content as text, and a Null
+    /// side of `+` reads as empty — so an untitled, untagged row still
+    /// embeds rather than silently dropping out of similarity.
+    #[test]
+    fn an_embedding_field_wraps_its_declared_text() {
+        let mut s = field_schema();
+        s.insert("title", Type::Str);
+        s.insert("tags", Type::List);
+        let expr = FieldExpr::infer(
+            r#"embed("title: " + title + " tags: " + join(tags) + " body: " + plain(content))"#,
+            &s,
+        )
+        .unwrap();
+        assert_eq!(expr.returns(), Type::Embedding);
+        struct R {
+            title: Value,
+            tags: Value,
+        }
+        impl Row for R {
+            fn field(&self, name: &str) -> Value {
+                match name {
+                    "title" => self.title.clone(),
+                    "tags" => self.tags.clone(),
+                    "content" => Value::Content(Content::markdown("hello")),
+                    _ => Value::Null,
+                }
+            }
+        }
+        let full = R {
+            title: Value::Str("T".into()),
+            tags: Value::str_list(vec!["a".into(), "b".into()]),
+        };
+        assert_eq!(
+            expr.eval(&full),
+            Value::Embedding("title: T tags: a, b body: hello".into())
+        );
+        let bare = R {
+            title: Value::Null,
+            tags: Value::Null,
+        };
+        assert_eq!(
+            expr.eval(&bare),
+            Value::Embedding("title:  tags:  body: hello".into())
+        );
+    }
+
+    /// Opaque means opaque: no operator takes an embedding, and a text sink
+    /// refuses one — the embed pass is the only consumer.
+    #[test]
+    fn an_embedding_is_accepted_nowhere() {
+        let mut s = field_schema();
+        s.insert("title", Type::Str);
+        let e = FieldExpr::infer(r#"embed(title) + "x""#, &s)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("is embedding"), "{e}");
+        let e = Text::parse("embed(title)", &s).unwrap_err().to_string();
+        assert!(e.contains("must be a string"), "{e}");
+        let e = FieldExpr::infer("embed(embed(title))", &s)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("is string, but"), "{e}");
+    }
+
+    /// `plain` walks real prose, which is UTF-8: a multi-byte char must not
+    /// break the block scanner's stride (pinned: this panicked once).
+    #[test]
+    fn plain_survives_multibyte_prose() {
+        let t = Text::parse(r#"plain(markdown("a — b, *c*"))"#, &Schema::new())
+            .unwrap()
+            .eval(&Empty);
+        assert_eq!(t, "a — b, c");
     }
 
     #[test]

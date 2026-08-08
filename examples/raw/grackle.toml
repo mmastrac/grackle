@@ -60,9 +60,11 @@ locale = { type = "string" }
 [schema.fields]
 hero = 'cover ? cover : image ? image : images(content)[0]'
 outline = 'toc ? outline(content, 3) : outline(content, 0)'
-
-[schema.embeddings]
-string = "title: {title} tags: {tags} body: {body}"
+# What each row embeds as, for `embedding_similarity` ranking: a computed
+# field whose `embed()` wrapper marks the text; the engine's embed pass
+# owns the text -> vector cache behind it. `plain(content)` is the body
+# stripped to text; `join(tags)` says a list as text.
+embedding = 'embed("title: " + title + " tags: " + join(tags) + " body: " + plain(content))'
 
 [schema.search]
 index = ["title", "tags", "body"]

@@ -561,8 +561,16 @@ impl Config {
         s
     }
 
+    /// Schema for computed-field expressions: `content`, the built-in row
+    /// columns (`title`, `url`, `path`, …), and the `[schema]`-declared
+    /// fields. The built-ins are here because an embedding field reads
+    /// `title` like the old embed template did; evaluation always answered
+    /// them (the bind falls through to the row), only the checker gated.
     pub fn field_expr_schema(&self) -> grackle_db::filter::Schema {
-        let mut s = grackle_db::field_schema();
+        let mut s = grackle_model::row_schema();
+        for (k, t) in grackle_db::field_schema() {
+            s.insert(k, t);
+        }
         for (k, t) in self.config_declared_schema() {
             s.insert(k, t);
         }
@@ -892,35 +900,47 @@ impl Config {
         crate::load::select_path(&rendered, &coords).ok()
     }
 
-    pub fn embedding_text(&self, p: &grackle_model::Row, body: &str) -> Result<String> {
-        let tmpl = &self.schema.embeddings.string;
-        if tmpl.is_empty() {
-            return Ok(String::new());
-        }
-        grackle_db::template::render(tmpl, |tok| {
-            Some(match tok {
-                "body" => body.trim().to_string(),
-                "title" => p.title.clone().unwrap_or_default(),
-                other => match grackle_db::filter::Row::field(p, other) {
-                    grackle_db::Value::List(v) => v
-                        .into_iter()
-                        .filter_map(|x| match x {
-                            grackle_db::Value::Str(s) => Some(s),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    grackle_db::Value::Str(s) => s,
-                    grackle_db::Value::Int(n) => n.to_string(),
-                    grackle_db::Value::Bool(b) => b.to_string(),
-                    grackle_db::Value::Double(d) => d.to_string(),
-                    grackle_db::Value::Content(_)
-                    | grackle_db::Value::Outline(_)
-                    | grackle_db::Value::Map(_)
-                    | grackle_db::Value::Null => String::new(),
-                },
-            })
+    /// The site's embedding declaration: the one `[schema.fields]` entry
+    /// whose expression is embedding-typed, compiled. `None` when the site
+    /// declares no embedding, and nothing embeds. Validation holds the count
+    /// to at most one — `embedding_similarity` reads *the* site embedding,
+    /// so a second field would be silently dead.
+    pub fn embedding_field(&self) -> Option<(String, grackle_db::FieldExpr)> {
+        let schema = self.field_expr_schema();
+        self.schema.fields.iter().find_map(|(name, f)| {
+            let expr = grackle_db::FieldExpr::infer(f.as_expr()?, &schema).ok()?;
+            (expr.returns() == grackle_db::Type::Embedding).then(|| (name.clone(), expr))
         })
+    }
+
+    /// The text a row embeds as: the embedding field evaluated with
+    /// `content` bound to the raw body as markdown. Empty when the site
+    /// declares no embedding field or the expression says nothing for this
+    /// row; either way the row simply has no vector.
+    pub fn embedding_text(&self, p: &grackle_model::Row, body: &str) -> Result<String> {
+        let Some((_, expr)) = self.embedding_field() else {
+            return Ok(String::new());
+        };
+        struct Bind<'a> {
+            row: &'a grackle_model::Row,
+            content: grackle_db::Content,
+        }
+        impl grackle_db::Row for Bind<'_> {
+            fn field(&self, name: &str) -> grackle_db::Value {
+                match name {
+                    "content" => grackle_db::Value::Content(self.content.clone()),
+                    other => grackle_db::Row::field(self.row, other),
+                }
+            }
+        }
+        let bind = Bind {
+            row: p,
+            content: grackle_db::Content::markdown(body.trim()),
+        };
+        match expr.eval(&bind) {
+            grackle_db::Value::Embedding(text) => Ok(text),
+            _ => Ok(String::new()),
+        }
     }
 
     pub fn search_streams(&self, p: &grackle_model::Row, body: &str) -> Vec<(u32, String)> {

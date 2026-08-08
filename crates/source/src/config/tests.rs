@@ -119,6 +119,34 @@ fn a_schema_field_literal_is_a_load_error() {
     assert!(e.contains("must be an expression"), "{e}");
 }
 
+/// An embedding is a computed field, found by its type, not a blessed name.
+#[test]
+fn the_embedding_field_is_found_by_type() {
+    let c = cfg("[schema.fields]\nvec = 'embed(\"t: \" + title)'\n");
+    let (name, _) = c.embedding_field().expect("declared an embedding");
+    assert_eq!(name, "vec");
+    assert!(cfg("").embedding_field().is_none(), "none declared");
+}
+
+/// One site, one embedding: `embedding_similarity` reads THE site embedding,
+/// so a second field would be silently dead. The error names both.
+#[test]
+fn two_embedding_fields_are_a_load_error() {
+    let e = cfg_err("[schema.fields]\na = 'embed(title)'\nb = 'embed(title)'\n");
+    assert!(e.contains("2 embedding fields"), "{e}");
+    assert!(e.contains("a, b"), "{e}");
+}
+
+/// The embed pass reads `[schema.fields]` only; a view's embedding would
+/// never be embedded, so it refuses rather than silently not participate.
+#[test]
+fn a_view_embedding_field_is_a_load_error() {
+    let e =
+        cfg_err("[views.recent]\nfrom = \"blog\"\n[views.recent.fields]\nvec = 'embed(title)'\n");
+    assert!(e.contains("site-wide"), "{e}");
+    assert!(e.contains("[schema.fields]"), "{e}");
+}
+
 #[test]
 fn single_filter_is_not_parenthesised() {
     let c = cfg("[views.published]\nfrom = \"blog\"\nwhere = \"!draft\"\n");

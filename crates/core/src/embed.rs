@@ -1,9 +1,10 @@
 //! Embeddings to related posts.
 //!
-//! Each post embeds as `[schema.embeddings].string` over the row (plus
-//! `{body}`). Vectors cache by content hash; stale-while-revalidate keeps
-//! serving until the background pass re-embeds. Similarity is brute-force
-//! cosine.
+//! Each post embeds as the site's embedding field — the `[schema.fields]`
+//! entry whose expression is `embed(…)` — evaluated over the row with
+//! `content` bound to the raw body. Vectors cache by content hash;
+//! stale-while-revalidate keeps serving until the background pass re-embeds.
+//! Similarity is brute-force cosine.
 //!
 //! [`RankPolicy`] is for `grackle query similar` only. Site ranking is the
 //! relation engine's `embedding_similarity` score function.
@@ -47,7 +48,7 @@ pub fn cache_key(p: &crate::model::Row) -> String {
     p.rel.to_string_lossy().to_string()
 }
 
-/// The text a post embeds as, `[schema.embeddings].string` over the row.
+/// The text a post embeds as: the embedding field's declared text.
 pub fn text_of(cfg: &Config, p: &crate::model::Row, body: &str) -> Result<String> {
     cfg.embedding_text(p, body)
 }
@@ -321,8 +322,9 @@ mod tests {
             "extends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
              [[collections]]\nname=\"posts\"\nsource=\"_posts\"\n\
              [[collections.rules]]\nmatch=\"**\"\nroute=\"/{slug}/\"\n\
-             [schema.embeddings]\n\
-             string = \"title: {title} tags: {tags} body: {body}\"\n",
+             [schema]\ntags = { type = \"list\" }\n\
+             [schema.fields]\n\
+             embedding = 'embed(\"title: \" + title + \" tags: \" + join(tags) + \" body: \" + plain(content))'\n",
         )
         .unwrap()
     }
