@@ -131,8 +131,10 @@ Everything here is specced somewhere and owned by nobody. *(all from doc prose)*
 - [ ] **Authored `.rewrite.toml` rules** — the full rule table with selectors and
       wrapping. Stage A shipped the narrow HTML-source-link rewrite; the general
       form waits for a second consumer. (§6d)
-- [ ] **Parenthesised expressions in rank** — `(a + b) > c` is valid CEL but
-      unsupported; the error suggests lifting it into a rank term. **Not q13**
+- [x] **Parenthesised expressions in rank** — `(a + b) > c` parses now: a
+      leading `(` tries the operand shape first and falls back to the boolean
+      group. `/` and `%` arrived in the same pass, and Text/Rank share the
+      field-operand grammar (nested conditionals everywhere). **Not q13**
       (that is embedding model pinning) — this carries no number. (§6g)
 - [ ] **Embedded views follow their embedding page's locale** — specced,
       pending. (§6f, §5h)

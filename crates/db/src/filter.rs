@@ -876,15 +876,18 @@ impl Lit {
     }
 }
 
-/// The arithmetic operators, for `rank` expressions. Division
-/// is deliberately absent: no ranking formula the design records needs it,
-/// and leaving it out keeps "can this divide by zero" from ever being a
-/// question a config can raise.
+/// The arithmetic operators, for `rank` expressions. Division was once
+/// left out so "can this divide by zero" could never be a config's
+/// question — but the language already had the answer: a zero divisor is
+/// a missing input, and a missing input is Null (the pair goes unranked,
+/// the text says nothing). CEL has `/` and `%`; now so does this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArithOp {
     Add,
     Sub,
     Mul,
+    Div,
+    Rem,
 }
 
 impl ArithOp {
@@ -893,13 +896,32 @@ impl ArithOp {
             ArithOp::Add => a + b,
             ArithOp::Sub => a - b,
             ArithOp::Mul => a * b,
+            ArithOp::Div => a / b,
+            ArithOp::Rem => a % b,
         }
     }
+
+    /// Integer arithmetic when both sides are Int, `None` on overflow or a
+    /// zero divisor — the missing-input Null, not a panic. Division is
+    /// absent on purpose: `3 / 2` is 1.5 here, not CEL's truncating 1,
+    /// because a config ratio (`score / 100`) means the fraction.
+    fn apply_int(self, a: i64, b: i64) -> Option<i64> {
+        match self {
+            ArithOp::Add => a.checked_add(b),
+            ArithOp::Sub => a.checked_sub(b),
+            ArithOp::Mul => a.checked_mul(b),
+            ArithOp::Div => None,
+            ArithOp::Rem => a.checked_rem(b),
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             ArithOp::Add => "+",
             ArithOp::Sub => "-",
             ArithOp::Mul => "*",
+            ArithOp::Div => "/",
+            ArithOp::Rem => "%",
         }
     }
 }
@@ -1478,6 +1500,8 @@ enum Tok {
     Star,
     Plus,
     Minus,
+    Slash,
+    Percent,
     Bang,
     And,
     Or,
@@ -1503,7 +1527,7 @@ fn lex(src: &str) -> Result<Vec<Tok>> {
         match c {
             c if c.is_whitespace() => i += 1,
             // Single-character punctuation tokens, one per char.
-            '(' | ')' | '{' | '}' | '[' | ']' | ',' | '?' | ':' | '*' | '+' => {
+            '(' | ')' | '{' | '}' | '[' | ']' | ',' | '?' | ':' | '*' | '+' | '/' | '%' => {
                 out.push(match c {
                     '(' => Tok::LParen,
                     ')' => Tok::RParen,
@@ -1515,6 +1539,8 @@ fn lex(src: &str) -> Result<Vec<Tok>> {
                     '?' => Tok::Question,
                     ':' => Tok::Colon,
                     '*' => Tok::Star,
+                    '/' => Tok::Slash,
+                    '%' => Tok::Percent,
                     _ => Tok::Plus,
                 });
                 i += 1;
@@ -1673,24 +1699,34 @@ impl Parser {
     }
 
     fn parse_primary(&mut self) -> Result<Expr> {
-        // A boolean group: `(draft || hidden)`. Distinct from a parenthesized
-        // *arithmetic* operand `(a + b)`, which parse_atom handles, the two
-        // never collide because this branch only fires at the boolean level.
+        // A leading `(` is ambiguous: a boolean group (`(draft || hidden)`)
+        // or a parenthesised arithmetic operand under a comparison
+        // (`(a + b) > c`). Try the operand shape first — it only stands when
+        // a comparison follows the group, so `(draft)` alone still lands in
+        // the boolean branch below.
+        if matches!(self.peek(), Some(Tok::LParen)) {
+            let start = self.pos;
+            if let Ok(left) = self.parse_arith() {
+                match self.peek().cloned() {
+                    Some(Tok::Cmp(op)) => {
+                        self.pos += 1;
+                        let right = self.parse_arith()?;
+                        return Ok(Expr::Cmp(left, op, right));
+                    }
+                    Some(Tok::In) => {
+                        self.pos += 1;
+                        let right = self.parse_atom()?;
+                        return Ok(Expr::In(left, right));
+                    }
+                    _ => {}
+                }
+            }
+            self.pos = start;
+        }
         if self.eat(&Tok::LParen) {
             let e = self.parse_or()?;
             if !self.eat(&Tok::RParen) {
                 bail!("expected `)`");
-            }
-            // A leading `(` is a boolean group; a parenthesised *arithmetic*
-            // operand on the left of a comparison (`(a + b) > c`) is valid CEL
-            // this evaluator does not parse yet, name the shape rather than
-            // let it fall through to a misleading "trailing tokens".
-            if matches!(self.peek(), Some(Tok::Cmp(_)) | Some(Tok::In)) {
-                bail!(
-                    "a parenthesised expression on the left of a comparison is \
-                     valid CEL but not supported yet — lift it into a field or \
-                     a rank term"
-                );
             }
             return Ok(e);
         }
@@ -1738,9 +1774,10 @@ impl Parser {
         }
     }
 
-    /// Arithmetic, lowest precedence first: `+`/`-`, then `*`, then unary
-    /// minus, then an atom. Present for `rank`; a boolean filter reaches
-    /// it too, so `year >= 2020` runs `2020` through here as a bare atom.
+    /// Arithmetic, lowest precedence first: `+`/`-`, then `*`/`/`/`%`, then
+    /// unary minus, then an atom. Present for `rank`; a boolean filter
+    /// reaches it too, so `year >= 2020` runs `2020` through here as a bare
+    /// atom.
     fn parse_arith(&mut self) -> Result<Operand> {
         let mut lhs = self.parse_mul()?;
         loop {
@@ -1758,9 +1795,16 @@ impl Parser {
 
     fn parse_mul(&mut self) -> Result<Operand> {
         let mut lhs = self.parse_neg()?;
-        while self.eat(&Tok::Star) {
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Star) => ArithOp::Mul,
+                Some(Tok::Slash) => ArithOp::Div,
+                Some(Tok::Percent) => ArithOp::Rem,
+                _ => break,
+            };
+            self.pos += 1;
             let rhs = self.parse_neg()?;
-            lhs = Operand::Arith(Box::new(lhs), ArithOp::Mul, Box::new(rhs));
+            lhs = Operand::Arith(Box::new(lhs), op, Box::new(rhs));
         }
         Ok(lhs)
     }
@@ -2007,11 +2051,16 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
                     bail!("`{side}` is {t}, but `{}` needs numbers", op.as_str());
                 }
             }
-            Ok(if at == Type::Double || bt == Type::Double {
-                Type::Double
-            } else {
-                Type::Int
-            })
+            // Division is always Double — `3 / 2` means 1.5 in a config,
+            // not CEL's truncating 1. The others keep Int when both sides
+            // are Int.
+            Ok(
+                if *op == ArithOp::Div || at == Type::Double || bt == Type::Double {
+                    Type::Double
+                } else {
+                    Type::Int
+                },
+            )
         }
         Operand::Map(entries) => {
             let mut seen_keys = Vec::new();
@@ -2054,6 +2103,9 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
             match (tt, et) {
                 (Type::Any, t) | (t, Type::Any) => Ok(t),
                 (a, b) if a == b => Ok(tt),
+                // Int and Double mix here as they do in arithmetic and
+                // comparison: `x ? 1 : 0.5` is a number either way.
+                (a, b) if a.is_numeric() && b.is_numeric() => Ok(Type::Double),
                 _ => bail!(
                     "conditional branches must match, but `{then}` is {tt} and `{otherwise}` is {et}"
                 ),
@@ -2184,7 +2236,9 @@ impl Rank {
             bail!("a rank expression cannot be empty");
         }
         let mut p = Parser { toks, pos: 0 };
-        let op = p.parse_arith()?;
+        // The field-operand grammar, so a conditional ranks too:
+        // `year > 2020 ? 1.0 : 0.5` is a score with a fact in it.
+        let op = parse_field_operand(&mut p)?;
         if p.pos != p.toks.len() {
             bail!("trailing tokens after a complete expression");
         }
@@ -2214,10 +2268,13 @@ impl Rank {
 /// string rather than a yes/no or a score. `[html.head.meta]` is why this
 /// exists.
 ///
-/// Two shapes:
+/// The grammar is [`FieldExpr`]'s — one string-typed field operand, so a
+/// conditional nests on its else branch exactly as it does in a computed
+/// field:
 ///
 /// ```text
 /// noindex ? "noindex,follow" : ""     # CEL conditional
+/// date ? "article" : page ? "page" : "website"
 /// description                         # bare operand
 /// ```
 ///
@@ -2228,10 +2285,7 @@ impl Rank {
 /// An empty result means absent: an empty meta value emits no tag.
 #[derive(Debug, Clone)]
 pub struct Text {
-    cond: Option<Expr>,
-    then: Operand,
-    /// `None` for the bare-operand form, where `then` is the whole answer.
-    otherwise: Option<Operand>,
+    op: Operand,
 }
 
 impl Text {
@@ -2240,70 +2294,22 @@ impl Text {
         if toks.is_empty() {
             bail!("a text expression cannot be empty");
         }
-        // Try the conditional first: its condition is a full boolean
-        // expression, so it has to be parsed as one before we know which
-        // shape this is.
-        let mut p = Parser {
-            toks: toks.clone(),
-            pos: 0,
-        };
-        if let Ok(cond) = p.parse_or() {
-            if matches!(p.toks.get(p.pos), Some(Tok::Question)) {
-                p.pos += 1;
-                let then = p.parse_arith()?;
-                if !matches!(p.toks.get(p.pos), Some(Tok::Colon)) {
-                    bail!("a conditional needs `:` — `cond ? \"a\" : \"b\"`");
-                }
-                p.pos += 1;
-                let otherwise = p.parse_arith()?;
-                if p.pos != p.toks.len() {
-                    bail!("trailing tokens after a complete expression");
-                }
-                check(&cond, schema)?;
-                for op in [&then, &otherwise] {
-                    let t = operand_type(op, schema)?;
-                    if t != Type::Str && t != Type::Any {
-                        bail!("a conditional's branches must be strings, but `{op}` is {t}");
-                    }
-                }
-                return Ok(Text {
-                    cond: Some(cond),
-                    then,
-                    otherwise: Some(otherwise),
-                });
-            }
-        }
-        // Not a conditional: the whole thing is one string-valued operand.
         let mut p = Parser { toks, pos: 0 };
-        let then = p.parse_arith()?;
+        let op = parse_field_operand(&mut p)?;
         if p.pos != p.toks.len() {
             bail!("trailing tokens after a complete expression");
         }
-        let t = operand_type(&then, schema)?;
+        let t = operand_type(&op, schema)?;
         if t != Type::Str && t != Type::Any {
-            bail!("a text expression must be a string, but `{then}` is {t}");
+            bail!("a text expression must be a string, but `{op}` is {t}");
         }
-        Ok(Text {
-            cond: None,
-            then,
-            otherwise: None,
-        })
+        Ok(Text { op })
     }
 
     /// The string, or `""` when the value is Null, an absent field says
     /// nothing rather than printing "null".
     pub fn eval(&self, row: &impl Row) -> String {
-        let op = match (&self.cond, &self.otherwise) {
-            (Some(c), Some(other)) => {
-                if eval(c, row, &NoCtx) {
-                    &self.then
-                } else {
-                    other
-                }
-            }
-            _ => &self.then,
-        };
-        match operand_value(op, row, &NoCtx) {
+        match operand_value(&self.op, row, &NoCtx) {
             Value::Str(s) => s,
             Value::Int(i) => i.to_string(),
             Value::Double(d) => d.to_string(),
@@ -2315,13 +2321,7 @@ impl Text {
 
     pub fn referenced_fields(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if let Some(c) = &self.cond {
-            collect_fields_expr(c, &mut out);
-        }
-        collect_fields_operand(&self.then, &mut out);
-        if let Some(o) = &self.otherwise {
-            collect_fields_operand(o, &mut out);
-        }
+        collect_fields_operand(&self.op, &mut out);
         out
     }
 }
@@ -2527,8 +2527,26 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
                     _ => {}
                 }
             }
+            // Two Ints stay an Int, matching what the checker typed the
+            // expression as; overflow and `% 0` are Null. Division always
+            // goes through f64 — `3 / 2` means 1.5 in a config.
+            if let (Value::Int(x), Value::Int(y)) = (&l, &r) {
+                if !matches!(op, ArithOp::Div) {
+                    return op.apply_int(*x, *y).map_or(Value::Null, Value::Int);
+                }
+            }
             match (l.as_f64(), r.as_f64()) {
-                (Some(x), Some(y)) => Value::Double(op.apply(x, y)),
+                (Some(x), Some(y)) => {
+                    let v = op.apply(x, y);
+                    // `x / 0` and `x % 0` are missing inputs, not scores:
+                    // Null drops the pair from a rank instead of letting a
+                    // NaN scramble the order.
+                    if v.is_finite() {
+                        Value::Double(v)
+                    } else {
+                        Value::Null
+                    }
+                }
                 _ => Value::Null,
             }
         }
@@ -2935,10 +2953,26 @@ mod tests {
     fn a_text_expression_is_checked_at_load() {
         let e = |s: &str| Text::parse(s, &schema()).unwrap_err().to_string();
         assert!(e("year").contains("must be a string"), "{}", e("year"));
-        assert!(e("draft ? 1 : 2").contains("branches must be strings"));
+        // A numeric conditional types fine as an operand; it is the TEXT
+        // sink that refuses it, naming the type it saw.
+        assert!(e("draft ? 1 : 2").contains("must be a string"));
+        assert!(e("draft ? \"a\" : 2").contains("branches must match"));
         assert!(e("draft ? \"a\"").contains("needs `:`"));
         assert!(e("nope").contains("unknown field"));
         assert!(e("").contains("cannot be empty"));
+    }
+
+    /// A conditional nests on its else branch in a text expression, the
+    /// same right-associative chain a computed field has always had.
+    #[test]
+    fn a_text_conditional_nests_on_its_else_branch() {
+        let t = Text::parse(r#"draft ? "d" : hidden ? "h" : title"#, &schema()).unwrap();
+        assert_eq!(t.eval(&TestRow::default()), "Hello");
+        let hidden = TestRow {
+            hidden: true,
+            ..Default::default()
+        };
+        assert_eq!(t.eval(&hidden), "h");
     }
 
     /// String `+` concatenates, as CEL's does. The head needed it
@@ -3170,22 +3204,71 @@ mod tests {
         assert!(e.contains("needs numbers"), "{e}");
     }
 
-    /// The corner the review flagged: a parenthesised operand on the left of a
-    /// comparison. Both spellings now give an informative error, not the old
-    /// misleading "trailing tokens".
+    /// `/` and `%`, the arithmetic CEL has that this language lacked.
+    /// Division is always a double — a config ratio means the fraction —
+    /// where the others keep two Ints an Int; a zero divisor is Null, the
+    /// unrankable pair, never a NaN loose in a sort order.
     #[test]
-    fn parenthesised_left_of_a_comparison_errors_clearly() {
+    fn division_and_remainder() {
+        let s = Schema::new();
+        let t = |src: &str| Text::parse(src, &s).unwrap().eval(&Empty);
+        assert_eq!(t("to_json(3 / 2)"), "1.5");
+        assert_eq!(t("to_json(7 % 3)"), "1");
+        assert_eq!(t("to_json(1 + 2)"), "3", "two Ints stay an Int");
+        assert_eq!(t("to_json(3 / 0)"), "null");
+        assert_eq!(t("to_json(7 % 0)"), "null");
+    }
+
+    /// A conditional ranks: the score wears a fact, the same grammar a
+    /// computed field has. Mixed Int/Double branches promote like the rest
+    /// of the numeric surface, and parens group where CEL says they do.
+    #[test]
+    fn a_conditional_and_a_quotient_rank() {
+        let mut s = Schema::new();
+        s.insert("year", Type::Int);
+        struct R(i64);
+        impl Row for R {
+            fn field(&self, _: &str) -> Value {
+                Value::Int(self.0)
+            }
+        }
+        let rk = Rank::parse("year > 2020 ? 1.0 : 0.5", &s).unwrap();
+        assert_eq!(rk.eval(&R(2024), &NoCtx), Some(1.0));
+        assert_eq!(rk.eval(&R(2019), &NoCtx), Some(0.5));
+        Rank::parse("year > 2020 ? 1 : 0.5", &s).expect("numeric branches promote");
+        let rk = Rank::parse("(year - 2000) / 10", &s).unwrap();
+        assert_eq!(rk.eval(&R(2020), &NoCtx), Some(2.0));
+    }
+
+    /// A parenthesised operand on the left of a comparison is ordinary CEL
+    /// and parses: the group is an operand when a comparison follows it, and
+    /// a boolean group otherwise — `(draft || hidden)` keeps its meaning.
+    #[test]
+    fn parenthesised_left_of_a_comparison_parses() {
         let mut s = Schema::new();
         s.insert("a", Type::Int);
         s.insert("b", Type::Int);
         s.insert("d", Type::Bool);
-        // Arithmetic group: fails as "not a condition" while parsing the group.
-        let e = Filter::parse("(a + b) > 3", &s).unwrap_err().to_string();
-        assert!(e.contains("not a condition"), "{e}");
-        assert!(!e.contains("trailing tokens"), "{e}");
-        // Boolean group then a comparison: the dedicated not-supported error.
+        struct R;
+        impl Row for R {
+            fn field(&self, name: &str) -> Value {
+                match name {
+                    "a" => Value::Int(2),
+                    "b" => Value::Int(3),
+                    _ => Value::Bool(true),
+                }
+            }
+        }
+        assert!(Filter::parse("(a + b) > 4", &s).unwrap().eval(&R));
+        assert!(!Filter::parse("(a + b) > 5", &s).unwrap().eval(&R));
+        assert!(Filter::parse("(a + b) * a > 9", &s).unwrap().eval(&R));
+        // A grouped bool is still a bool: ordering it is the type error it
+        // always was, not a parse error.
         let e = Filter::parse("(d) > 3", &s).unwrap_err().to_string();
-        assert!(e.contains("not supported yet"), "{e}");
+        assert!(
+            e.contains("ordering comparisons are not meaningful") || e.contains("compared"),
+            "{e}"
+        );
     }
 
     #[test]
