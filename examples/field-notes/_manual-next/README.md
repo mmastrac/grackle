@@ -56,6 +56,15 @@ Writing it out surfaced these. Each is a real design item, not a nit.
    mechanisms and the file panel stops being WYSIWYG); leaving directories
    unprefixed (gives up ordering parts against loose chapters). This is the
    biggest gap between the design as discussed and a shippable manual.
+   *Scoped 2026-08-08 (the file-level `{order}` token is built; this
+   remains):* `{dir}`/routes read `logical_rel`, so URLs are one choke
+   point — but positional declarations (`.schema.toml`, `.section`,
+   markers, `.slots/`) register at PHYSICAL directory paths, so dir
+   logicalization must apply one mapping in both the declaration walk and
+   the content walk, the way the i18n selector already promises ("schema
+   governance and theme rules see the logical path"). Also to settle: a
+   directory's captured order attaches to its index row (file's own
+   capture and front matter both beat it).
 
 2. **Extractor composition costs nothing.** The worry that order-stripping
    and the locale suffix would need a defined composition order dissolves:
