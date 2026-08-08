@@ -193,6 +193,22 @@ pub const DERIVED_RELATIONS: &[&str] = &[
     "descendants",
 ];
 
+/// The walk family: adjacency and tree edges over an ORDERED view, resolved
+/// against the view the relation's `from` names (which is why a relation
+/// that reads one must say `from = "<set>"`). A flat view is the degenerate
+/// forest — no URL nests under another, every member is a root, and
+/// `next`/`prev` are list adjacency; a nested view walks depth-first in
+/// view order. Each name is a 0..1 list, so `candidate in next` is the
+/// idiom. Derived-only: a site relation may not take one of these names.
+pub const WALK_RELATIONS: &[&str] = &[
+    "next",
+    "prev",
+    "next_sibling",
+    "prev_sibling",
+    "first_child",
+    "last_child",
+];
+
 /// Schema for a relation `where` / `rank`: base fields under `self.` /
 /// `candidate.`, plus bare URLs and relation names as lists.
 pub fn two_row_schema(base: &filter::Schema, relation_names: &[String]) -> filter::Schema {
@@ -204,6 +220,9 @@ pub fn two_row_schema(base: &filter::Schema, relation_names: &[String]) -> filte
     s.insert("self", filter::Type::Str);
     s.insert("candidate", filter::Type::Str);
     for n in DERIVED_RELATIONS {
+        s.insert(n, filter::Type::List);
+    }
+    for n in WALK_RELATIONS {
         s.insert(n, filter::Type::List);
     }
     for n in relation_names {

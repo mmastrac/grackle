@@ -1,0 +1,45 @@
+// manual — geometry sketch only, enough to stress the design. A real
+// theme adds _tokens.scss and imports the base tiers.
+//
+// Three columns: section rail | content | outline rail. Both rails are
+// the same recursive fragment; a page with no headings loses the right
+// rail to the empty-part rule and the grid collapses the track.
+
+.doc {
+	display: grid;
+	grid-template-columns: minmax(12rem, 1fr) minmax(0, 3fr) minmax(10rem, 1fr);
+	grid-template-areas:
+		"section crumbs  outline"
+		"section header  outline"
+		"section intro   outline"
+		"section body    outline"
+		"section nav     outline";
+}
+.doc-section  { grid-area: section; position: sticky; top: 1rem; align-self: start; }
+.doc-outline  { grid-area: outline; position: sticky; top: 1rem; align-self: start; }
+.crumbs       { grid-area: crumbs; }
+.doc-header   { grid-area: header; }
+.doc-body     { grid-area: body; }
+.relations    { grid-area: nav; }
+
+// Chapter numbers are positional: counters over the tree's <ol>, so the
+// filename prefixes (10, 20, 90) never surface — parts count I, II, …
+// and chapters 1, 2 within their part.
+.doc-section > ol { counter-reset: part; }
+.doc-section > ol > li { counter-increment: part; }
+.doc-section > ol > li > a::before { content: counter(part, upper-roman) ". "; }
+.doc-section ol ol { counter-reset: chapter; }
+.doc-section ol ol > li { counter-increment: chapter; }
+.doc-section ol ol > li > a::before { content: counter(chapter) ". "; }
+
+// Prev/next: groups arrive in name order (next_page, prev_page); the
+// grid puts prev on the left regardless.
+.relations {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	[data-relation="prev_page"] { grid-column: 1; }
+	[data-relation="next_page"] { grid-column: 2; text-align: right; }
+}
+
+// The current entry in either rail.
+.doc-section a[aria-current], .doc-outline a[aria-current] { font-weight: 600; }

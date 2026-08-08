@@ -34,6 +34,15 @@ cover = { type = "image" }
 image = { type = "image" }
 # Optional locale.
 locale = { type = "string" }
+# Walk-shape overrides, "just in case" escape hatches forcing a row's
+# place in a walked view's tree where URL nesting lies. The value is
+# another member's SOURCE PATH in the body-link reference form (never a
+# URL): resolved against this row's directory first, then the root; a
+# leading `/` forces the root form. `parent` reparents the row;
+# `prev_sibling` moves it to directly after the named row (adopting that
+# row's parent). A shape that loops is a build error.
+parent = { type = "string" }
+prev_sibling = { type = "string" }
 
 # Fields the engine still reads off a row BY NAME.
 theme = { type = "string" }
@@ -275,19 +284,21 @@ order_by = "-date"
   route = "/blog/{year}/{month:02}/{day:02}/{slug}/"
   defaults = { shell = "html" }
 
-  # Neighbour lists. Dates are ISO strings and order as such; `rank()`
-  # makes the date itself the rank (biggest wins), so `earlier` takes the
-  # nearest earlier post, and the minus sign flips `later` to the nearest
-  # later one. The two relations differ only in the comparison, which is
-  # the one fact that distinguishes them.
+  # Neighbour lists. `earlier`/`later` are adjacency in the collection's
+  # own order — path order, which the date-stem filename convention makes
+  # chronological, oldest first — so `prev` IS the nearest earlier post
+  # and `next` the nearest later one. The two relations differ only in
+  # the direction of the hop. Adjacency is total: same-day posts are each
+  # other's neighbours through the path order, where a strict date
+  # comparison made them neither's. Hidden rows are queryable = false and
+  # enter no pool; drafts are not published — the bare collection is
+  # already the publishable sequence.
   [collections.relations.earlier]
-  where = "candidate.date < self.date"
-  rank = "rank(candidate.date)"
+  where = "candidate in prev"
   limit = 1
 
   [collections.relations.later]
-  where = "candidate.date > self.date"
-  rank = "-rank(candidate.date)"
+  where = "candidate in next"
   limit = 1
 
   [collections.relations.related]
@@ -361,6 +372,14 @@ source = "."
   [collections.relations.linked_from]
   from = "linked_from"
   where = "!(candidate in ancestors)"
+
+# The post-list, named once: newest first (path-tiebroken), flags out.
+# `earlier`/`later` above are adjacency in this set's order; a site that
+# redefines `published` moves every consumer with it.
+[views.published]
+from = "posts"
+where = "!draft && !hidden"
+order_by = "-date"
 
 # Define a home view by default. If `index.md` or `index.html` exists, that becomes
 # the content. If not, the content is purely generated from the standard theme template.

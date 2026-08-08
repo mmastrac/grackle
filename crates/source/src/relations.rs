@@ -4,7 +4,9 @@ use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, HashMap};
 
 use grackle_db::filter::{self, Filter, Rank};
-use grackle_model::{two_row_schema, Pool, RelLabel, Relation, SiteDb, DERIVED_RELATIONS};
+use grackle_model::{
+    two_row_schema, Pool, RelLabel, Relation, SiteDb, DERIVED_RELATIONS, WALK_RELATIONS,
+};
 
 use crate::config::{Config, LocalizedStr, RelationCfg};
 use crate::schema::Schemas;
@@ -24,6 +26,15 @@ pub(crate) fn build_relations(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) 
         let mut compiled: HashMap<String, Relation> = HashMap::new();
         for (name, rc) in specs {
             let who = format!("collection {cname}: relation {name}");
+            // Walk names are derived-only: a declared relation wearing one
+            // would shadow the engine's answer with a site's, and two keys
+            // could then describe two different trees.
+            if WALK_RELATIONS.contains(&name.as_str()) {
+                bail!(
+                    "{who}: {name} is a derived walk name (next/prev/…, computed \
+                     from the `from` set's order) — pick another name"
+                );
+            }
             let rel = compile_one(cfg, db, cname, name, rc, &schema).with_context(|| who)?;
             compiled.insert(name.clone(), rel);
         }
@@ -53,6 +64,27 @@ fn compile_one(
         Some(src) => Some(Rank::parse(src, schema).with_context(|| format!("rank {src:?}"))?),
         None => None,
     };
+    // The walk family is adjacency in the pool's order, so the pool must
+    // have one: a set's declared order, or a collection's path order (the
+    // order the engine always has). A derived pool is another row's
+    // neighbour list — nothing to walk.
+    let mut fields = filter.referenced_fields();
+    if let Some(rk) = &rank {
+        fields.extend(rk.referenced_fields());
+    }
+    let walked: Vec<&str> = WALK_RELATIONS
+        .iter()
+        .copied()
+        .filter(|w| fields.iter().any(|f| f == w))
+        .collect();
+    if !walked.is_empty() && matches!(pool, Pool::Derived(_)) {
+        bail!(
+            "{} is adjacency in the pool's order, and a derived pool has \
+             none — `from` a set (declared order) or a collection (path \
+             order) instead",
+            walked.join("/"),
+        );
+    }
     // A floor cuts a number; an ordering key has none to cut.
     if rc.min_rank.is_some() && rank.as_ref().is_some_and(|r| !r.numeric()) {
         anyhow::bail!(
@@ -300,6 +332,36 @@ order_by = "-date"
         let pos = |n: &str| ns.iter().position(|x| *x == n).unwrap();
         assert!(pos("related") > pos("earlier"), "{ns:?}");
         assert!(pos("related") > pos("later"), "{ns:?}");
+    }
+
+    /// The walk family reads an order; a derived pool (another row's
+    /// neighbour list) has none, and the error says what does.
+    #[test]
+    fn walk_names_over_a_derived_pool_are_a_load_error() {
+        let e = err(
+            "[collections.relations.x]\nfrom=\"linked_from\"\nwhere=\"candidate in next\"\n",
+        );
+        assert!(e.contains("adjacency in the pool's order"), "{e}");
+    }
+
+    /// Walk names over the collection itself (absent `from`) compile: a
+    /// collection walks in path order.
+    #[test]
+    fn walk_names_over_the_collection_compile() {
+        let rels =
+            compile("[collections.relations.x]\nwhere=\"candidate in next\"\nlimit=1\n").unwrap();
+        assert!(matches!(
+            &relation(&rels, "x").pool,
+            Pool::Collection(n) if n == "posts"
+        ));
+    }
+
+    /// Only the engine may answer a walk name: a declared relation wearing
+    /// one could describe a second, different tree.
+    #[test]
+    fn a_relation_may_not_take_a_walk_name() {
+        let e = err("[collections.relations.next]\nfrom=\"posts\"\n");
+        assert!(e.contains("derived walk name"), "{e}");
     }
 
     #[test]

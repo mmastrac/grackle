@@ -44,3 +44,4 @@ pub mod thumbs;
 pub mod trails;
 pub mod urls;
 pub mod util;
+pub mod walk;

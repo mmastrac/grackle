@@ -1,0 +1,10 @@
+<!-- The one recursive fragment, serving three consumers: the left rail
+     (section), the right rail (page outline), and — ★ layout = "tree" —
+     the landing's listing body. An <ol> so chapter numbering can be CSS
+     counters over position: renumbering 10→15 in a filename never
+     changes the displayed "3.", because display numbers are positional
+     and order values only sort. -->
+<li>
+	<a data-slot-href="url" data-slot-aria-current="current" data-slot="label"></a>
+	<ol data-slot="children" data-fragment="outline_entry"></ol>
+</li>

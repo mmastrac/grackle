@@ -1,0 +1,21 @@
+<article class="doc">
+	<nav class="doc-section" data-slot="section" data-fragment="outline_entry" aria-label="Section contents"></nav>
+	<nav class="doc-outline" data-slot="outline" data-fragment="outline_entry" aria-label="On this page"></nav>
+	<nav class="crumbs" data-slot="crumbs" data-fragment="crumb" aria-label="Breadcrumbs"></nav>
+	<header class="doc-header">
+		<!-- ★ chapter_no is a computed field become part; empty on pages
+		     outside the chapters set, and the empty part deletes the <p>. -->
+		<p class="doc-chapter-no" data-slot="chapter_no"></p>
+		<h1 class="doc-title" data-slot="title"></h1>
+		<!-- since/status: schema fields become parts; absent on non-reference
+		     pages, deleted by the same rule. -->
+		<p class="doc-badges"><span class="badge" data-slot="since"></span><span class="badge" data-slot="status"></span></p>
+	</header>
+	<div data-slot="intro"></div>
+	<div class="doc-body" data-slot="content"></div>
+	<!-- Chapter prev/next are the prev_page/next_page relations. Groups
+	     render in name order (next before prev); the grid places them by
+	     data-relation, so source order is not visual order. A boundary
+	     page's empty relation deletes its element — no conditionals. -->
+	<nav class="relations" data-slot="relations" data-fragment="relation" aria-label="Chapter navigation"></nav>
+</article>

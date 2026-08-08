@@ -1,0 +1,120 @@
+# MOCK — not loaded (underscore directory). These are the blocks that would
+# join ../grackle.toml when the manual section lifts. ★ marks keys and
+# functions that do not exist in the engine yet; everything unmarked is
+# today's vocabulary, spelled the way the live config spells it.
+
+# ---------------------------------------------------------------- pages
+#
+# The pages collection gains order extraction. The pattern list enumerates
+# every combination, most specific first — order composes with the locale
+# suffix inside one pattern string, no new composition rule. `{order}` is
+# digits-only: a file like `notes-on-css.md` fails the first two patterns
+# and falls through to `{stem}`, it does not capture "notes" and choke.
+# The capture fills the row's `order` field AS AN INT — front matter
+# `order:` still beats it (front matter wins, the standing law) — so
+# `2-` sorts before `10-` and zero-padding is a taste choice, not a rule.
+# Identity excludes the prefix: `10-install.md` routes as `/install/`,
+# and renumbering a chapter never mints a URL.
+
+[[collections]]
+name = "pages"
+source = "."
+file = [
+  "{order}-{stem}.{axis:locale}",   # ★ {order} token
+  "{order}-{stem}",                 # ★
+  "{stem}.{axis:locale}",
+  "{stem}",
+]
+# ★ FINDING 1 (README): directories need the same extraction or part
+# directories leak prefixes into URLs (`/manual/10-start/install/`) and
+# renumbering a part renumbers a subtree of URLs. Assumed spelling:
+dirs = ["{order}-{stem}"]           # ★ does not exist in any form
+
+  # Chapter nav is two relations over the tree's DERIVED name family ★.
+  # A view that declares the two-edge protocol generates the rest as
+  # theorems: parent, children, last_child, prev_sibling, and the
+  # depth-first pair next_depth / prev_depth (reading order — the DOM's
+  # nextNode/previousNode). Only the generating pair is declarable;
+  # declaring a derived name is a load error, so there is exactly one
+  # tree. `from` names the tree route, which is what scopes the names —
+  # a row in two tree views resolves each relation against the view its
+  # `from` names, and the ambiguity never surfaces.
+  # At the boundaries the derived list is empty and the empty part
+  # deletes the nav element — the first page has no "previous" link
+  # with no conditional anywhere.
+  [collections.relations.next_page]
+  scope = "manual/**"
+  from  = "manual_index"
+  where = "candidate in next_depth"   # ★ derived from the protocol
+  limit = 1
+  label = "@next_page"
+
+  [collections.relations.prev_page]
+  scope = "manual/**"
+  from  = "manual_index"
+  where = "candidate in prev_depth"   # ★
+  limit = 1
+  label = "@prev_page"
+
+# ---------------------------------------------------------------- strings
+
+[i18n.strings]
+next_page = { en = "Next", fr = "Suivant" }
+prev_page = { en = "Previous", fr = "Précédent" }
+
+# ------------------------------------------------------------------ sets
+
+# The manual corpus, named once. No `order_by`: reading order IS the
+# engine's default order — the path order the engine already uses, read
+# through the section tree so each directory's index leads. A set that
+# wanted alphabetical chapters would say so; this one wants the shelf
+# order the filenames declare.
+[views.chapters]
+from = "pages"
+where = 'glob(path, "manual/**") && !draft && !hidden'
+
+  [views.chapters.fields]
+  # ★ FINDING 6: "Chapter N" is position in the walk, and the walk order
+  # IS the tree view's member order — so this needs views readable by
+  # name as lists in the field env. index_of stays the general tool;
+  # the nav relations above no longer need it.
+  chapter_no = 'index_of(manual_index, self) + 1'
+
+# ---------------------------------------------------------------- routes
+
+# The manual landing: the route owns /manual/, the claimed row owns the
+# words. index.md places {% view chapters %} — must-place, load error if
+# it forgets — and the view renders as the TREE: `layout = "tree"` ★ says
+# the listing materializes through the recursive outline_entry walk, not
+# flat face concatenation.
+#
+# The walk is the two-edge protocol ★: first_child and next_sibling fully
+# determine an ordered forest. The view's first member (in view order) is
+# the first root; next_sibling chains the remaining roots. Shown explicit
+# here for the stress test — these two expressions are the DEFAULTS a
+# section-backed view would inherit by writing nothing.
+#
+# Checks the walk must carry: traversal visits exactly the member set
+# (reaching a non-member = the protocol escaped the query; missing a
+# member = a silently dropped subtree — both load errors, naming the row),
+# and a visited-set catches cycles.
+[views.manual_index]
+paths = ["/{axis:locale}/manual/", "/manual/"]
+from = "chapters"
+layout = "tree"                                              # ★ tree face
+content = "manual/index.md"
+title = { en = "Manual", fr = "Manuel" }
+first_child  = 'children[0]'                                 # ★ protocol key
+next_sibling = 'siblings[index_of(siblings, self) + 1]'      # ★ protocol key
+
+# ---------------------------------------------------------------- search
+
+# The claimed manual root leaves every query structurally, so it no longer
+# needs the stem filter. The filter itself survives until the HOME lift —
+# the homepage is the other listing-shaped index row it guards. When both
+# rows are claimed, the clause becomes:
+#
+#   where = 'front_mattered && !draft && !hidden'
+#
+# Part indexes (10-start/index.md, …) stay in: they are prose pages with
+# an intro, not engine-minted listings.

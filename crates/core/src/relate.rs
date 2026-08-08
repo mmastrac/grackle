@@ -15,10 +15,11 @@
 use std::collections::HashMap;
 
 use grackle_db::filter::{self, Ctx, Value};
-use grackle_model::{Pool, RelLabel, Relation, Row, SiteDb};
+use grackle_model::{Pool, RelLabel, Relation, Row, SiteDb, WALK_RELATIONS};
 
 use crate::config::Config;
 use crate::embed::Vector;
+use crate::walk;
 
 /// The link graph inverted: target URL to the `(title, url, date)` of each row
 /// citing it, `build`'s `Backlink` list, borrowed here as the `linked_from`
@@ -63,6 +64,32 @@ fn needed_derived(rels: &[Relation]) -> std::collections::HashSet<&'static str> 
     needed
 }
 
+/// The pool a relation's walk names read, if it reads any: `(kind, name)`
+/// for a set (declared order) or a collection (path order). The load
+/// checker refused walk names on derived pools, which have neither.
+fn walk_pool(rel: &Relation) -> Option<(&'static str, &str)> {
+    let key = match &rel.pool {
+        Pool::Set(v) => ("set", v.as_str()),
+        Pool::Collection(c) => ("collection", c.as_str()),
+        Pool::Derived(_) => return None,
+    };
+    let mut fields = rel.filter.referenced_fields();
+    if let Some(rk) = &rel.rank {
+        fields.extend(rk.referenced_fields());
+    }
+    fields
+        .iter()
+        .any(|f| WALK_RELATIONS.contains(&f.as_str()))
+        .then_some(key)
+}
+
+/// The all-empty family a non-member self reads: every walk name answers
+/// an empty list, so its relations are empty rather than errors.
+fn empty_family() -> &'static walk::Family {
+    static EMPTY: std::sync::OnceLock<walk::Family> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(walk::Family::default)
+}
+
 /// The canonical render order: the base convention's four names in
 /// reading order when present, then any other relation by name. Presentation
 /// preference only, those names are not required. Distinct from evaluation
@@ -97,11 +124,17 @@ pub struct Engine<'a> {
     vec_by_url: HashMap<&'a str, &'a Vector>,
     links_to: &'a HashMap<String, Vec<String>>,
     backlinks: &'a Backlinks,
+    /// Walk family tables per (pool kind, pool name, pairing member),
+    /// built up front for every relation that reads a walk name. Keys are
+    /// the pivoted URLs, so a French self looks itself up directly.
+    walks: HashMap<(String, String, String), walk::Tables>,
 }
 
 impl<'a> Engine<'a> {
     /// `vectors` is parallel to `keys` (embed's contract); the rest are
-    /// the graph maps `backlinks_map` returns.
+    /// the graph maps `backlinks_map` returns. Fallible because the walk
+    /// precompute is: an override cycle or a bad reference is a build
+    /// error here, before any page renders.
     pub fn new(
         cfg: &'a Config,
         db: &'a SiteDb,
@@ -109,20 +142,89 @@ impl<'a> Engine<'a> {
         vectors: &'a [Option<Vector>],
         links_to: &'a HashMap<String, Vec<String>>,
         backlinks: &'a Backlinks,
-    ) -> Self {
+    ) -> anyhow::Result<Self> {
         let mut vec_by_url = HashMap::new();
         for (i, k) in keys.iter().enumerate() {
             if let (Some(row), Some(Some(v))) = (db.rows.get(k), vectors.get(i)) {
                 vec_by_url.insert(row.url.as_str(), v);
             }
         }
-        Engine {
+        let mut eng = Engine {
             cfg,
             db,
             vec_by_url,
             links_to,
             backlinks,
+            walks: HashMap::new(),
+        };
+        // One table per (walked pool, pairing member): the walk is a fact
+        // of the pool, not of the row asking, so it is built once and the
+        // per-row lookup is a hashmap hit. Members are the pairing axis's
+        // declared values (plus the memberless "" a no-axis site uses).
+        let members: Vec<String> = match eng.cfg.pairing_axis() {
+            Some((_, axis)) => axis.values.clone(),
+            None => vec![String::new()],
+        };
+        let mut walks = HashMap::new();
+        for rel in eng.db.relations.values().flatten() {
+            let Some((kind, name)) = walk_pool(rel) else {
+                continue;
+            };
+            for m in &members {
+                let key = (kind.to_string(), name.to_string(), m.clone());
+                if walks.contains_key(&key) {
+                    continue;
+                }
+                let rows = eng.walk_sequence(kind, name, m);
+                walks.insert(key, walk::tables(name, &rows)?);
+            }
         }
+        eng.walks = walks;
+        Ok(eng)
+    }
+
+    /// The ordered sequence a walk is over, pivoted into one pairing
+    /// member and deduped — the same pivot and queryable gate `evaluate`
+    /// applies to candidates. A set walks in its declared member order; a
+    /// collection walks in path order, the order the engine always has.
+    fn walk_sequence(&self, kind: &str, name: &str, member: &str) -> Vec<&Row> {
+        let base: Vec<&Row> = match kind {
+            "set" => self
+                .db
+                .views
+                .get(name)
+                .map(|v| {
+                    v.members
+                        .iter()
+                        .filter_map(|k| self.db.rows.get(k))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => {
+                let mut rows: Vec<&Row> = self
+                    .db
+                    .rows
+                    .iter()
+                    .filter(|r| r.collection == name)
+                    .collect();
+                rows.sort_by(|a, b| a.rel.cmp(&b.rel));
+                rows
+            }
+        };
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for row in base {
+            if !crate::model::queryable(&row.fields) {
+                continue;
+            }
+            let Some(row) = self.twin(row, member) else {
+                continue;
+            };
+            if seen.insert(row.url.as_str()) {
+                out.push(row);
+            }
+        }
+        out
     }
 
     /// The relation groups for one row, in declaration order, empties dropped
@@ -299,6 +401,23 @@ impl<'a> Engine<'a> {
         );
         let mut scored: Vec<Scored> = Vec::new();
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        // Self's walk family in the pool, when this relation reads one: a
+        // member finds its tables (pivoted URLs, so a French self hits
+        // directly); a non-member reads all-empty lists.
+        let walk_family: Option<&walk::Family> = walk_pool(rel).map(|(kind, name)| {
+            let hit = self
+                .walks
+                .get(&(
+                    kind.to_string(),
+                    name.to_string(),
+                    self.cfg.pairing_member(row),
+                ))
+                .and_then(|t| t.get(&row.url));
+            match hit {
+                Some(f) => f,
+                None => empty_family(),
+            }
+        });
         for cand in pool {
             // Pivot into self's i18n member; two pool members can pivot to one
             // variant, so dedup.
@@ -314,6 +433,7 @@ impl<'a> Engine<'a> {
                 self_row: row,
                 cand_row: cand,
                 names,
+                walk: walk_family,
             };
             if !rel.filter.eval_ctx(&pair, ctx) {
                 continue;
@@ -409,11 +529,13 @@ impl<'a> Engine<'a> {
 
 /// The two-row environment as the filter language sees it. `self`/
 /// `candidate` are the rows' URLs; `self.X`/`candidate.X` delegate to the
-/// underlying row; a bare relation name is its finished list.
+/// underlying row; a bare relation name is its finished list; a walk name
+/// is self's family in the `from` view (empty lists off the walk).
 struct Pair<'a> {
     self_row: &'a Row,
     cand_row: &'a Row,
     names: &'a HashMap<String, Vec<String>>,
+    walk: Option<&'a walk::Family>,
 }
 
 impl filter::Row for Pair<'_> {
@@ -426,6 +548,8 @@ impl filter::Row for Pair<'_> {
                     self.self_row.field(f)
                 } else if let Some(f) = name.strip_prefix("candidate.") {
                     self.cand_row.field(f)
+                } else if let Some(list) = self.walk.and_then(|w| w.list(name)) {
+                    Value::str_list(list.clone())
                 } else if let Some(list) = self.names.get(name) {
                     Value::str_list(list.clone())
                 } else {
@@ -508,13 +632,172 @@ mod tests {
             tree_row("/guide/a/x/"),
         ]);
         let (cfg, links, backlinks) = (cfg(), HashMap::new(), HashMap::new());
-        let eng = Engine::new(&cfg, &db, &[], &[], &links, &backlinks);
+        let eng = Engine::new(&cfg, &db, &[], &[], &links, &backlinks).unwrap();
         let me = db.row_by_url("/guide/a/").unwrap();
         let (children, siblings, descendants) = eng.tree_family(me);
         assert_eq!(children, ["/guide/a/x/"]);
         // The old off-by-one returned the parent /guide/ here.
         assert_eq!(siblings, ["/guide/b/"]);
         assert_eq!(descendants, ["/guide/a/x/"]);
+    }
+
+    /// Base-shaped adjacency relations over a collection pool, compiled
+    /// by hand the way `grackle-source` would.
+    fn adjacency_relations() -> Vec<Relation> {
+        let base = grackle_model::row_schema();
+        let names = vec!["earlier".to_string(), "later".to_string()];
+        let schema = grackle_model::two_row_schema(&base, &names);
+        let mk = |name: &str, filter: &str| Relation {
+            name: name.to_string(),
+            pool: Pool::Collection("posts".to_string()),
+            scope: None,
+            filter: filter::Filter::parse(filter, &schema).unwrap(),
+            rank: None,
+            min_rank: None,
+            limit: 1,
+            label: RelLabel::Text(name.to_string()),
+        };
+        vec![
+            mk("earlier", "candidate in prev"),
+            mk("later", "candidate in next"),
+        ]
+    }
+
+    fn post(rel: &str, url: &str) -> Row {
+        let mut r = tree_row(url);
+        r.rel = std::path::PathBuf::from(rel);
+        r.collection = "posts".into();
+        r
+    }
+
+    /// The documented limit this build deletes: two same-day posts used to
+    /// be neither's neighbour (strict date comparison). Adjacency in path
+    /// order is total — the date-stem convention makes path order
+    /// chronological, and the same-day pair tiebreaks on the full path.
+    #[test]
+    fn same_day_posts_are_each_others_neighbours() {
+        let mut db = SiteDb::seed(vec![
+            post("_posts/2026-01-05-beta.md", "/blog/2026/01/05/beta/"),
+            post("_posts/2026-01-01-alpha.md", "/blog/2026/01/01/alpha/"),
+            post("_posts/2026-01-05-gamma.md", "/blog/2026/01/05/gamma/"),
+        ]);
+        db.relations
+            .insert("posts".to_string(), adjacency_relations());
+        let (cfg, links, backlinks) = (cfg(), HashMap::new(), HashMap::new());
+        let eng = Engine::new(&cfg, &db, &[], &[], &links, &backlinks).unwrap();
+
+        // Path order: alpha, beta, gamma. `earlier` is the previous hop.
+        let beta = db.row_by_url("/blog/2026/01/05/beta/").unwrap();
+        let groups = eng.groups_for(beta);
+        let get = |n: &str| {
+            groups
+                .iter()
+                .find(|g| g.name == n)
+                .map(|g| g.items.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(get("earlier"), ["/blog/2026/01/01/alpha/"]);
+        // The same-day neighbour, which the old comparison dropped:
+        assert_eq!(get("later"), ["/blog/2026/01/05/gamma/"]);
+
+        // Boundaries: the oldest post has no earlier — the group drops.
+        let alpha = db.row_by_url("/blog/2026/01/01/alpha/").unwrap();
+        let g = eng.groups_for(alpha);
+        assert!(!g.iter().any(|x| x.name == "earlier"), "{:?}", g.len());
+        assert!(g.iter().any(|x| x.name == "later"));
+    }
+
+    /// A hidden row is `queryable = false`: it holds no position, so its
+    /// own page has no neighbours, and the sequence skips over it.
+    #[test]
+    fn an_unqueryable_row_has_no_position_and_the_sequence_skips_it() {
+        let mut quiet = post("_posts/2026-01-03-quiet.md", "/blog/2026/01/03/quiet/");
+        quiet
+            .fields
+            .insert("queryable".into(), grackle_db::Value::Bool(false));
+        let mut db = SiteDb::seed(vec![
+            post("_posts/2026-01-01-alpha.md", "/blog/2026/01/01/alpha/"),
+            quiet,
+            post("_posts/2026-01-05-gamma.md", "/blog/2026/01/05/gamma/"),
+        ]);
+        db.relations
+            .insert("posts".to_string(), adjacency_relations());
+        let (cfg, links, backlinks) = (cfg(), HashMap::new(), HashMap::new());
+        let eng = Engine::new(&cfg, &db, &[], &[], &links, &backlinks).unwrap();
+
+        let gamma = db.row_by_url("/blog/2026/01/05/gamma/").unwrap();
+        let groups = eng.groups_for(gamma);
+        let earlier = groups.iter().find(|g| g.name == "earlier").unwrap();
+        assert_eq!(earlier.items, ["/blog/2026/01/01/alpha/"]);
+        // The hidden row's own page: no position, no neighbours.
+        let quiet = db.row_by_url("/blog/2026/01/03/quiet/").unwrap();
+        assert!(eng.groups_for(quiet).is_empty());
+    }
+
+    /// A set pool walks in the set's DECLARED order, not path order — the
+    /// walk reads the order the pool carries.
+    #[test]
+    fn a_set_pool_walks_in_view_order() {
+        let mut db = SiteDb::seed(vec![
+            post("_posts/2026-01-01-alpha.md", "/blog/2026/01/01/alpha/"),
+            post("_posts/2026-01-02-beta.md", "/blog/2026/01/02/beta/"),
+        ]);
+        // Newest-first, the opposite of path order.
+        let mut members: Vec<_> = db
+            .rows
+            .iter()
+            .map(|r| (r.rel.clone(), r.key.clone()))
+            .collect();
+        members.sort_by(|a, b| b.0.cmp(&a.0));
+        db.views.insert(
+            "published".to_string(),
+            grackle_model::ViewRows {
+                layout: None,
+                variant: None,
+                rows: members.len(),
+                members: members.into_iter().map(|(_, k)| k).collect(),
+            },
+        );
+        let base = grackle_model::row_schema();
+        let names = vec!["earlier".to_string()];
+        let schema = grackle_model::two_row_schema(&base, &names);
+        db.relations.insert(
+            "posts".to_string(),
+            vec![Relation {
+                name: "earlier".to_string(),
+                pool: Pool::Set("published".to_string()),
+                scope: None,
+                filter: filter::Filter::parse("candidate in next", &schema).unwrap(),
+                rank: None,
+                min_rank: None,
+                limit: 1,
+                label: RelLabel::Text("Earlier".to_string()),
+            }],
+        );
+        let (cfg, links, backlinks) = (cfg(), HashMap::new(), HashMap::new());
+        let eng = Engine::new(&cfg, &db, &[], &[], &links, &backlinks).unwrap();
+        // In newest-first order, `next` from beta is alpha.
+        let beta = db.row_by_url("/blog/2026/01/02/beta/").unwrap();
+        let groups = eng.groups_for(beta);
+        assert_eq!(groups[0].items, ["/blog/2026/01/01/alpha/"]);
+    }
+
+    /// A walk-shape error (an override cycle) surfaces at engine
+    /// construction, before any page renders.
+    #[test]
+    fn a_walk_cycle_fails_engine_construction() {
+        let mut a = post("guide/index.md", "/guide/");
+        a.fields
+            .insert("parent".into(), grackle_db::Value::Str("guide/x.md".into()));
+        let mut db = SiteDb::seed(vec![a, post("guide/x.md", "/guide/x/")]);
+        db.relations
+            .insert("posts".to_string(), adjacency_relations());
+        let (cfg, links, backlinks) = (cfg(), HashMap::new(), HashMap::new());
+        let e = match Engine::new(&cfg, &db, &[], &[], &links, &backlinks) {
+            Err(e) => e,
+            Ok(_) => panic!("a cycle must fail construction"),
+        };
+        assert!(format!("{e:#}").contains("own ancestors"), "{e:#}");
     }
 
     #[test]
@@ -536,7 +819,7 @@ mod tests {
             .collect();
         db.by_logical.insert("post".into(), paired);
         let (cfg, links, backlinks) = (cfg(), HashMap::new(), HashMap::new());
-        let eng = Engine::new(&cfg, &db, &[], &[], &links, &backlinks);
+        let eng = Engine::new(&cfg, &db, &[], &[], &links, &backlinks).unwrap();
 
         let en_post = db.row_by_url("/post/").unwrap();
         assert_eq!(eng.twin(en_post, "fr").unwrap().url, "/fr/post/");

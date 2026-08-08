@@ -1,0 +1,4 @@
+# Reference pages carry release metadata as typed fields; the theme
+# renders them as badges. Governed = strict: a typo'd key is a load error.
+since  = { type = "string" }
+status = { type = "string" }

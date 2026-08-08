@@ -184,7 +184,7 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
             &loaded.vectors,
             &links_to,
             &backlinks,
-        );
+        )?;
         db.rows
             .iter()
             .filter(|r| r.rendered)
