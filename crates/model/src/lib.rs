@@ -209,6 +209,24 @@ pub const WALK_RELATIONS: &[&str] = &[
     "last_child",
 ];
 
+/// Schema for a tree view's protocol expressions (`first_child` /
+/// `next_sibling`): the member row's own fields, `self` as its URL, and
+/// the walk-scoped lists. `siblings` here INCLUDES self — position
+/// arithmetic (`siblings[index_of(siblings, self) + 1]`) needs your own
+/// place in the chain — unlike the relation env, where self is never a
+/// candidate.
+pub fn walk_env_schema(base: &filter::Schema) -> filter::Schema {
+    let mut s = filter::Schema::new();
+    for (name, ty) in base {
+        s.insert(name, *ty);
+    }
+    s.insert("self", filter::Type::Str);
+    s.insert("children", filter::Type::List);
+    s.insert("siblings", filter::Type::List);
+    s.insert("parent", filter::Type::List);
+    s
+}
+
 /// Schema for a relation `where` / `rank`: base fields under `self.` /
 /// `candidate.`, plus bare URLs and relation names as lists.
 pub fn two_row_schema(base: &filter::Schema, relation_names: &[String]) -> filter::Schema {

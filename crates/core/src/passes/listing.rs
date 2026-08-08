@@ -62,8 +62,24 @@ impl Pass for Listing {
             .layout
             .as_deref()
             .context("listing pass only sees layouted views")?;
-        let content = chain::member_faces(row_thm, layout, v.variant.as_deref(), &items)
-            .with_context(|| format!("view {view}"))?;
+        let content = match layout {
+            // The tree listing: the walk's shape, not face concatenation.
+            "tree" => {
+                let rows: Vec<&crate::model::Row> =
+                    r.members.iter().filter_map(|k| ctx.db.rows.get(k)).collect();
+                chain::tree_faces(
+                    view,
+                    v.first_child.as_deref(),
+                    v.next_sibling.as_deref(),
+                    row_thm,
+                    &rows,
+                    &r.url,
+                )
+                .with_context(|| format!("view {view}"))?
+            }
+            _ => chain::member_faces(row_thm, layout, v.variant.as_deref(), &items)
+                .with_context(|| format!("view {view}"))?,
+        };
         let main = row_thm.fragments.render(&parts::page_row(
             &title, &r.url, trail, intro, content, pagination,
         ));

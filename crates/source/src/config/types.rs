@@ -1770,6 +1770,13 @@ pub struct View {
     pub layout: Option<String>,
     /// Theme fragment variant: `{kind}--{variant}.html`.
     pub variant: Option<String>,
+    /// `layout = "tree"` only: the walk's two-edge protocol, a value
+    /// expression per member over `self`/`children`/`siblings`/`parent`
+    /// (+ `index_of`). Absent = the built-in edge (URL containment in
+    /// view order). Two edges fully determine the shape; everything else
+    /// is derived, which is why only these two exist.
+    pub first_child: Option<String>,
+    pub next_sibling: Option<String>,
     /// Axes this route materializes across.
     #[serde(default, deserialize_with = "one_or_many_string")]
     pub axis: Vec<String>,

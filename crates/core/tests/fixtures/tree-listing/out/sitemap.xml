@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd" xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url>
+<loc>https://example.com/about/</loc>
+</url>
+<url>
+<loc>https://example.com/guide/</loc>
+</url>
+<url>
+<loc>https://example.com/guide/first/</loc>
+</url>
+<url>
+<loc>https://example.com/guide/install/</loc>
+</url>
+<url>
+<loc>https://example.com/guide/more/</loc>
+</url>
+<url>
+<loc>https://example.com/guide/more/deep/</loc>
+</url>
+<url>
+<loc>https://example.com/reverse/</loc>
+</url>
+<url>
+<loc>https://example.com/reverse/a/</loc>
+</url>
+<url>
+<loc>https://example.com/reverse/b/</loc>
+</url>
+<url>
+<loc>https://example.com/reverse/c/</loc>
+</url>
+</urlset>

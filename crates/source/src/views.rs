@@ -421,6 +421,32 @@ fn build_view(
     if !parsed && v.partition.is_some() {
         bail!("view {name}: objects have no pairing axis; object views cannot declare partition");
     }
+    // The tree listing renders the whole walk: no pagination, no groups.
+    // Its protocol keys are value expressions, parsed here so a typo is a
+    // load error; only a tree reads them.
+    if v.layout.as_deref() == Some("tree") {
+        if v.paginate.is_some() || v.group_by.is_some() {
+            bail!(
+                "view {name}: layout = \"tree\" renders the whole walk — it \
+                 cannot paginate or group"
+            );
+        }
+        let env = grackle_model::walk_env_schema(&schema);
+        for (key, src) in [
+            ("first_child", &v.first_child),
+            ("next_sibling", &v.next_sibling),
+        ] {
+            if let Some(src) = src {
+                grackle_db::FieldExpr::parse(src, &env, grackle_db::Type::Str)
+                    .with_context(|| format!("view {name}: {key} = {src:?}"))?;
+            }
+        }
+    } else if v.first_child.is_some() || v.next_sibling.is_some() {
+        bail!(
+            "view {name}: first_child/next_sibling are the tree protocol — \
+             they mean nothing without layout = \"tree\""
+        );
+    }
     // Filter once per view (startup error), same schema as order_by.
     let view = grackle_db::View::all()
         .filter(membership.and(declared_filter(name, q, &schema)?))

@@ -126,6 +126,134 @@ pub fn light_page(
     )
 }
 
+/// `layout = "tree"`: the members render as one recursive
+/// `outline_entry` stream — the walk's shape — entries concatenated the
+/// way member faces are (the arrangement's content element wraps;
+/// entries carry their kind for the stylesheet). The protocol keys
+/// override edges per member; an edge to a URL outside the member set is
+/// the walk escaping the query, refused naming the row.
+pub fn tree_faces(
+    view: &str,
+    first_child: Option<&str>,
+    next_sibling: Option<&str>,
+    theme: &Theme,
+    rows: &[&Row],
+    page_url: &str,
+) -> Result<String> {
+    use anyhow::Context;
+    let base = crate::walk::forest(view, rows)?;
+    let forest = match (first_child, next_sibling) {
+        (None, None) => base,
+        _ => {
+            let (mut fc, mut ns) = crate::walk::edges(&base);
+            let by_url: std::collections::HashMap<&str, usize> = rows
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (r.url.as_str(), i))
+                .collect();
+            let mut parent: Vec<Option<usize>> = vec![None; rows.len()];
+            for (p, kids) in base.children.iter().enumerate() {
+                for &k in kids {
+                    parent[k] = Some(p);
+                }
+            }
+            // The env's lists come off the BUILT-IN shape: the default
+            // expressions reproduce it exactly, and an override reads the
+            // same ground truth it perturbs.
+            let chain_of = |i: usize| -> Vec<String> {
+                let list = match parent[i] {
+                    Some(p) => &base.children[p],
+                    None => &base.roots,
+                };
+                list.iter().map(|&j| rows[j].url.clone()).collect()
+            };
+            let schema = grackle_model::walk_env_schema(&grackle_model::row_schema());
+            for (key, src, out) in [
+                ("first_child", first_child, &mut fc),
+                ("next_sibling", next_sibling, &mut ns),
+            ] {
+                let Some(src) = src else { continue };
+                let expr = grackle_db::FieldExpr::parse(src, &schema, grackle_db::Type::Str)
+                    .with_context(|| format!("view {view}: {key} = {src:?}"))?;
+                for i in 0..rows.len() {
+                    let bind = WalkBind {
+                        row: rows[i],
+                        children: base.children[i]
+                            .iter()
+                            .map(|&j| rows[j].url.clone())
+                            .collect(),
+                        siblings: chain_of(i),
+                        parent: parent[i].map(|p| rows[p].url.clone()),
+                    };
+                    out[i] = match expr.eval(&bind) {
+                        grackle_db::Value::Str(u) if !u.is_empty() => {
+                            match by_url.get(u.as_str()) {
+                                Some(&j) => Some(j),
+                                None => anyhow::bail!(
+                                    "view {view}: {key} on {} returned {u:?}, \
+                                     which is not a member — the walk may not \
+                                     escape the query",
+                                    rows[i].rel.display()
+                                ),
+                            }
+                        }
+                        _ => None,
+                    };
+                }
+            }
+            crate::walk::forest_from_edges(view, rows, &fc, &ns)?
+        }
+    };
+    let nodes = tree_nodes(&forest, rows, &forest.roots);
+    let stream = crate::outline::to_parts(&nodes, page_url);
+    Ok(stream
+        .iter()
+        .map(|m| theme.fragments.render(m))
+        .collect::<Vec<_>>()
+        .concat())
+}
+
+fn tree_nodes(
+    f: &crate::walk::Forest,
+    rows: &[&Row],
+    list: &[usize],
+) -> Vec<crate::outline::Node> {
+    list.iter()
+        .map(|&i| crate::outline::Node {
+            label: rows[i]
+                .title
+                .clone()
+                .unwrap_or_else(|| rows[i].stem.clone()),
+            url: Some(rows[i].url.clone()),
+            order: None,
+            children: tree_nodes(f, rows, &f.children[i]),
+        })
+        .collect()
+}
+
+/// The protocol expressions' env: one member row, its URL as `self`, and
+/// the walk-scoped lists. `siblings` INCLUDES self — position arithmetic
+/// needs your own place in the chain — unlike the relation env.
+struct WalkBind<'a> {
+    row: &'a Row,
+    children: Vec<String>,
+    siblings: Vec<String>,
+    parent: Option<String>,
+}
+
+impl grackle_db::filter::Row for WalkBind<'_> {
+    fn field(&self, name: &str) -> grackle_db::Value {
+        use grackle_db::Value as V;
+        match name {
+            "self" => V::Str(self.row.url.clone()),
+            "children" => V::str_list(self.children.clone()),
+            "siblings" => V::str_list(self.siblings.clone()),
+            "parent" => V::str_list(self.parent.clone().into_iter().collect::<Vec<String>>()),
+            _ => self.row.field(name),
+        }
+    }
+}
+
 /// Resolve `layout`/`variant` to a theme face and concatenate member rows
 /// Callers attach view context on the error.
 pub fn member_faces(

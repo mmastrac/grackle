@@ -229,8 +229,23 @@ pub(crate) fn run(
             .layout
             .as_deref()
             .with_context(|| format!("view {view}: landing embed needs a layout (member face)"))?;
-        let mut embed_html = chain::member_faces(row_thm, layout, v.variant.as_deref(), &items)
-            .with_context(|| format!("view {view}"))?;
+        let mut embed_html = match layout {
+            "tree" => {
+                let member_rows: Vec<&grackle_model::Row> =
+                    r.members.iter().filter_map(|k| db.rows.get(k)).collect();
+                chain::tree_faces(
+                    view,
+                    v.first_child.as_deref(),
+                    v.next_sibling.as_deref(),
+                    row_thm,
+                    &member_rows,
+                    &r.url,
+                )
+                .with_context(|| format!("view {view}"))?
+            }
+            _ => chain::member_faces(row_thm, layout, v.variant.as_deref(), &items)
+                .with_context(|| format!("view {view}"))?,
+        };
         if let Some(p) = preview::pagination_parts(cfg, db, view, v, r)? {
             embed_html.push_str(&row_thm.fragments.render(&p));
         }

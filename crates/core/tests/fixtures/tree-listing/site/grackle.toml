@@ -1,0 +1,52 @@
+# layout = "tree": a listing that renders as the walk's shape — the
+# recursive outline_entry stream — instead of flat face concatenation.
+# Three surfaces in one site: /guide/ is a mode-B landing whose claimed
+# index.md places the view; about.md embeds the routeless `toc`; and
+# /reverse/ overrides one protocol edge, walking its members backwards
+# (`siblings` includes self in this env, so position arithmetic works,
+# and the out-of-range hop at the boundary is Null, not an error).
+[site]
+url = "https://example.com"
+title = "Treed"
+author = "Tester"
+
+[files]
+dirs = ["{order}-{stem}"]
+
+[[collections]]
+name = "pages"
+source = "."
+file = ["{order}-{stem}", "{stem}"]
+
+  [[collections.rules]]
+  match = "**/index.{html,md}"
+  route = "/{dir}/"
+
+  [[collections.rules]]
+  match = { pattern = "**/*.{html,md}", front_matter = true }
+  route = "/{dir}/{stem}/"
+
+[views.chapters]
+from = "pages"
+where = 'glob(path, "guide/**")'
+order_by = "order"
+
+[views.toc]
+from = "chapters"
+layout = "tree"
+
+[views.manual]
+path = "/guide/"
+from = "chapters"
+layout = "tree"
+content = "guide/index.md"
+title = "Guide"
+
+[views.reverse]
+path = "/reverse/"
+from = "pages"
+where = 'glob(path, "reverse/**")'
+order_by = "order"
+layout = "tree"
+next_sibling = 'siblings[index_of(siblings, self) - 1]'
+title = "Reverse"

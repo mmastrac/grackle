@@ -260,6 +260,22 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
             .map(|t| t.url.clone())
             .unwrap_or_else(|| crate::build::asset_url(cx.baseurl, src))
     };
+    if layout == "tree" {
+        // The tree listing embedded: same walk, same stream; an embed
+        // marks no current entry.
+        let rows: Vec<&crate::model::Row> =
+            v.members.iter().filter_map(|k| cx.db.rows.get(k)).collect();
+        let proto = cfg.views.get(name);
+        return crate::assemble::chain::tree_faces(
+            name,
+            proto.and_then(|p| p.first_child.as_deref()),
+            proto.and_then(|p| p.next_sibling.as_deref()),
+            theme,
+            &rows,
+            "",
+        )
+        .with_context(|| format!("{}: view {name}", cx.source));
+    }
     let mut items = Vec::new();
     for k in &v.members {
         let Some(p) = cx.db.rows.get(k) else {

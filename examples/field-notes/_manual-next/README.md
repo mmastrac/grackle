@@ -24,11 +24,19 @@ logical names reach routes, pairing and schema scopes; the index row
 wears its directory's captured order; two dirs sharing a logical name
 is a load error. Note `dirs` landed SITE-LEVEL (`[files]`), not
 per-collection as this mock's `grackle.toml` guessed — directory naming
-is a property of the tree. Still paper: `layout = "tree"` rendering,
-the explicit `first_child`/`next_sibling` protocol keys on views,
-`index_of`, and walking a *route's* members (`from = "manual_index"`
-below): a relation pool resolves routeless sets today, so a walked
-manual set stays routeless (`chapters`) until route pools land.
+is a property of the tree. `layout = "tree"`, the protocol keys, and
+`index_of` are built too (2026-08-08): a tree listing renders as the
+recursive outline_entry stream on all three surfaces (mode-B landing,
+standalone route, `{% view %}` embed), the `first_child`/`next_sibling`
+keys are value expressions over `self`/`children`/`siblings`/`parent`
+(sibling lists INCLUDE self in that env — position arithmetic needs your
+own place; the relation env still excludes it), `index_of` + total list
+indexing make boundary hops Null instead of errors, and an edge to a
+non-member is refused ("the walk may not escape the query"). Still
+paper: walking a *route's* members (`from = "manual_index"` below) — a
+relation pool resolves routeless sets today, so a walked manual set
+stays routeless (`chapters`) until route pools land — and breadcrumbs
+consulting `parent:`.
 
 ## What it exercises
 

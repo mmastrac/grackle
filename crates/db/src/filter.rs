@@ -1548,6 +1548,19 @@ const FUNCS: &[Func] = &[
         Type::Content,
         eval_keep_blocks,
     ),
+    // Position by identity, 0-based; Null when absent. With total list
+    // indexing (out of range is Null) this makes neighbour arithmetic
+    // total: `list[index_of(list, self) + 1]` is Null at the boundary,
+    // never an error — and an empty part deletes its element.
+    Func::simple("index_of", &[Type::List, Type::Any], Type::Int, |_, args, _| {
+        match (&args[0], &args[1]) {
+            (Value::List(items), needle) if !matches!(needle, Value::Null) => items
+                .iter()
+                .position(|v| v == needle)
+                .map_or(Value::Null, |i| Value::Int(i as i64)),
+            _ => Value::Null,
+        }
+    }),
     Func::simple("to_json", &[Type::Any], Type::Str, eval_to_json),
 ];
 

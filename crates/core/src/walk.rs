@@ -62,10 +62,25 @@ fn nearest_ancestor<'a>(url: &str, urls: &'a [String]) -> Option<&'a str> {
         .map(|u| u.as_str())
 }
 
+/// A view's members as a forest: node indices into the member slice.
+pub struct Forest {
+    /// Top-level members in order.
+    pub roots: Vec<usize>,
+    /// Each member's children in order.
+    pub children: Vec<Vec<usize>>,
+    /// Depth-first preorder — reading order.
+    pub seq: Vec<usize>,
+}
+
 /// Build the family tables for one view's members, in view order. `rows`
 /// are the pivoted member rows (one locale member, deduped); `view` names
 /// the view for error text.
 pub fn tables(view: &str, rows: &[&Row]) -> Result<Tables> {
+    family(rows, &forest(view, rows)?)
+}
+
+/// The built-in shape — URL containment plus the front-matter overrides.
+pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
     let urls: Vec<String> = rows.iter().map(|r| r.url.clone()).collect();
     let by_rel: HashMap<String, usize> = rows
         .iter()
@@ -183,9 +198,12 @@ pub fn tables(view: &str, rows: &[&Row]) -> Result<Tables> {
         list.insert(at, i);
     }
 
-    // Depth-first preorder from the roots. Anything unreached is on a
-    // cycle the overrides drew — a row made its own ancestor — and that is
-    // the walk's one structural error.
+    traverse(view, rows, roots, children)
+}
+
+/// Depth-first preorder from the roots, with the walk's one structural
+/// check: anything unreached loops — a row made its own ancestor.
+fn traverse(view: &str, rows: &[&Row], roots: Vec<usize>, children: Vec<Vec<usize>>) -> Result<Forest> {
     let mut seq: Vec<usize> = Vec::new();
     let mut stack: Vec<usize> = roots.iter().rev().copied().collect();
     while let Some(i) = stack.pop() {
@@ -199,13 +217,119 @@ pub fn tables(view: &str, rows: &[&Row]) -> Result<Tables> {
             .collect();
         off.sort();
         bail!(
-            "view {view:?}: parent/prev_sibling overrides loop — these rows \
-             are their own ancestors: {}",
+            "view {view:?}: the walk's shape loops — these rows are their \
+             own ancestors: {}",
             off.join(", ")
         );
     }
+    Ok(Forest {
+        roots,
+        children,
+        seq,
+    })
+}
 
-    // Read the family off the finished shape.
+/// Decode an explicit two-edge protocol: `first_child`/`next_sibling` per
+/// member, by index. The complete LCRS encoding — everything else is
+/// derived — with the checks that keep it sound: an edge target claimed
+/// twice, or a row that is both a first child and a next sibling, is an
+/// ambiguous shape and refused; unreached rows are the cycle error.
+pub fn forest_from_edges(
+    view: &str,
+    rows: &[&Row],
+    first_child: &[Option<usize>],
+    next_sibling: &[Option<usize>],
+) -> Result<Forest> {
+    let n = rows.len();
+    let name = |i: usize| rows[i].rel.display().to_string();
+    // Inverted edges, uniqueness-checked.
+    let mut child_of: Vec<Option<usize>> = vec![None; n];
+    let mut prev_of: Vec<Option<usize>> = vec![None; n];
+    for i in 0..n {
+        if let Some(c) = first_child[i] {
+            if let Some(prior) = child_of[c] {
+                bail!(
+                    "view {view:?}: {} is the first_child of both {} and {}",
+                    name(c),
+                    name(prior),
+                    name(i)
+                );
+            }
+            child_of[c] = Some(i);
+        }
+        if let Some(s) = next_sibling[i] {
+            if let Some(prior) = prev_of[s] {
+                bail!(
+                    "view {view:?}: {} is the next_sibling of both {} and {}",
+                    name(s),
+                    name(prior),
+                    name(i)
+                );
+            }
+            prev_of[s] = Some(i);
+        }
+    }
+    for i in 0..n {
+        if child_of[i].is_some() && prev_of[i].is_some() {
+            bail!(
+                "view {view:?}: {} is both a first_child and a next_sibling \
+                 — a chain head cannot sit mid-chain",
+                name(i)
+            );
+        }
+    }
+    // Children: each parent's chain from its first_child. Roots: unclaimed
+    // rows head root chains, in view order. Chain cycles exhaust the hop
+    // budget and fall to the traversal check.
+    let chain = |head: usize| {
+        let mut out = vec![head];
+        let mut cur = head;
+        while let Some(nx) = next_sibling[cur] {
+            if out.len() > n {
+                break;
+            }
+            out.push(nx);
+            cur = nx;
+        }
+        out
+    };
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for p in 0..n {
+        if let Some(fc) = first_child[p] {
+            children[p] = chain(fc);
+        }
+    }
+    let mut roots: Vec<usize> = Vec::new();
+    for i in 0..n {
+        if child_of[i].is_none() && prev_of[i].is_none() {
+            roots.extend(chain(i));
+        }
+    }
+    traverse(view, rows, roots, children)
+}
+
+/// The built-in edges read off a forest — what an absent protocol key
+/// means, so a view may override one edge and inherit the other.
+pub fn edges(f: &Forest) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
+    let n = f.children.len();
+    let mut first_child: Vec<Option<usize>> = vec![None; n];
+    let mut next_sibling: Vec<Option<usize>> = vec![None; n];
+    for (p, kids) in f.children.iter().enumerate() {
+        first_child[p] = kids.first().copied();
+        for w in kids.windows(2) {
+            next_sibling[w[0]] = Some(w[1]);
+        }
+    }
+    for w in f.roots.windows(2) {
+        next_sibling[w[0]] = Some(w[1]);
+    }
+    (first_child, next_sibling)
+}
+
+/// Read the adjacency family off a finished shape.
+fn family(rows: &[&Row], forest: &Forest) -> Result<Tables> {
+    let urls: Vec<String> = rows.iter().map(|r| r.url.clone()).collect();
+    let (roots, children, seq) = (&forest.roots, &forest.children, &forest.seq);
     let mut tables = Tables::new();
     let sibling_chain = |list: &[usize], tables: &mut Tables| {
         for w in list.windows(2) {
