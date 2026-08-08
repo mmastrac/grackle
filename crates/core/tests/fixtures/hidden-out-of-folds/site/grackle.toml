@@ -1,0 +1,13 @@
+# The guarantee TODO-1.0's "site-declared fold must restate !draft &&
+# !hidden" defect asked a validator for, already held by mechanism: hidden
+# rows are stamped unqueryable (`queryable = '!hidden'` in the base), draft
+# rows are unpublished (or unqueryable under --profile drafts), and an
+# all-outputs fold never sees an unqueryable route. So the base's
+# flag-less sitemap (`media_type == "text/html"`) is safe as declared, and
+# a site fold needs no restated flags. This fixture is that claim: the
+# hidden page and post publish at their own URLs and appear in NO fold or
+# listing; the draft post does not publish at all.
+[site]
+url = "https://example.com"
+title = "A Fixture"
+author = "Tester"

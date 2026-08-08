@@ -522,7 +522,7 @@ Terse; generate where possible; link back to teaching chapter.
 
 ### 33. Reference
 - **33a. `grackle.toml`** — every key. Lead with `extends` (default base; `"none"` opts out); mark base-supplied keys. Then `[site]`/`theme`, `[schema]` (flags), `[html.head.*]`, `[[collections]]`+rules, `[markers]`, `[sets.*]`/`[routes.*]` (+ `default_content`), `[sets.*.fields.*]`, `[profiles.*]`, `[widgets]`, `[records.*]`, `[collections.relations.*]`, `[collections.<name>.schema]`, `[axes.*]`, `[media_types]`, `[i18n]`, `[shells.*]`, `[cache]`, `[static]`. Gone: `[related]`, `adjacency`, `kind`, `[i18n] default/locales/selector`, required `[links]` (strict default; `policy = "loose"`). Extractor = rule `file`. Mark built/specced.
-- **33b. Expression language** — grammar, ops, truthiness, functions (`truncate_*`/`outline`/`filter_blocks`/`keep_blocks`/`links`/`images`/`word_count`/`to_json`/`glob`; relation-only `embedding_similarity`/`levenshtein`), `Content` type, maps, indexing, field vocabs. `match` = separate glob.
+- **33b. Expression language** — one grammar for filter/rank/text/field: ops (`+ - * / %`, string `+` concat with Null-as-empty, parens anywhere incl. left of a comparison), nested conditionals, truthiness, maps, indexing, field vocabs. Functions: `truncate_*`/`outline`/`filter_blocks`/`keep_blocks`/`links`/`images`/`word_count`/`to_json`/`glob`/`join`/`plain`/`relative`/`levenshtein`/`embed`/`rank(value[, dim])` (ordering keys: minus flips, `+` composes disjoint dimensions); relation-ctx `embedding_similarity`/`year_gap`; `Content`/`Embedding`/`Rank` types. `match` = separate glob.
 - **33c. Row parts** — derived vocab; faces; shell parts; schema emit order. Generate from source (open Q8).
 - **33d. Front matter** — one row type: `date`, `tags`, flags, `order`, `theme`, `shell` (`raw`/`html`/`light_html`), `permalink`, typed fields. `layout:` gone. Sidecars: `X.toml` beside `X`.
 - **33e. Markdown tags** — `{% image %} {% view %} {% include %}` + widgets. `{% post_url %}` retired. Unknown verbatim.
@@ -548,6 +548,31 @@ Optional. Predict behaviour.
 - Weakness: new part vocabulary needs Rust (fragments/CSS/head don't).
 - Inherit-then-override everywhere: base config + base theme = same move; merges = three rules (by-source / by-name / per-key).
 - → `DESIGN.md`.
+
+**Documented limits** (real, understood, deliberate — each gets its line
+here or in the chapter that teaches the feature):
+
+- Same-day posts are neither's neighbour: `earlier`/`later` compare
+  day-granular dates with strict `<`. (§6g; ch. teaching relations)
+- A cross-kind relation pool may compare only fields every candidate
+  carries; the rest errors at load where checkable. (§6g)
+- A script shell's source is a content file — routed and published unless
+  excluded. (§5g; ch. 16)
+- Silent variant degradation is the design: a row-requested variant the
+  theme lacks falls back quietly; a fragment's own `data-fragment=` naming
+  a missing fragment IS a load error. The contrast is the teachable part.
+  (§5e; the themes chapter)
+- Bare-name invocation is parked: every invocation writes the path form;
+  bubble-and-bucket returns with page bundles if ever. (§6a)
+- The embedding text is the `embedding` field's own expression (title,
+  tags, body by default), so retitling re-embeds — "Related changed" after
+  a refactor is not semantic drift. (§6b; visible in `[schema.fields]`)
+- Footnote `id`s can collide when two footnoted posts list together;
+  theoretical today. (§6d)
+- The streaming rewriter's selector subset excludes `:first-of-type` and
+  `:has()` until verified. (§6d)
+- A raw-HTML body's URLs cannot be told engine-derived from authored; one
+  rewrite-stage asymmetry, scoped to unavoidable cases. (§6d)
 
 ### 36. What isn't real yet
 Ledger (from `TODO-1.0.md`):

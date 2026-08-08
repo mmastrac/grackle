@@ -31,12 +31,16 @@ of the code — check them before acting.
       document. `git show dc96d5d^:grackle/DESIGN.md` and its `themes/` sibling
       hold the pre-compression text.
 
-- [ ] **A site-declared fold over every output** *(absent `from` under a
-      fold shell)* — a routed row is routed whatever its flags say, so
-      every such route must restate `!draft && !hidden`. `View::inherited`
-      already records whose route a view is, so the validator can refuse a
-      site-declared one whose `where` omits the flags while the base's own
-      passes. (§5c)
+- [x] **A site-declared fold over every output** *(absent `from` under a
+      fold shell)* — superseded by mechanism, no validator needed: hidden
+      rows are stamped unqueryable (`queryable = '!hidden'`), drafts are
+      unpublished (or stamped unqueryable under `--profile drafts`), and an
+      all-outputs fold never sees an unqueryable route (`resolve_pool_folds`).
+      A flag-less site fold is therefore safe as declared — the base's own
+      sitemap is one. Pinned by the `hidden-out-of-folds` fixture: hidden
+      rows publish at their URLs and reach no fold; drafts don't publish.
+      The examples' restated `!draft && !hidden` are documentation, not
+      load-bearing. (§5c)
 
 ## Tooling
 
@@ -201,34 +205,35 @@ Not work until decided. The retired MERGE ledger's §7 holds the full text.
 
 ## Known gaps: document, don't fix
 
-Real, understood, and cheaper to write down than to close. Each needs a line in
-the manual (ch. 35 or the relevant chapter), not a commit. *(from doc prose)*
+Real, understood, and cheaper to write down than to close. All nine now have
+their lines in the manual outline (ch. 35 "Documented limits", 2026-08-08);
+the release-prose pass inherits them from there. *(from doc prose)*
 
-- [ ] **Same-day neighbours** — `earlier`/`later` compare day-granular with
+- [x] **Same-day neighbours** — `earlier`/`later` compare day-granular with
       strict `<`, so two posts on one day are neither's neighbour. Zero pairs in
       the corpus today. (§6g)
-- [ ] **Cross-kind relation pools** — a pool spanning kinds may compare only
+- [x] **Cross-kind relation pools** — a pool spanning kinds may compare only
       fields every candidate carries; the rest is a load error where checkable.
       (§6g)
-- [ ] **A script shell's source is a content file** — it will be routed and
+- [x] **A script shell's source is a content file** — it will be routed and
       published unless excluded. The example site shipped `shells/llms.py` this
       way. (§5g)
-- [ ] **Silent variant degradation is the design** — a row-requested variant the
+- [x] **Silent variant degradation is the design** — a row-requested variant the
       theme lacks falls back quietly; a fragment's own `data-fragment=` override
       naming a missing fragment IS a load error. The contrast is the teachable
       part. (§5e)
-- [ ] **Bare-name resolution is parked** — all 194 site invocations use paths,
+- [x] **Bare-name resolution is parked** — all 194 site invocations use paths,
       so §6a's bubble-and-bucket branch never had production coverage; it is
       specced-and-parked and the `bucket` key is deleted. §0's
       tour now writes the path form. Reintroduction trigger: page bundles
       (§5b). (§6a)
-- [ ] **Embedding text includes title and tags** — retitling re-embeds, so
+- [x] **Embedding text includes title and tags** — retitling re-embeds, so
       "Related changed" after a refactor does not indicate semantic drift. (§6b)
-- [ ] **Footnote duplicate `id` collision** — theoretical: one post has
+- [x] **Footnote duplicate `id` collision** — theoretical: one post has
       footnotes, and it only bites if two such posts ever list together. (§6d)
-- [ ] **The streaming rewriter cannot use `:first-of-type` or `:has()`** — verify
+- [x] **The streaming rewriter cannot use `:first-of-type` or `:has()`** — verify
       the selector subset before relying on either. (§6d)
-- [ ] **Raw-HTML bodies cannot distinguish engine-derived from authored URLs** —
+- [x] **Raw-HTML bodies cannot distinguish engine-derived from authored URLs** —
       one asymmetry in the rewrite stage, scoped to unavoidable cases. (§6d)
 
 ## Surveys and audits worth re-running
@@ -238,12 +243,14 @@ nobody has re-measured since the base config, the flag move and the head fold.
 
 - **Cross-site render parity** — grack.com, field-notes, minimal, raw,
   theme-preview, byte-identical under the base config. The measurement §4d rests
-  on; drift since is unmeasured.
+  on. Re-measured 2026-08-08 across the url/embedding/search/expression/rank
+  config folds: grack.com byte-identical build-over-build at every step, and
+  the example parity tests stayed green throughout.
 - **URL-set parity** (`grackle urls --against`) — the half that protects 20 years
   of inbound links, and the gate for any redirect strategy.
 - **Minimal-site line count** — the number `examples/minimal` exists to carry.
   27 → **0** under the base config. Re-run whenever defaults change; a rise wants
-  a reason.
+  a reason. Still 0 on 2026-08-08, after the url/embedding/search folds.
 - **The seams audit** (§9b) — do the crate boundaries still hold after the base
   config, the flag move and the head fold? (Three separately-harvested seams
   audits collapse to this one.)

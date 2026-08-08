@@ -7,6 +7,7 @@
 #
 #   2026-07-20: 27 non-blank, non-comment lines.
 #   2026-07-25: 0.
+#   2026-08-08: 0, after the url/embedding/search config folds.
 #
 # `extends` defaults to "default", so the base config compiled into the binary
 # (DESIGN.md §4d) supplies the three collections and their rules, the three
