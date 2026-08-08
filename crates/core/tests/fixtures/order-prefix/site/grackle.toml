@@ -1,0 +1,26 @@
+# The `{order}` extractor token: a filename prefix is a shelf position,
+# not identity. `guide/2-widgets.md` fills order = 2 and routes at
+# /guide/widgets/ — the stem capture is the logical stem, so the prefix
+# never reaches a URL, and renumbering a chapter moves nothing a reader
+# bookmarked. Order is int-compared, so 2 sorts before 10 unpadded.
+# `intro.md` has no prefix: digits-only means the ordered pattern falls
+# through rather than capturing a word. `30-zulu.md` carries `order: 1`
+# in front matter, which beats the capture — same fact, two spellings,
+# the standing precedence law.
+[site]
+url = "https://example.com"
+title = "Ordered"
+author = "Tester"
+
+[[collections]]
+name = "pages"
+source = "."
+file = ["{order}-{stem}", "{stem}"]
+
+  [[collections.rules]]
+  match = "**/index.{html,md}"
+  route = "/{dir}/"
+
+  [[collections.rules]]
+  match = { pattern = "**/*.{html,md}", front_matter = true }
+  route = "/{dir}/{stem}/"

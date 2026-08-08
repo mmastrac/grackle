@@ -1,5 +1,6 @@
 //! File patterns (`file = [...]`): capture tokens and spent axes from a path.
-//! Tokens: `{slug}`/`{stem}`, `{field.year|month|day}`, `{axis:NAME}`.
+//! Tokens: `{slug}`/`{stem}`, `{order}`, `{field.year|month|day}`,
+//! `{axis:NAME}`.
 
 use anyhow::{anyhow, bail, Context, Result};
 use regex::Regex;
@@ -100,6 +101,9 @@ impl FilePattern {
             let (key, class) = match token {
                 "slug" => ("slug", "slug"),
                 "stem" => ("stem", "stem"),
+                // Digits only, so `intro-install.md` fails this pattern and
+                // falls through to the next instead of capturing "intro".
+                "order" => ("order", "order"),
                 "year" | "month" | "day" => bail!(
                     "file pattern {fmt:?}: {{{token}}} is not a token — write \
                      {{date.{token}}} (or {{field.{token}}} for another date field)"
@@ -125,6 +129,7 @@ impl FilePattern {
             re.push_str(match class {
                 "year" => r"\d{4}",
                 "month" | "day" => r"\d{1,2}",
+                "order" => r"\d+",
                 "slug" => r"[^/]+",
                 "stem" => r".+",
                 _ => unreachable!(),
@@ -336,6 +341,43 @@ mod tests {
         assert_eq!(fr.logical_stem, "2026-01-01-hello");
         assert_eq!(fr.get("slug"), Some("hello"));
         assert_eq!(fr.axes.get("locale").map(String::as_str), Some("fr"));
+    }
+
+    /// `{order}` fills the shelf position and leaves identity: with a
+    /// `{stem}` capture the logical stem is the stem alone, so the prefix
+    /// never reaches URLs, pairing, or theme rules — renumbering a
+    /// chapter moves nothing a reader bookmarked.
+    #[test]
+    fn order_prefix_extracts_and_strips_from_identity() {
+        let axes = BTreeMap::new();
+        let patterns = [
+            FilePattern::compile("{order}-{stem}", &axes).unwrap(),
+            FilePattern::compile("{stem}", &axes).unwrap(),
+        ];
+        let k = extract(&patterns, "10-install").unwrap();
+        assert_eq!(k.get("order"), Some("10"));
+        assert_eq!(k.get("stem"), Some("install"));
+        assert_eq!(k.logical_stem, "install");
+        // Digits only: a word prefix is no order, the pattern falls
+        // through instead of capturing "intro".
+        let k = extract(&patterns, "intro-install").unwrap();
+        assert!(k.get("order").is_none());
+        assert_eq!(k.logical_stem, "intro-install");
+    }
+
+    /// Order and the locale suffix compose inside one pattern string —
+    /// enumeration in the pattern list, no composition rule.
+    #[test]
+    fn order_composes_with_the_locale_suffix_in_one_pattern() {
+        let axes = locale_axis();
+        let patterns = [
+            FilePattern::compile("{order}-{stem}.{axis:locale}", &axes).unwrap(),
+            FilePattern::compile("{order}-{stem}", &axes).unwrap(),
+        ];
+        let k = extract(&patterns, "20-themes.fr").unwrap();
+        assert_eq!(k.get("order"), Some("20"));
+        assert_eq!(k.logical_stem, "themes");
+        assert_eq!(k.axes.get("locale").map(String::as_str), Some("fr"));
     }
 
     #[test]

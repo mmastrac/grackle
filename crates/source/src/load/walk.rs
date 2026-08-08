@@ -273,6 +273,23 @@ pub(crate) fn walk_site(
         let worn = cascade(&checked, &f.rel)?;
 
         // Reads the block, not identity: sidecar says nothing about the file's bytes.
+        // Front matter wins over the `{order}` capture — the same fact in
+        // two places, adjudicated like dates. The capture is int-compared
+        // downstream, so `2-` sorts before `10-` unpadded.
+        let order = match fm.order {
+            Some(o) => Some(o),
+            None => match captures.and_then(|c| c.get("order")) {
+                Some(raw) => Some(raw.parse::<i64>().with_context(|| {
+                    format!(
+                        "{}: file pattern {{order}} captured {raw:?}, which \
+                         does not fit an integer",
+                        f.rel.display()
+                    )
+                })?),
+                None => None,
+            },
+        };
+
         let rendered = crate::shell::renders(f.has_front_matter, worn.shell.as_deref());
         // Description page (html output from row fields, not bytes) is not built yet.
         if rendered && object_shaped {
@@ -373,7 +390,7 @@ pub(crate) fn walk_site(
             sidecar: sidecar.is_some(),
             size: f.size,
             title,
-            order: fm.order,
+            order,
             theme: worn.theme,
             shell: worn.shell,
             fields: {
