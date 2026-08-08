@@ -7,10 +7,17 @@
 # through rather than capturing a word. `30-zulu.md` carries `order: 1`
 # in front matter, which beats the capture — same fact, two spellings,
 # the standing precedence law.
+# `[files] dirs` does the same for DIRECTORY components: `guide/20-more/`
+# routes at /guide/more/, its index row wears order 20 (so the section
+# tree places the part), and the `.schema.toml` inside it governs through
+# the logical name — `flavor:` on 5-deep.md type-checks and renders.
 [site]
 url = "https://example.com"
 title = "Ordered"
 author = "Tester"
+
+[files]
+dirs = ["{order}-{stem}"]
 
 [[collections]]
 name = "pages"

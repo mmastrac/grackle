@@ -761,6 +761,12 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
     }
     // Sidecars on declaration walk: `exclude` is dirs-only, so `*.toml` cannot silence them.
     let mut sidecars = Sidecars::default();
+    // `[files] dirs` compiled once for both walks: schema scopes register
+    // at LOGICAL directory positions because content resolves them by
+    // logical parent (the i18n prefix selector's promise, extended to
+    // directory renaming). Sections, markers, styles and sidecars key
+    // physical paths on both sides and need no mapping.
+    let dir_patterns = filename::compile_dirs(&cfg.files.dirs)?;
     let b = store::walker_declarations(&root, &not_content, cfg.files.gitignore());
     for entry in b.build().filter_map(|e| e.ok()) {
         if !entry.file_type().is_some_and(|t| t.is_file()) {
@@ -777,7 +783,10 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
         } else if entry.file_name() == ".schema.toml" {
             let text = std::fs::read_to_string(entry.path())
                 .with_context(|| format!("reading {}", entry.path().display()))?;
-            schemas.add(dir, &text, rel)?;
+            match dir_patterns.is_empty() {
+                true => schemas.add(dir, &text, rel)?,
+                false => schemas.add(&filename::logical_dir(&dir_patterns, dir).0, &text, rel)?,
+            }
         } else {
             sidecars.offer(entry.path(), rel)?;
         }
@@ -798,6 +807,7 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
         &markers,
         &sidecars,
         &schemas,
+        &dir_patterns,
         &not_content,
         &mut db.warnings,
     )?;

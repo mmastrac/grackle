@@ -237,6 +237,59 @@ pub fn dates_from_captures(
     Ok(out)
 }
 
+/// Compile `[files] dirs = [...]` patterns. Directory components carry a
+/// name and a shelf position and nothing else, so only `{order}` and
+/// `{stem}` mean anything here — a date or axis token is refused rather
+/// than silently matching nothing.
+pub fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
+    patterns
+        .iter()
+        .map(|p| {
+            let mut rest = p.as_str();
+            while let Some(open) = rest.find('{') {
+                let close = rest[open..]
+                    .find('}')
+                    .ok_or_else(|| anyhow!("unclosed '{{' in dirs pattern {p:?}"))?
+                    + open;
+                let token = &rest[open + 1..close];
+                if token != "order" && token != "stem" {
+                    bail!(
+                        "dirs pattern {p:?}: {{{token}}} has no meaning on a \
+                         directory component — the tokens here are {{order}} \
+                         and {{stem}}"
+                    );
+                }
+                rest = &rest[close + 1..];
+            }
+            FilePattern::compile(p, &AxisValues::new())
+        })
+        .collect()
+}
+
+/// Map a directory path through the `dirs` patterns, component by
+/// component: a matching component's `{stem}` is its logical name; a
+/// non-matching component passes through whole. Returns the logical path
+/// and the LAST component's `{order}` capture — the immediate directory's
+/// shelf position, which its index row wears.
+pub fn logical_dir(patterns: &[FilePattern], dir: &std::path::Path) -> (std::path::PathBuf, Option<String>) {
+    let mut out = std::path::PathBuf::new();
+    let mut last_order = None;
+    for comp in dir.iter() {
+        let s = comp.to_string_lossy();
+        match patterns.iter().find_map(|f| f.parse(&s)) {
+            Some(m) => {
+                last_order = m.get("order").map(str::to_owned);
+                out.push(m.logical_stem);
+            }
+            None => {
+                last_order = None;
+                out.push(comp);
+            }
+        }
+    }
+    (out, last_order)
+}
+
 /// First matching pattern (full path key, then basename).
 pub fn extract(patterns: &[FilePattern], path_key: &str) -> Option<FileMatch> {
     let name = path_key.rsplit('/').next().unwrap_or(path_key);
@@ -378,6 +431,26 @@ mod tests {
         assert_eq!(k.get("order"), Some("20"));
         assert_eq!(k.logical_stem, "themes");
         assert_eq!(k.axes.get("locale").map(String::as_str), Some("fr"));
+    }
+
+    /// Directory patterns: `{order}`/`{stem}` only, mapped per component,
+    /// with the LAST component's order returned (the immediate directory's
+    /// — a non-matching final component resets it to nobody's).
+    #[test]
+    fn dirs_patterns_map_components_and_carry_the_immediate_order() {
+        let e = compile_dirs(&["{date.year}-{stem}".into()])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("no meaning on a directory"), "{e}");
+
+        let pats = compile_dirs(&["{order}-{stem}".into()]).unwrap();
+        let (mapped, ord) = logical_dir(&pats, std::path::Path::new("guide/20-more"));
+        assert_eq!(mapped, std::path::Path::new("guide/more"));
+        assert_eq!(ord.as_deref(), Some("20"));
+
+        let (mapped, ord) = logical_dir(&pats, std::path::Path::new("10-a/plain"));
+        assert_eq!(mapped, std::path::Path::new("a/plain"));
+        assert!(ord.is_none());
     }
 
     #[test]

@@ -17,12 +17,18 @@ derived names in the relation env, walked over a set's declared order or a
 collection's path order, with URL containment giving the tree shape and
 the `parent:`/`prev_sibling:` front-matter overrides (cycle-checked)
 reshaping it. The base's `earlier`/`later` are adjacency now, which
-retired the same-day-posts documented limit. Still paper: the `{order}`
-token, `dirs =`, `layout = "tree"` rendering, the explicit
-`first_child`/`next_sibling` protocol keys on views, `index_of`, and
-walking a *route's* members (`from = "manual_index"` below): a relation
-pool resolves routeless sets today, so a walked manual set stays
-routeless (`chapters`) until route pools land.
+retired the same-day-posts documented limit. The `{order}` token and `[files] dirs`
+are built too (2026-08-08): file prefixes fill `order` as an int (FM
+wins), directory components map through `dirs = ["{order}-{stem}"]` —
+logical names reach routes, pairing and schema scopes; the index row
+wears its directory's captured order; two dirs sharing a logical name
+is a load error. Note `dirs` landed SITE-LEVEL (`[files]`), not
+per-collection as this mock's `grackle.toml` guessed — directory naming
+is a property of the tree. Still paper: `layout = "tree"` rendering,
+the explicit `first_child`/`next_sibling` protocol keys on views,
+`index_of`, and walking a *route's* members (`from = "manual_index"`
+below): a relation pool resolves routeless sets today, so a walked
+manual set stays routeless (`chapters`) until route pools land.
 
 ## What it exercises
 

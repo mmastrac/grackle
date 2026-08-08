@@ -1,0 +1,18 @@
+# Two physical directories, one logical name: ambiguous identity,
+# refused at load rather than colliding wherever logical paths reach.
+[site]
+url = "https://example.com"
+title = "Collision"
+author = "Tester"
+
+[files]
+dirs = ["{order}-{stem}"]
+
+[[collections]]
+name = "pages"
+source = "."
+file = ["{stem}"]
+
+  [[collections.rules]]
+  match = "**/index.{html,md}"
+  route = "/{dir}/"

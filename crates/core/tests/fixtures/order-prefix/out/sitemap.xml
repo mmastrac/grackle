@@ -10,6 +10,12 @@
 <loc>https://example.com/guide/intro/</loc>
 </url>
 <url>
+<loc>https://example.com/guide/more/</loc>
+</url>
+<url>
+<loc>https://example.com/guide/more/deep/</loc>
+</url>
+<url>
 <loc>https://example.com/guide/widgets/</loc>
 </url>
 <url>

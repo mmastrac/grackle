@@ -365,6 +365,8 @@ impl Shaped for FilesCfg {
             // Site entries join the base's: the walk honours the union.
             annotated("exclude", |f: &FilesCfg| &f.exclude, Law::Prepend),
             annotated("include", |f: &FilesCfg| &f.include, Law::Prepend),
+            // Site patterns try first, like every ordered pattern list.
+            annotated("dirs", |f: &FilesCfg| &f.dirs, Law::Prepend),
         ])
     }
 }
@@ -853,6 +855,14 @@ pub struct FilesCfg {
     /// Re-admit paths `exclude` or the dot/underscore skip took out.
     #[serde(default)]
     pub include: Vec<String>,
+    /// Directory-component patterns (`["{order}-{stem}"]`): every path
+    /// component is tried against these, first match wins. `{stem}` is
+    /// the component's logical name — what routes, pairing and schema
+    /// scopes see — and `{order}` its shelf position, worn by the
+    /// directory's index row. Site-level because directory naming is a
+    /// property of the tree, not of any one collection.
+    #[serde(default)]
+    pub dirs: Vec<String>,
 }
 
 impl FilesCfg {

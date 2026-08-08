@@ -11,9 +11,14 @@ pub(crate) fn walk_site(
     markers: &Markers,
     sidecars: &Sidecars,
     schemas: &Schemas,
+    dirs: &[filename::FilePattern],
     not_content: &store::NotContent,
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<Row>, Vec<PathBuf>)> {
+    // Two physical directories must not share one logical name: the
+    // identity would be ambiguous everywhere logical paths reach.
+    let mut dir_spaces: std::collections::HashMap<PathBuf, PathBuf> =
+        std::collections::HashMap::new();
     let root = cfg.root();
     // `None` = no embed subset declared (not the same as empty).
     let embed_subset = cfg.embeds.compiled()?;
@@ -203,10 +208,49 @@ pub(crate) fn walk_site(
             }
             None => (scope_rel.clone(), pairing_default.clone()),
         };
+        // Directory components pass through `[files] dirs`: the logical
+        // name is what routes, pairing and schema scopes see; the
+        // physical prefix stays on disk, in section trees, and in the
+        // fundamental path order.
+        let (logical_rel, dir_order) = match dirs.is_empty() {
+            true => (logical_rel, None),
+            false => {
+                let parent = logical_rel.parent().unwrap_or(Path::new(""));
+                let (mapped, ord) = filename::logical_dir(dirs, parent);
+                let file = logical_rel.file_name().map(|n| n.to_os_string());
+                (
+                    match file {
+                        Some(n) => mapped.join(n),
+                        None => mapped,
+                    },
+                    ord,
+                )
+            }
+        };
         let logical_root: PathBuf = match scope.owned() {
             Some(src) => src.join(&logical_rel),
             None => logical_rel.clone(),
         };
+        if !dirs.is_empty() {
+            let logical_parent = logical_root.parent().unwrap_or(Path::new("")).to_path_buf();
+            let physical_parent = f.rel.parent().unwrap_or(Path::new("")).to_path_buf();
+            match dir_spaces.entry(logical_parent) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(physical_parent);
+                }
+                std::collections::hash_map::Entry::Occupied(e) => {
+                    if *e.get() != physical_parent {
+                        bail!(
+                            "directories {:?} and {:?} share the logical name \
+                             {:?} — two shelves, one identity; renumber one",
+                            e.get().display().to_string(),
+                            physical_parent.display().to_string(),
+                            e.key().display().to_string(),
+                        );
+                    }
+                }
+            }
+        }
         scope.found.set(scope.found.get() + 1);
         check_on_demand_cover(&logical_rel, &routing)?;
         let on_demand = routing.on_demand;
@@ -275,19 +319,30 @@ pub(crate) fn walk_site(
         // Reads the block, not identity: sidecar says nothing about the file's bytes.
         // Front matter wins over the `{order}` capture — the same fact in
         // two places, adjudicated like dates. The capture is int-compared
-        // downstream, so `2-` sorts before `10-` unpadded.
+        // downstream, so `2-` sorts before `10-` unpadded. An index row is
+        // its directory's identity, so with no order of its own it wears
+        // the directory's captured one.
         let order = match fm.order {
             Some(o) => Some(o),
-            None => match captures.and_then(|c| c.get("order")) {
-                Some(raw) => Some(raw.parse::<i64>().with_context(|| {
-                    format!(
-                        "{}: file pattern {{order}} captured {raw:?}, which \
-                         does not fit an integer",
-                        f.rel.display()
-                    )
-                })?),
-                None => None,
-            },
+            None => {
+                let captured = captures
+                    .and_then(|c| c.get("order"))
+                    .map(String::as_str)
+                    .or(match stem == "index" {
+                        true => dir_order.as_deref(),
+                        false => None,
+                    });
+                match captured {
+                    Some(raw) => Some(raw.parse::<i64>().with_context(|| {
+                        format!(
+                            "{}: {{order}} captured {raw:?}, which does not \
+                             fit an integer",
+                            f.rel.display()
+                        )
+                    })?),
+                    None => None,
+                }
+            }
         };
 
         let rendered = crate::shell::renders(f.has_front_matter, worn.shell.as_deref());
