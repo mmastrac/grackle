@@ -78,8 +78,10 @@ Fold shells (`atom` / `sitemap` / `search` / script) stay serializations.
 
 Engine part vocabulary is **derived** at theme load from base + theme
 fragments plus declared field schemas (`[schema]` / theme `.schema.toml`).
-Stream and map slots must declare their child with `data-fragment` (e.g.
-`data-slot="crumbs" data-fragment="crumb"`). There is no handwritten
+Stream and map slots may declare their child with `data-fragment` (e.g.
+`data-slot="crumbs" data-fragment="crumb"`); omitted, the child falls back
+to canonical rendering, but an explicit `data-fragment` must resolve to a
+fragment of the right kind. There is no handwritten
 `parts.toml`. A theme's `.schema.toml` may add fields as parts on `row`
 (may not retype existing parts).
 
@@ -113,6 +115,7 @@ wins over earlier; a file always wins over an inline).
 
 ## 5. Chrome parts
 
-The five chrome parts (`axes`, `search`, `feed`, `scheme`,
-`profile_notice`) and the `chrome` cluster live in themes/DESIGN.md §10;
-first writer per part resolves collisions.
+The four chrome parts (`axes`, `search`, `feed`, `scheme`) and the `chrome`
+cluster live in themes/DESIGN.md §10; first writer per part resolves
+collisions. The active profile is stamped separately as a plain
+`data-profile` attribute on the root shell, not as a chrome part.

@@ -17,7 +17,18 @@ of the code — check them before acting.
 
 ## Defects
 
-- [ ] **Audit the compressed docs for claims whose correction was deleted** —
+- [x] **Audit the compressed docs for claims whose correction was deleted** —
+      **Ran 2026-08-08** as a two-stage agent audit (13 finders confirming
+      every checkable claim against the code, one adversarial verifier per
+      section): 56 confirmed stale claims across DESIGN.md / THEME.md /
+      themes/DESIGN.md, 1 refuted, 55 fixed + the q34 ledger paragraph fixed
+      by hand. Dominant pattern was exactly the predicted one: the
+      `[sets.*]`/`[routes.*]` → `[views.*]` rename left a dozen superseded
+      spellings standing; the rest were retired keys (`kind`,
+      `filename_formats`, `[cache]`), fictional structures (`post_ix`,
+      `object_schema`, the four layout kinds), and drift from the 2026-08-08
+      config folds. Method worth re-running after the next compression pass.
+      Original charge follows. —
       the one failure mode of the compression pass. These documents state a
       claim in one section and correct it in another, and the correction usually
       lives in the dated ledger prose the criteria classify as build narration.
@@ -171,8 +182,11 @@ design question without a release consequence and is not listed here.
       hole drops that part silently, and a deliberate omission is byte-identical
       to a forgotten one. `explain --parts` above is the partial answer that
       needs no settlement.
-- [ ] **q34 — three "not content" lists.** `slots.rs` and `serve.rs` carry
-      private skip lists that can drift from `exclude`. Silent when it happens.
+- [x] **q34 — three "not content" lists.** Paid by `fcc38fd`: one shared
+      `store::NotContent` is the only definition (tree walk, declaration
+      walks, slots, serve's watcher); `themes` is a separate positional fact
+      named once (`store::THEMES`). The private skip lists are gone, so there
+      is nothing left to drift. §11 item 34 rewritten to match.
 - [ ] **q14 — `<style>` auto-scoping default.** A decision, not a build; cheap to
       settle and it blocks per-post CSS. *(The retired MERGE ledger's q4 is the layering half.)*
 

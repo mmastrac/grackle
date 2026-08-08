@@ -34,25 +34,25 @@ The post lands in `blog` at `/blog/2026/07/17/espresso-grinder/`.
 **2. Views query it.** Queries are declared once, never in loops:
 
 ```toml
-[sets.published]
+[views.published]
 from  = "posts"
 where = "!draft && !hidden"
 
-[routes.blog_index]
+[views.blog_index]
 from     = "published"
 paths    = ["/blog/", "/blog/page/{n}/"]
 ```
 
-**A view is a query; a route is where it lands.** The new post enters
+**A view is a query; a `path`/`paths` is where it lands.** The new post enters
 `published` and appears in `/blog/`, the feed, tag pages, archives, and home.
 
 **3. Rendering produces structure, not a string.** The body becomes a doc model:
 blocks (addressable by position), notes (footnotes), rewrites (CSS selectors),
 and facts (typed truths: `data-truncated`, image dimensions).
 
-**4. A layout kind fills named parts.** Kinds are `document`, `listing`, `feed`,
-`raw`. A `document` emits a part map — `title`, `crumbs`, `tags`, `content`,
-`notes` — each flat, semantic HTML.
+**4. A layout emits a part map.** The kind is `row` — one presence-driven
+shape for every row. A row emits a part map — `title`, `crumbs`, `tags`,
+`content`, `notes` — each flat, semantic HTML.
 
 **5. The theme places parts in slots.** A fragment is straight-line HTML with
 holes: `data-slot="title"`, `data-slot-href="url"`. An empty part **deletes its
@@ -68,7 +68,7 @@ without touching any layer above CSS.
 ```
 $ grackle build     # materialize every route (~0.4s)
 $ grackle serve     # resident db, save → invalidate → browser reload
-$ grackle query 'posts where "rust" in tags'
+$ grackle query posts --has tags=rust
 $ grackle explain /blog/2026/07/17/espresso-grinder/
 ```
 
@@ -78,7 +78,7 @@ $ grackle explain /blog/2026/07/17/espresso-grinder/
 |---|---|
 | a new post | one markdown file |
 | hide a subtree from search | `touch code/legacy/.noindex` |
-| a recent Rust posts box | a `[sets]` entry with a filter |
+| a recent Rust posts box | a `[views]` entry with a filter |
 | a new look, dark mode included | copy a theme directory, edit HTML + CSS |
 
 The rule: **want an `if` → you're missing a fact; want a `for` → you're missing a
@@ -105,7 +105,7 @@ layer, and grackle maintains a live, queryable view over it.
 FsStore
   ├─ table mapping: directory ↔ table (from config)
   ├─ row identity: source path, always (§3; (date, slug) is an INDEX)
-  ├─ row version:  content hash (mtime+size as a fast pre-check)
+  ├─ row version:  mtime XOR size (metadata only, no content hash)
   └─ event ingest: notify watcher → debounced batch → one transaction
 ```
 
@@ -162,14 +162,14 @@ There is no origins table any more, because there are no origins: one walk
 (§3's *Membership is disjoint*) offers every file to one ordered rule sequence,
 and one constructor builds every row it claims — rule defaults, marker
 defaults, schema validation, rung 0, the rendering law, routing. What used to
-be three tables is one `SiteDb.rows` and three lists of keys, and each list is
+be three tables is one `SiteDb.rows` and a shared set of indexes, each one
 keyed off a FACT rather than off which loader made the row:
 
 | key list | what puts a row in it | what it buys |
 |---|---|---|
-| `post_ix` | the claiming scope's **role** (`kind = "posts"`) | the dated indexes (`(date, slug)` unique, `by_slug`, `by_tag`, `by_year_month`), adjacency |
-| `object_ix` | the **extension fact** — an objects scope's globs claim the path (rule-claimed membership) | `by_name` (non-unique), the header read that fills `width`/`height`, the listing pass's picture preview |
-| `page_ix` | neither | the path hierarchy: `ancestors`, `children` |
+| `by_key`, `by_date_keys`, `by_multi_key`, adjacency | a collection whose `source` names a dated subtree | the dated index (`(date, slug)` unique via `by_key`), per-declared-date-field and per-declared-list-field lookups (`by_date_keys`, `by_multi_key`), adjacency |
+| `by_name` | the **extension fact** — an objects scope's globs claim the path (rule-claimed membership) | `by_name` (non-unique), the header read that fills `width`/`height`, the listing pass's picture preview |
+| *(none)* | neither | `ancestors`/`children` computed live off the URL, not looked up |
 
 Identity is the source path in all three, for both table kinds. `(date, slug)`
 is a *unique index* over posts, not the primary key — drafts have no date in
@@ -182,9 +182,11 @@ on which vector it arrived in.
 
 **Membership is a filter now.** An object view's base is `collection ==
 "<the objects collection>"`, ANDed onto the view's own predicate. The two halves
-parse against *different* schemas on purpose — the author's filter type-checks
-against `object_schema`, so `where = "draft"` on a gallery is a load error, while
-the membership clause names a column only the full row schema has.
+parse against the *same* schema — the author's filter and the membership
+clause both type-check against the single, site-wide `row_filter_schema()`, so
+`where = "draft"` on a gallery type-checks fine (`draft` is declared
+globally); only the membership clause reaches for a column, `collection`, the
+author's own filter never needs.
 
 So a gallery selects by the SCOPE that claimed a row while the index above
 selects by the extension fact. The two agree wherever no objects rule gates on
@@ -277,9 +279,9 @@ title   = "grack.com"
 author  = "Matt Mastracci"
 
 [[collections]]
-kind   = "posts"
+name   = "posts"
 source = "_posts"
-filename_formats = ["{year}-{month}-{day}-{slug}", "{month}-{day}-{year}-{slug}"]
+file = ["{date.year}-{date.month}-{date.day}-{slug}", "{date.month}-{date.day}-{date.year}-{slug}"]
 
   [[collections.rules]]
   match    = "drafts/**"
@@ -291,7 +293,7 @@ filename_formats = ["{year}-{month}-{day}-{slug}", "{month}-{day}-{year}-{slug}"
   route    = "/blog/{year}/{month:02}/{day:02}/{slug}/"
 
 [[collections]]
-kind   = "tree"
+name   = "pages"
 source = "."
 
   [[collections.rules]]
@@ -303,7 +305,7 @@ source = "."
   route = "/{dir}/{stem}/"
 
 [[collections]]
-kind = "objects"
+name = "images"
 
   [[collections.rules]]
   match = "assets/branding/logo.png"
@@ -325,9 +327,10 @@ does it land", and the answer is visible in `--effective` beside every other
 rule. **Rule globs compile case-insensitively** — the scan lowercased an
 extension before comparing and a glob would not have, and `.PNG` must stay a
 `png`. The old key is a parse error. **Nor `exclude`/`include`**:
-those are the tree collection's keys, because what counts as content is decided
-once for the whole site (§4c) and every other scope picks its rows out of that
-one walk — a narrowing an objects scope wants is a narrowing of its `match`.
+those are `[files]`'s keys, global and site-wide, because what counts as
+content is decided once for the whole site (§4c) and every other scope picks
+its rows out of that one walk — a narrowing an objects scope wants is a
+narrowing of its `match`.
 **Nor `front_matter`**: an objects rule selects by shape, and the
 identity gate belongs to the scopes that parse. Which rows are pictures is the
 extension fact — read off the path alone, and read that way by the objects
@@ -414,19 +417,19 @@ one supplier, not one per collection kind:
 | `{year}` `{month}` `{day}` | the row's date — front matter first, then the extractor | where the row has a date |
 | a declared axis (`{theme}`, `{axis:locale}`, …) | nothing here: it is handed back as a placeholder for the member materializer to spend (q53, §6f) | where the axis is declared |
 
-**The extractor is `filename_formats`, and it is a RULE's key.** Formats are
+**The extractor is `file`, and it is a RULE's key.** Formats are
 tried in order; the first that describes the stem supplies whatever it names —
 a format need not name all four tokens, and `{slug}` alone is a legal one.
-A collection's own `filename_formats` survives as the **default its rules
+A collection's own `file` survives as the **default its rules
 inherit** (a bag key feeding rule defaults, the shape `[site]` already has);
 a rule declaring its own list overrides it for the rows it governs, first
 writer wins per key like every other rule key.
 
 ```toml
   [[collections.rules]]
-  match            = "legacy/**"
-  filename_formats = ["{month}-{day}-{year}-{slug}"]   # this subtree only
-  route            = "/blog/{year}/{month:02}/{slug}/"
+  match = "legacy/**"
+  file  = ["{date.month}-{date.day}-{date.year}-{slug}"]   # this subtree only
+  route = "/blog/{year}/{month:02}/{slug}/"
 ```
 
 The two halves used to live in different loaders and neither knew the
@@ -454,7 +457,7 @@ which first-writer-wins silences. That is what keeps `{% image %}`'s
 path on every site that declared one; where a site did not, the anchor takes
 the strong address instead, because it is an affordance rather than a link.
 
-The one image the base still routes is `favicon.{svg,png,webp,gif}` at the site
+The one image the base still routes is `favicon.{svg,png,webp,gif,ico}` at the site
 root: `[html.head.link] icon` links `site.icon` (§4d), so leaving it to the
 embed policy would ship a `<link rel="icon">` pointing at nothing — which is
 the "unless the absence of that URL would be a bug on any site" clause of the
@@ -493,7 +496,7 @@ an explicit `permalink:` in the file wins outright.
 ### Several collections, one table *(built 2026-07-19)*
 
 A collection is a *source*, not a table. `_posts` and `_drafts` are two
-sources of one corpus — same row shape, schema, views — so every `kind =
+sources of one corpus — same row shape, schema, views — so every `name =
 "posts"` collection contributes rows and the posts table is indexed **once,
 over all of them**. Before this, a second posts collection silently overwrote
 the first with no warning.
@@ -511,10 +514,11 @@ is the subtree that scope OWNS. A tree's decorative source is neither — the
 tree's effective source is the root whatever it wrote.) So there is nothing for a
 second collection of either kind to contribute — and the loader once
 took whichever came last in name order, dropping the other's rules and
-`schema` in silence (and, for a tree, its `exclude`/`include` — which are a **tree collection's keys and no other's**: what counts as
+`schema` in silence (and, for a tree, `[files]`'s `exclude`/`include` —
+global, site-wide keys: what counts as
 content is decided once, §4c) — the same disease this section
 records as fixed for posts, still live at the two kinds that never got
-multi-source support. A second `kind = "tree"` or `kind = "objects"` collection
+multi-source support. A second `name = "pages"` or `name = "images"` collection
 is now a load error naming both entries, and saying which of them came from the
 base: since collections key on `source`, a site that declares its
 tree anywhere but `.` inherits the base's beside its own rather than replacing
@@ -533,9 +537,10 @@ A profile is a **fenced config overlay plus a veto block**. Its body is a
 partial config — `[profiles.NAME.<path>]` merges over the effective config by
 the same two laws every other table obeys — and the fence is what
 keeps it a projection: it may write what the output *says* and what the queries
-*select* (`site`, `html`, `sets`, `routes`, `i18n`, `records`, `widgets`,
-`shells`, `axes`), and never what *loads* (`collections`, `schema`, `markers`,
-`root`, `gitignore`, `extends`, `parts`, `links`, and `profiles` — no
+*select* (`site`, `html`, `views`, `i18n`, `records`, `widgets`,
+`shells`, `axes`, `media_types`, `assets`), and never what *loads* (`collections`,
+`embeds`, `schema`, `markers`, `root`, `files`, `metadata`, `extends`, `links`,
+and `profiles` — no
 recursion). **The database is identical under every profile**, which is what
 makes two projections comparable and lets one resident db answer for several.
 
@@ -548,8 +553,8 @@ makes two projections comparable and lets one resident db answer for several.
   [profiles.drafts.site]
   url = "https://drafts.example.com"   # a bag: patches one key, keeps the rest
 
-  # A definition: this REPLACES [sets.published] entire, so it restates it.
-  [profiles.drafts.sets.published]
+  # A definition: this REPLACES [views.published] entire, so it restates it.
+  [profiles.drafts.views.published]
   from = ["posts", "drafts"]
   where = "!hidden"          # the one clause that changes
   order_by = "-date"
@@ -557,7 +562,7 @@ makes two projections comparable and lets one resident db answer for several.
 
 **The shape decides how each entry merges, and there is no annotation.**
 `[site]` is a bag, so a profile patches one key of it and the rest stand;
-a `[sets.*]` entry is a *definition*, and a definition is an atom — you never
+a `[views.*]` entry is a *definition*, and a definition is an atom — you never
 inherit half of one (Law 2), here or in `extends`. That is why a profile
 relaxing one clause of a query restates the query. The projected table is then
 deserialized like any other, so every path a profile writes is validated by
@@ -601,7 +606,7 @@ second one, so a broken overlay in a profile you are not building today does
 not wait for the day you build it. A profile's `where` is type-checked against
 the vocabulary of the view it replaces — same vocabulary, same pass, same error
 as that view's own, with the profile named because the text is not in any
-`[sets]` entry the reader can go and look at.
+`[views]` entry the reader can go and look at.
 
 **A profile adding a view is legal**, because a registry is what it is: an
 entry nothing shadows is a new definition, held to the same rules as any other
@@ -807,7 +812,9 @@ reads the other kinds' copies).
 ## 4d. The base config: `extends`, and the empty file
 
 `crates/source/assets/base.toml` is compiled in with `include_str!`, exactly as
-`parts.toml` and the base theme are, and every config inherits it unless it
+the base theme's fragments are (the part vocabulary itself is derived from
+field schemas plus theme fragments, not a compiled-in table), and every
+config inherits it unless it
 says `extends = "none"`. Same word as `theme.toml`'s, because it is the same
 operation — a union merge where the child wins — and one word means one thing
 to learn.
@@ -821,7 +828,7 @@ fourth.
 | shape | rule | already the law for |
 |---|---|---|
 | `[[collections]]` | merge by **source**; the site's rules **prepend** | §4 first-writer-wins — the site's rule is nearer, so it writes the route and the base's `**` fills the rest |
-| registries of definitions — `[sets.*]`, `[routes.*]`, `[axes.*]`, `[markers]`, `[widgets]`, `[shells]`, `[profiles]`, `[records.*.*]`, `[i18n.strings.*]` | **shadow by name**, whole entry | a theme fragment shadowing the base's file of the same name (§5e) |
+| registries of definitions — `[views.*]`, `[axes.*]`, `[markers]`, `[widgets]`, `[shells]`, `[profiles]`, `[records.*.*]`, `[i18n.strings.*]` | **shadow by name**, whole entry | a theme fragment shadowing the base's file of the same name (§5e) |
 | settings bags — `[site]`, `[i18n]`, `[links]`, scalars | **per key, child wins** | front matter over rule defaults (§4) |
 
 The two lists are descriptions, not a table the code consults: Law 2
@@ -832,7 +839,7 @@ construction. `[axes.*]` joined the first row that way — until then it
 fell through to wholesale replace, which is the bug that made the law
 structural.
 
-The registry rule is the one worth stating aloud: **your `[routes.feed]`
+The registry rule is the one worth stating aloud: **your `[views.feed]`
 replaces the base's entire**, so you never have to know what the base put in a
 table to predict what overriding it does. Merging into one would mean a site's
 feed silently inheriting a `limit` it never wrote.
@@ -863,7 +870,7 @@ on every inheriting site at `/{path}` — a public URL per asset that no author
 wrote down and none could decline short of `extends = "none"`. It routes none
 now. The clause after the comma got its first use at the same moment: a site
 icon IS a URL whose absence would be a bug on any site, because the base's own
-`[html.head.link] icon` points at it, so `favicon.{svg,png,webp,gif}` is routed
+`[html.head.link] icon` points at it, so `favicon.{svg,png,webp,gif,ico}` is routed
 and nothing else is.
 
 Rule 2 needed a mechanism, not just discipline: **an inherited route with no
@@ -878,7 +885,7 @@ recorded before the merge blurs them (`View::inherited`).
 `/` is the one URL every site has its own opinion about, and the base ships it
 anyway — because the alternative was an empty config with no homepage. What
 makes that safe is a new key, Matt's shape: **`default_content` claims a row if
-that row exists.** The base's `[routes.home]` carries
+that row exists.** The base's `[views.home]` carries
 `default_content = "index.{md,html}"`, and three outcomes fall out, each
 leaving exactly one thing at the URL:
 
@@ -891,7 +898,7 @@ leaving exactly one thing at the URL:
 The third row is what makes this safe to inherit, and it was found by
 breaking: the first build of grack.com under the base config failed with
 *"view home: content index.html never places `{% view home %}`"*. grack.com's
-homepage is hand-built and says nothing about `[routes.home]` — a route it
+homepage is hand-built and says nothing about `[views.home]` — a route it
 never wrote must not change how it renders. **An explicit `content` is a
 promise the engine holds you to; a defaulted one is an offer the row may
 decline.** Once the offer can be declined, the must-place check (§5h) stays
@@ -970,8 +977,8 @@ Two live users, which is what keeps the escape hatch real:
   It is also the answer to "what am I inheriting" that a person can read and
   argue with; `grackle config --effective` is the exact one.
 - **`examples/theme-preview/`**, whose shape the base did not anticipate: one posts
-  collection published across a fourteen-member theme axis (q53), and no
-  site-level blog. Every `kind = "posts"` collection feeds the one posts
+  collection published across a fifteen-member theme axis (q53), and no
+  site-level blog. Every `name = "posts"` collection feeds the one posts
   table (§4), so the base's `published` would sweep its notes into a
   `/blog/` the site never asked for. One line instead of shadowing routes.
   *(Historical note: before the axis rewrite this site was six posts
@@ -1032,7 +1039,7 @@ Two consequences worth stating:
 `.schema.toml` is **positional**, and §4 explicitly supports one collection
 with several sources — so "every post has a `series`" had to be copied into
 `_posts/.schema.toml` *and* `_drafts/.schema.toml`, two declarations that can
-drift. That is the disease `[sets.published]` exists to cure, one layer down.
+drift. That is the disease `[views.published]` exists to cure, one layer down.
 Two config axes join the positional one, resolved by the same law:
 
 ```toml
@@ -1110,22 +1117,23 @@ Three notes on the shape:
 
 **As built**, four notes:
 
-- **`Head.noindex` is gone**, replaced by `Head.meta: Vec<(String, String)>` —
-  already-evaluated pairs, so emitting them is a loop with no decision in it.
-  `light_head` and `head_html` share one `meta_tags`.
-- **Two compiled sets, and an expression must fit both.** A document's head is
-  evaluated against its ROW, a listing's against its ROUTE, and the two have
-  different vocabularies — so `compile_metas` parses each expression twice and
-  a failure on either side is a load error naming which. Stated rather than
+- **`Head.noindex` is gone**, replaced by `Head.meta: Vec<MetaItem>` — each
+  item a `{tag, key, value, attrs}` struct, so emitting them is a loop that
+  branches once, on `tag`, to choose `<meta name>` vs `<meta property>` vs
+  `<link rel>`. `light_head` and `head_html` share one `meta_tags`.
+- **One compiled set, and every expression must fit it.** A document's head
+  and a listing's head are both evaluated against the same row+site
+  environment — `compile_metas` parses each `[html.head.*]` expression once,
+  and a failure is a load error naming which. Stated rather than
   discovered, because the alternative is a meta that silently appears on posts
   and not on listings.
-- **A view's `noindex = true` becomes a route field.** `[routes.tag_index]
+- **A view's `noindex = true` becomes a route field.** `[views.tag_index]
   noindex = true` writes `route.fields["noindex"]`, so one expression answers
   for both surfaces. The engine still spells `noindex` at that one spot; the
   honest end state is `fields = { noindex = true }` on a route, once a view can
   declare arbitrary fields.
-- **The drafts profile keeps working**, and no longer by overwriting anything:
-  `[profiles.drafts.force] noindex = true` writes the FIELD at rung 0 — above
+- **A profile's `force` keeps working**, and no longer by overwriting anything:
+  `[profiles.staging.force] noindex = true` writes the FIELD at rung 0 — above
   front matter, on every row and every route — and the `robots` declaration
   evaluates it, unchanged, wherever it was declared.
 
@@ -1170,7 +1178,8 @@ Three additions made the first three classes reachable:
 
 - **`site.*` in the environment.** A head says as much about the site as about
   the row. Rather than teach the evaluator about config, `HeadRow` answers
-  three extra names and the schema gains them.
+  four extra names (`site.url`, `site.title`, `site.author`, `site.icon`) and
+  the schema gains them.
 - **String `+`.** CEL concatenates with it; nothing in grackle had needed it
   until the head (`site.url + "/"`, and originally `site.url + url` before
   `url` learned to bind absolute). It also retires the one function this was
@@ -1209,7 +1218,7 @@ Moving the head to expressions fixed multiple defects at once: an expression rea
 
 Everything Jekyll plugins generated becomes a declared, incrementally maintained view over a table:
 
-> **Vocabulary** *(2026-07-19)*. This document says **view** for the shared concept, as SQL does — a query, materialized or not. Config splits it: **`[sets]`** never lands, **`[routes]`** does, and `path` is what tells them apart (§5c has the key census). A collection rule keeps `route` — it makes one URL per row, not per query.
+> **Vocabulary** *(2026-07-19)*. This document says **view** for the shared concept, as SQL does — a query, materialized or not. Config keeps it one namespace, **`[views.*]`**: a view with a `path`/`paths` lands, a query-only view does not, and `path` is what tells them apart (§5c has the key census). A collection rule keeps `route` — it makes one URL per row, not per query.
 
 ### Route fields
 
@@ -1234,13 +1243,16 @@ expr    := or
 or      := and ("||" and)*
 and     := unary ("&&" unary)*
 unary   := "!" unary | primary
-primary := "(" expr ")" | "*" | field | field OP literal | string "in" field
+primary := "(" arith ")" (OP arith | "in" field) | "(" expr ")" | "*" | arith (OP arith | "in" field)?
+arith   := term (("+" | "-") term)*
+term    := factor (("*" | "/" | "%") factor)*
+factor  := "-" factor | field | literal | "(" arith ")"
 OP      := "==" | "!=" | "<" | "<=" | ">" | ">="
 ```
 
 A bare field is a **truthiness** test, which is what makes `!draft` read naturally and gives `description` the useful meaning "has one": bool → itself, string → non-empty, list → non-empty, int → non-zero, absent → false.
 
-Post fields: `draft` `hidden` `rendered` `front_mattered` (bool); `title` `slug` `stem` `layout` `description` `url` `date` (string); `year` `month` `day` `body_bytes` (int); `tags` (list). `date` is ISO-8601, so string ordering *is* date ordering and `date >= "2020-01-01"` works without a date type.
+Post fields: `draft` `hidden` `rendered` `front_mattered` (bool); `title` `slug` `stem` `description` `url` `date` (string); `date.year` `date.month` `date.day` `body_bytes` (int); `tags` (list). `date` is ISO-8601, so string ordering *is* date ordering and `date >= "2020-01-01"` works without a date type.
 
 `rendered` and `front_mattered` are two questions, not one written twice — see *Route fields* above. The second is now an input to the first: `rendered` is the rendering law's answer, and `front_mattered` is one of the two facts it reads.
 
@@ -1382,12 +1394,12 @@ The reason to name a set is not to save a line of TOML. Five hand-written `{% un
 So: **one named set**, and everything composes over it.
 
 ```toml
-[sets.published]          # query only: no route, no layout
+[views.published]          # query only: no route, no layout
 from  = "posts"
 where = "!draft && !hidden"
 
-[routes.blog_index]  from = "published"  paginate = 5  paths = [...]
-[sets.latest]        from = "published"  limit = 3
+[views.blog_index]  from = "published"  paginate = 5  paths = [...]
+[views.latest]       from = "published"  limit = 3
 ```
 
 ### Three shapes, one concept
@@ -1398,13 +1410,13 @@ where = "!draft && !hidden"
 | embeddable | — | ✓ | `latest` |
 | materialized | ✓ | ✓ | `blog_index` |
 
-`path` is optional — its presence is what makes an entry a `[routes]` rather than a `[sets]`. `from` may name a collection or **another query — but only a query-only one.** That restriction is the whole reason composition stays simple. Compose over things with nothing to inherit. Cycles, unknown names, and composing over a materialized view are all load-time errors.
+`path` is optional — its presence is what makes a view routed rather than query-only. `from` may name a collection or **another view — but only a query-only one.** That restriction is the whole reason composition stays simple. Compose over things with nothing to inherit. Cycles, unknown names, and composing over a materialized view are all load-time errors.
 
-**`from` may also be absent, and only under a fold shell.** A fold sits on a query over outputs, so "every output" is a query it can serialize — at this stage of the migration, the finished route set. That is exactly what `from = "*"` read, so the spelling retired and nothing moved: the sitemap and the search index each lost a line. Everything else is a listing, and a listing has to say what it lists, so absent `from` there is a load error naming the fold shells (`atom`, `sitemap`, `search`). The old spelling is a hard cutoff and `*` now names nothing; because it was a *value* rather than a key, `deny_unknown_fields` never sees it, and the message that would have sent its reader looking for a collection called `*` was replaced by one sentence of its own. A fold whose `from` names a **set** is unchanged — `[routes.feed] from = "published"` keeps meaning what it means, consuming that set's rows; selecting outputs *through* the join lands with the join itself.
+**`from` may also be absent, and only under a fold shell.** A fold sits on a query over outputs, so "every output" is a query it can serialize — at this stage of the migration, the finished route set. That is exactly what `from = "*"` read, so the spelling retired and nothing moved: the sitemap and the search index each lost a line. Everything else is a listing, and a listing has to say what it lists, so absent `from` there is a load error naming the fold shells (`atom`, `sitemap`, `search`). The old spelling is a hard cutoff and `*` now names nothing; because it was a *value* rather than a key, `deny_unknown_fields` never sees it, and the message that would have sent its reader looking for a collection called `*` was replaced by one sentence of its own. A fold whose `from` names a **query-only view** is unchanged — `[views.feed] from = "published"` keeps meaning what it means, consuming that view's rows; selecting outputs *through* the join lands with the join itself.
 
 **A script shell is the exception, and only the engine's folds may be `from`-less.** A registered `[shells.*]` name was once allowed to stand in for a fold here, on the arity argument, and what that actually did was measured: the engine's folds read the route pool *themselves* (`resolve_pool_folds` fills `route_members`), while the script pass reads the view's ROW members — which a pool fold never fills. So a `from`-less script shell loaded clean and published `{"rows":[]}` at the URL its author asked a query for. It is now a load error naming the view, the shell and the fix. Script shells will eventually get a `pulls = "inputs" | "outputs"` declaration; until it lands, a script shell eats rows and has to be told which ones.
 
-**And a fold lands at a route, so a set may not wear one.** Every fold pass reaches its view through the route carrying it, so a routeless fold is unreachable by construction — `[sets.x] shell = "sitemap"` used to die mid-build with "view x needs a route", and `[sets.x] from = "posts" shell = "atom"` used to build clean and publish nothing at all. Both are config-time errors now, in the same family as a set declaring a `theme`: a key that can never apply where it was written.
+**And a fold lands at a route, so a query-only view may not wear one.** Every fold pass reaches its view through the route carrying it, so a routeless fold is unreachable by construction — `[views.x] shell = "sitemap"` used to die mid-build with "view x needs a route", and `[views.x] from = "posts" shell = "atom"` used to build clean and publish nothing at all. Both are config-time errors now, in the same family as a query-only view declaring a `theme`: a key that can never apply where it was written.
 
 ### Members: the match this deleted
 
@@ -1419,13 +1431,13 @@ The tempting shape is `from = "/blog"`. It does not work: `/blog` is **66 routes
 ### The embedding seam
 
 ```
-grackle.toml   [sets.latest] from="published" limit=3 layout="link_list"
+grackle.toml   [views.latest] from="published" limit=3 layout="link"
   ↓ source/views.rs   routeless + ungrouped → one row set → db.views["latest"]
   ↓ tags.rs    {% view latest %} → look up rows, dispatch on layout
-  ↓ render.rs  link_list(rows, site)
+  ↓ assemble/  each row through the theme's `row--link` face, concatenated
 ```
 
-Nothing in `tags.rs` or `render.rs` knows what "latest" means; `render::link_list` takes rows and a site and cannot reach the database.
+Nothing in `tags.rs` or the assembly knows what "latest" means; a face fragment takes one row's parts and cannot reach the database.
 
 Two deliberate refusals, both the same line drawn in §6d against exposing blocks to templates:
 * `{% include %}` **rejects parameters.**
@@ -1448,7 +1460,7 @@ One `build_view` takes a `Base { schema, membership, parsed }` and serves rows a
 `from` scopes to the collections it names, for every base — an objects `from` means just that one collection, a posts or tree `from` no longer silently means every collection of that kind. A union of sources is spelled out loud:
 
 ```toml
-[sets.published]
+[views.published]
 from  = ["posts", "drafts"]     # two sources, one corpus, said out loud
 where = "!draft && !hidden"
 ```
@@ -1460,12 +1472,12 @@ A union may name only **collections**, and they must **share a kind** — unioni
 A grouped view is a partition of its base; a grouped view **`from` a grouped view is a finer partition of the parent's groups** — GROUP BY year, month, expressed compositionally:
 
 ```toml
-[routes.yearly_archive]
+[views.yearly_archive]
 from     = "published"
 group_by = "date.year"
 path     = "/blog/{year}/"
 
-[routes.monthly_archive]
+[views.monthly_archive]
 from     = "yearly_archive"          # subdivision: year key comes from here
 group_by = "date.month"
 path     = "/blog/{year}/{month:02}/"
@@ -1483,7 +1495,7 @@ Composition rules, enforced at load: `from` may name a set or a **grouped, unpag
 
 ### The split the section title always implied *(built 2026-07-19)*
 
-"A view is a query; a route is where it lands" was a sentence in this document and one `[views]` section in config, where the only way to tell the two apart was whether `route` happened to be present. It is now the shape: **`[sets]`** for a query that never lands, **`[routes]`** for one that does.
+"A view is a query; a route is where it lands" was a sentence in this document and one `[views]` section in config, where the only way to tell the two apart was whether `route` happened to be present. For a while the shape split apart — **`[sets]`** for a query that never lands, **`[routes]`** for one that does — before folding back into one `[views]` namespace, `path`/`paths` the only thing telling them apart now.
 
 Measured across both sites' 23 queries before deciding: `path(s)`, `title`, `crumb`, `shell`, `template`, `content`, `intro`, `featured`, `paginate` and `group_by` NEVER appear without a route; `from`, `where`, `match`, `order_by`, `limit`, `layout` and `variant` appear in both. Ten keys are meaningless without a URL. (`match` was one of the seven when this was measured; it is a `where` clause now, so the shared list is six.) Two of the ten have since become *checked* rather than merely observed: `theme` on a set and `shell` on a set are load errors, because a key that can never apply where it was written is the declared-and-ignored disease.
 
@@ -1491,7 +1503,7 @@ Measured across both sites' 23 queries before deciding: `path(s)`, `title`, `cru
 
 **One namespace, now enforced** — which exposed a latent collision: the resolver tried views *before* collections with no guard, so `[views.blog]` beside `[collections.blog]` silently shadowed the collection. A name now lives in exactly one of the three.
 
-**Profiles split the same way**, and say more for it: relaxing `[profiles.drafts.sets.published]` patches a QUERY, relaxing `[profiles.drafts.routes.search]` patches a LANDING.
+**Profiles split the same way**, and say more for it: relaxing `[profiles.drafts.views.published]` patches a QUERY, relaxing `[profiles.drafts.views.search]` patches a LANDING.
 ## 5d. Templating: there is almost none, so don't build for it
 
 Of ~60 liquid constructs across the port, only three were genuinely display iteration: breadcrumbs, tag pills, pagination nav — all components. The rest were queries, schema facts, or argument passing that Liquid was merely the available vocabulary for.
@@ -1522,7 +1534,7 @@ Anything unrecognised is emitted **verbatim**, so an unimplemented construct app
 
 **Built as specced**: a `[widgets]` registry in `grackle.toml` (`name → wrapper template` with a `{body}` hole, validated at load), paired-tag expansion in `tags.rs`. A widget is the block-level sibling of `{% image %}`: a named expansion, not control flow, so it stays inside the rule above and needs no template engine.
 
-**The rule the registry enforces:** still no arguments, still no control flow. An argumentful or conditional widget is the tripwire that says "you want a template — you don't."
+**The rule the registry enforces:** named arguments, evaluated as filter expressions over the row (`{% byline who=title label="posted" %}` fills `{who}`/`{label}` holes in the wrapper template), but still no control flow. A conditional widget is the tripwire that says "you want a template — you don't."
 
 **The rule's two former weaknesses are both closed.** Pagination was the best stress test — a genuine range loop plus a three-way conditional — and fell out as ~40 lines of Rust, semantically identical to the reference nav. And "themes are Rust" was dissolved by §5e: themes became directories of data.
 
@@ -1532,7 +1544,7 @@ Anything unrecognised is emitted **verbatim**, so an unimplemented construct app
 
 ### The model
 
-Layout kinds emit a part map — named, typed parts, each a flat piece of semantic HTML or a typed scalar. For a `document`, this includes title, url, crumbs, date, tags, content, notes, neighbors, truncated. `listing` adds items (a stream of `summary` part maps) and pagination. `feed` and `raw` are handled specially.
+A single row kind emits the part map — presence-driven: `document`, `summary`, and `link` collapsed into it. Named, typed parts, each a flat piece of semantic HTML or a typed scalar: title, url, crumbs, date, tags, content, notes, neighbors, truncated. A member face (`row--card`, `row--link`, `row--figure`, …) is selected per view/embed; a listing's content is the HTML concatenation of member faces, not a stream of `summary` part maps, plus pagination. `feed` and `raw` are handled specially.
 
 **A theme is a directory of data, not code:**
 
@@ -1541,8 +1553,8 @@ themes/default/
   theme.toml
   root.html         # the chrome: holes for header/main/footer, and an
                     # optional <head> fenced to <style>
-  document.html     # optional: per-kind arrangement fragments
-  summary.html      # optional: how one listing item is arranged
+  row.html          # optional: the default row arrangement
+  row--card.html    # optional: a member face (e.g. a listing item)
   theme.scss
 ```
 
@@ -1610,7 +1622,7 @@ The one still open is **per-block facts** (q25): full-bleed needs one block to e
 
 Two settlements: **one preview kind** (q36), and **fragment variants** (q24).
 
-**One preview kind**: a card is a view's projection of a row, and so is a summary — they differ by what the row HAS, not by what they are. `summary` is the one kind, presence-driven; `card`/`card_list` are deleted, `figure` and `gallery` folded the same way. `LAYOUTS` is down to `listing`/`link_list`/`card`, `passes/` to one file, and six listing producers to two.
+**One preview kind**: a card is a view's projection of a row, and so is a summary — they differ by what the row HAS, not by what they are. `summary` is the one kind, presence-driven; `card`/`card_list` are deleted, `figure` and `gallery` folded the same way. `LAYOUTS` was down to `listing`/`link_list`/`card` at this point, and was later dropped entirely: layout is an open, theme-defined face vocabulary now (`row--{face}`), and a config spells a face directly (`layout = "card"`, `layout = "link"`). `passes/` is down to one file, and six listing producers to two.
 
 **Fields reach display**: a declared part the engine has no producer for is filled from the row's `.schema.toml` field of the same name — `score = { type = "int" }` + `[[parts]]` + `data-slot="score"` renders the number. A `bool` lands as a FACT; a `list` fills a stream of text parts. A type that cannot fill its part is a load error.
 
@@ -1699,7 +1711,7 @@ namespace separator.
 
 CEL's spec includes a static checker driven by a declared *environment* —
 variables and function overloads, with types. That is exactly the shape
-already built: `post_schema()`/`route_schema()` are the variable
+already built: `row_schema()`/`route_schema()` are the variable
 declarations, and q31's function registry is the overload set. The existing
 discipline transfers whole: parse once at load, check against the
 environment, error with the known-names list and did-you-mean. Checked mode
@@ -1708,7 +1720,7 @@ is not optional — an expression that doesn't type-check is a config error.
 ### Functions: registered in Rust, never defined in config
 
 ```toml
-[sets.published.fields]
+[views.published.fields]
 summary = 'truncate_chars(truncate_blocks(content, 4), 700)'
 outline = 'toc ? outline(content, 3) : outline(content, 0)'
 hero = 'cover ? cover : image ? image : images(content)[0]'
@@ -1830,7 +1842,7 @@ projection baked into the pass. Now a view declares it, in exactly the
 sitemap's shape — a fold shell and no `from`, so it reads every output:
 
 ```toml
-[routes.search]
+[views.search]
 path  = "/search.bin"
 shell = "search"
 where = 'front_mattered && !draft && !hidden'
@@ -1863,7 +1875,8 @@ nothing about it. Load error now (§5c).
 The payload schema is **TEMP by declaration** (stamped
 `"schema": "grackle-shell/0"`, asserted by consumers): `{schema, shell,
 view, route, site{url,title,author}, rows[{url, title, date,
-date_pretty, tags, html}]}` — the same projection the atom shell eats.
+fields, html}]}` — `fields` a generic map of every schema field (including
+`tags` where declared), the same projection the atom shell eats.
 It gets versioned the day anything beyond an experiment depends on it;
 until then it may change without ceremony.
 
@@ -2125,8 +2138,9 @@ routed output wins, so declaring both is a config error — and a rule declaring
 neither is still *no rule supplies a route*, which is exactly why `embed` is a
 key an author writes rather than the absence of one.
 
-**The base declines.** The base config routes no image (§4): every
-human-addressable asset URL exists because a rule said so, which is the base's
+**The base declines.** The base config routes no image other than the
+favicon (§4): every other human-addressable asset URL exists because a rule
+said so, which is the base's
 "may not mint a URL the author did not ask for" rule at its strictest. Nothing
 in the corpus moved — `examples/field-notes`, `examples/theme-preview` and grack.com
 each declare their own objects route, and `examples/minimal` has no images —
@@ -2302,14 +2316,12 @@ Everything expensive is a pure function of bytes → cache it by the hash of tho
 ```
 _cache/                      # gitignored; not published
   thumbs/{hash}{ext}         # blake3(image bytes + variant) → smallest of {orig,png,jpg,webp}
-  css/{hash}.css             # hash(scss source + resolved imports) → compiled css
-  embed/{model}/{hash}.f32   # hash(markdown body text) → 384-dim vector
+  embeddings/{hash}.vec      # hash(markdown body text) → 384-dim vector
+  models/                    # the embedding model itself, downloaded once
 ```
 
-```toml
-[cache]
-dir = "_cache"
-```
+The directory is not configurable: `_cache` is a hardcoded engine constant,
+not a `[cache]` config key.
 
 Two distinct things:
 
@@ -2392,7 +2404,7 @@ This retired **Jekyll's LSI**: a dominant chunk of the build, recomputed from sc
 
 **The architecture:** the search core is **one crate** (`search-core`: stem, tokenize, index build, rank) used by both ends. `grackle build` calls it to ship `/search.bin` (postcard, private format), and the identical code compiles to WebAssembly (`search-wasm`, ~90 KB cdylib: `alloc`/`init`/`search`). **Symmetry by construction**: the browser stems queries with the same compiled function that stemmed the corpus, and the stemmer is free to stay simple because it cannot desynchronize.
 
-The page ships an icon and nothing else. Clicking it injects `/search.js` (3.6 KB loader), which fetches the blob and index and answers per keystroke. The **last query token is a live prefix** over the sorted term map ("bluet" finds bluetooth).
+The page ships an icon and nothing else. Clicking it injects `/search.js` (~5.9 KB loader), which fetches the blob and index and answers per keystroke. The **last query token is a live prefix** over the sorted term map ("bluet" finds bluetooth).
 
 The wasm blob and its loader are **engine assets** (embedded via `include_bytes!`, emitted when a site declares a search view) — they must version with `/search.bin`'s format, so they cannot be theme-committed; a theme owns only the trigger and the overlay CSS. The index itself is a declared SHELL (`shell = "search"`, §5g), so the searchable set is a query over the route schema, spanning tables.
 
@@ -2428,7 +2440,7 @@ The rule: any `<style>` block in a row's body is extracted by the HTML rewrite p
 **The summary is a computed field on the view's rows** — a derived column:
 
 ```toml
-[sets.published.fields]
+[views.published.fields]
 summary = 'truncate_chars(truncate_blocks(content, 4), 700)'
 toc = 'outline(content, 3)'
 hero = 'cover ? cover : image ? image : images(content)[0]'
@@ -2577,7 +2589,7 @@ This is the **first self-referential schema**: streams render their child fragme
 
 ### The page outline (heading axis)
 
-- **Source: the same parse that renders.** `render_doc` walks the AST once; collecting `(level, id, text)` per heading is a few lines in that walk. Ids are comrak's `auto_ids` — already emitted, already verified — and because the outline is extracted from the same AST pass that emits them, link and target *cannot* desynchronize.
+- **Source: the rendered block HTML.** `Content::headings` scans each shipped block for `<h# id="…">`; ids are comrak's `auto_ids`, already emitted, so link and target cannot desynchronize — the outline reads the exact bytes that shipped.
 - **Opt-in is schema, cascaded by the tree.** `toc: true` front matter, with markers/rules supplying subtree defaults, so "everything under `doc/` has a ToC" is one marker.
 - **Depth is production policy, not CSS.** `fields.toc = 'outline(content, 3)'`
   (§5f); the int is max heading level, min stays 2 so the page title is out.
@@ -2709,9 +2721,9 @@ A collection declaring no relations gets these four; overriding is per NAME:
 [collections.relations.earlier]
 from  = "published"
 where = "candidate.date < self.date"
-rank  = "candidate.date"
+rank  = "rank(candidate.date)"
 limit = 1
-# `later` is the mirror image
+# `later` is the mirror image, with `rank = "-rank(candidate.date)"`
 
 [collections.relations.related]
 from  = "published"
@@ -2737,7 +2749,7 @@ Retired by the defaults: the collection-level `adjacency` key and the `[related]
 - **Order**: relations may reference each other, so they evaluate in dependency order; a reference cycle is a **config-load error**, never a render surprise.
 - **Self is never a candidate** — a mechanism rule, not a `where` clause every site writes.
 - **`min_rank` thresholds the rank value.** It exists because `min_score` applies to the *adjusted* score; without the key, the only spelling restates the whole rank expression inside `where`.
-- **Determinism**: ties break by `(rank, date desc, url)` — the discipline `backlinks_map` already applies, and pagination proves it matters.
+- **Determinism**: ties break by `(rank, date desc, source path)` — the discipline `backlinks_map` already applies, and pagination proves it matters.
 
 ### Output: same parts, one rename
 
@@ -2786,7 +2798,7 @@ Both `build` and `serve` use one render path: `build::render_site` produces `URL
 
 - **`grackle build`** — AOT materialization: render the map, write to disk.
 - **`grackle serve`** — 🟡 **built (v1).** Resident render map via raw `hyper`. A `notify` watcher rebuilds on content change and bumps version; injected script polls and reloads. Snapshot lives in a `keepcalm` RCU cell: reads are lock-free, writer swaps the whole snapshot with no blocking. **v1 re-renders everything** and polls rather than streaming; walking backwards from a changed input (`Graph::fanout`, §5j) instead of re-rendering the map, and materializing on request (`Graph::pull`) instead of at startup, is the pending consumer in `TODO-1.0.md`.
-- **`grackle query`** — REPL/CLI over live DB (`urls`, `posts where tag=rust limit 5`, `explain <url>`, `pull <url>` — §5j's edge list and work order). Doubles as migration validator.
+- **`grackle query`** — CLI over live DB (`urls`, `posts --has tag=rust --limit 5`, `explain <url>`, `pull <url>` — §5j's edge list and work order). Doubles as migration validator.
 - **`grackle urls --against _site-prod`** — URL-set parity. A **missing** URL exits non-zero; an **extra** is reported only. Derived assets exempt per q12.
 - **`grackle diff`** — retired 2026-08-03. `grackle urls` gates the URL set, and whole-page byte parity (`diff -rq _site _site-prod`) replaced it as the meaningful oracle once `_site-prod` became a grackle-shaped published tree rather than a Jekyll reference build.
 
@@ -2821,7 +2833,7 @@ Two rules keep it honest:
 
 ## 7c. The inspector: the database explaining itself *(built 2026-07-19)*
 
-🟡 **built 2026-07-19.** `grackle serve` reserves `/__debug__` from the binary: serve-only, closed namespace (§7).
+🟡 **built 2026-07-19.** `grackle serve` reserves `/__debug` from the binary: serve-only, closed namespace (§7).
 
 **Four lenses, cardinality picks form:**
 
@@ -2865,7 +2877,7 @@ Two SCSS quirks worth keeping: `grass` rejects nested `@import` that libsass acc
 
 ## 9. Crate layout *(as built; the original sketch is in git history)*
 
-A cargo workspace of six members under `crates/`. The split is one dependency direction; **`grackle-db` depends on nothing in the workspace.**
+A cargo workspace of seven members under `crates/`. The split is one dependency direction; **`grackle-db` depends on nothing in the workspace.**
 
 `model -> db`. `source -> model, db`. `grackle -> all`. Nothing points back.
 
@@ -2913,7 +2925,7 @@ Everything we want is reachable without owning comrak's renderer: mutate the AST
 
 Verdict, taken after refactoring with the whole codebase freshly re-read: **the load-bearing boundaries hold, and the leaks that exist are all one disease.** The predictor: **everything declared is load-checked** (filters, fragments, fields, widgets, slots), so a responsibility placed in config stays there.
 
-The one recurring disease is §5c's: *the config declared what the renderer ignored*. One instance remains — **three definitions of "not content"** (q34), now two: `slots.rs` and `serve.rs` still carry private skip lists that can drift from `exclude`, while the tree/declaration/marker walks share one compiled `store::NotContent`.
+The one recurring disease is §5c's: *the config declared what the renderer ignored*. **Three definitions of "not content"** (q34) was the last instance, and it closed: `slots.rs` and `serve.rs` were refactored (commit fcc38fd) onto the same shared, compiled `store::NotContent` the tree/declaration/marker walks already used, and their private skip lists are gone.
 
 Live surveys and audits belong in `TODO-1.0.md`, not here.
 
@@ -2939,7 +2951,7 @@ question has 1.0 exposure it also has one line in `TODO-1.0.md`.
 28. **Mindstorms restructure vs URL parity (§5 audit).** Gallery restructure retires 17 URLs carrying no `noindex`. Needs redirects or parity exemption; fix accidental indexability before restructure. The redirect mechanism this wants has a second consumer now — q54's `redirect` asset-URL mode — so building it once serves both.
 30. **Pagination × subdivision (§5c).** A grouped view can subdivide; paginated one cannot yet. Year archive could paginate while months subdivide — row-set semantics cohere but namespace shares. Collision (hard error today) vs pattern-space overlap (should warn or declare).
 33. **View-name policy in `build.rs` (§9b).** Settled: (a) listing `noindex` is a view declaration; (c) dead layout names renamed to `listing`; (f) row `layout:` dissolved. Remains: (b) `"blog_index"` fallback dies when view declares layout; (d) `template` no longer templates — it claims a legacy file; (e) sitemap filter's second evaluation.
-34. **Three "not content" lists (§9b).** §4c's layers are now one shared `store::NotContent`, read by the tree, declaration and marker walks. Remaining: `slots.rs` and `serve.rs` carry private skips — and `slots.rs`'s hard-coded `SKIP` is what keeps a fixture site's `.slots/` out of the host build, so adopting the shared value means consulting the site's `exclude` too. Serve's `_cache/` stays its own (rebuild *writes* it). **This sharpened the case without paying it**: the tree walk now names `themes` positionally too, so the literal appears in `load.rs` and in `slots.rs`'s `SKIP` — where it means the same thing — and in `serve.rs`, where it means the OPPOSITE (theme sources are watched precisely because they are build input). Two of the three are the same fact stated twice; the third is a different fact wearing the same word, and any port has to keep them apart. **The declaration walks became a second reader of the not-content sense** and named the word once rather than a fourth time: `store::THEMES`, which `load.rs`'s `under_themes` and `walker_declarations` both take it from — so the census still reads three, and the two that mean "not content" are now one string.
+34. **Three "not content" lists (§9b) — paid.** One shared `store::NotContent` (the declared `[files]` exclude/include) is now the only definition, read by the tree walk, the declaration and marker walks, `slots.rs` (`SlotFills::load` takes it) and `serve.rs`'s watcher; the private `SKIP` lists are deleted. The word `themes` is a *different* fact — engine vocabulary by position — and it is named once, `store::THEMES`, consumed by the walks and by slots. That split is what dissolved serve's opposite-sense problem structurally: the watcher consults only the declared layer, so theme sources stay watched (they are build input) without any list saying so.
 37. **The `board` kind (§5c-adjacent, specced, deliberately pending).** A board is a query over queries. Would retire last hand-written arrangement on either homepage. Pending: (a) member declaration; (b) labels — per-member vs inherited; (c) routable or embed-only; (d) boards-in-boards; (e) board items vs opaque.
 38. **Transclusion (§7b).** Render row X inline by reference. Backlinks half built; waits on real consumer, with §5d's no-control-flow rule.
 39. **Set-scoped computed fields (§7b).** Fields derive from ONE row; survey wants aggregates — `count()`, `sum(minutes)`, date spans. Natural §5f extension but changes inheritance story.
@@ -2974,7 +2986,7 @@ question has 1.0 exposure it also has one line in `TODO-1.0.md`.
     field  = "theme"               # the row field each member sets
     ```
 
-    **Where a member lands is not declared with the axis** *(step 2, built 2026-07-25)*. A route template spends it with a `{theme}` segment — a collection rule for row routes, a `[routes.*]` path for view routes — so URL shape lives where every other URL shape lives, and **the rule that spends an axis is the rule that opts its rows in**. An `[axes.*] url` and an `[axes.*] match` both retired into that one idea: the rule already decides where a row lands and which rows it covers, so it was saying half of this twice.
+    **Where a member lands is not declared with the axis** *(step 2, built 2026-07-25)*. A route template spends it with a `{theme}` segment — a collection rule for row routes, a `[views.*]` `path` for view routes — so URL shape lives where every other URL shape lives, and **the rule that spends an axis is the rule that opts its rows in**. An `[axes.*] url` and an `[axes.*] match` both retired into that one idea: the rule already decides where a row lands and which rows it covers, so it was saying half of this twice.
 
     ```toml
       [[collections.rules]]
@@ -3016,7 +3028,7 @@ question has 1.0 exposure it also has one line in `TODO-1.0.md`.
 
     An axis declared purely to give CSS something to key on is therefore a legitimate use with no engine wiring, and `field` is what a member sets *if the engine knows that field* rather than a promise the engine must be able to keep.
 
-    **A VIEW may be materialized across an axis** *(built 2026-07-25; a LIST of axes 2026-07)*. `[routes.x] axis = "theme"` (or `axis = ["palette", "flavor"]` for the product), and the path spends each with its `{name}` segment. The route allocates the URL space because that is where the rest of the URL is already decided — the axis declares its values and its field, not its shape. The axes are the OUTERMOST dimensions: locale, grouping and pagination all happen within each member-tuple, which is what made this a substitution rather than a rewrite.
+    **A VIEW may be materialized across an axis** *(built 2026-07-25; a LIST of axes 2026-07)*. `[views.x] axis = "theme"` (or `axis = ["palette", "flavor"]` for the product), and the path spends each with its `{name}` segment. The route allocates the URL space because that is where the rest of the URL is already decided — the axis declares its values and its field, not its shape. The axes are the OUTERMOST dimensions: locale, grouping and pagination all happen within each member-tuple, which is what made this a substitution rather than a rewrite.
 
     Two things fall out. A path that declares an axis and never spends it is a load error — the members would collide on one URL, and five of six would be lost. And **a landing view on an axis claims ONE row**: the "a row serves one landing" constraint is keyed on the view, so six materializations of one view are one claim. That is what retired per-group `content` before it was built: `theme-preview` went from eighteen landing declarations and eighteen copies of their prose to three of each.
 

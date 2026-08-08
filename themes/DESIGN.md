@@ -90,12 +90,12 @@ wide  = { }
 ```
 
 **Fragments: shadow, by file name.** Effective fragment set = union down the
-chain, child wins. Implemented at load, not render: `Themes::load_all`
-resolves chains (cycles and unknown parents are load errors naming the
-chain), then builds each theme's `Fragments` as the merged map. Everything
+chain, child wins. Spec, implemented at load not render: `Themes::load_all`
+will resolve chains (cycles and unknown parents will be load errors naming
+the chain), then build each theme's `Fragments` as the merged map. Everything
 downstream — render fallback, identity-slot derivation, variant resolution —
 already works on a `Fragments` value and needs no change. The root fragment
-resolves the same way: nearest in chain; identity slots derive from the
+will resolve the same way: nearest in chain; identity slots derive from the
 merged result. Its two halves are independent — a chain member may shadow
 the chrome, the head `<style>`, or both, because `split_root` runs per
 theme before the merge.
@@ -284,9 +284,9 @@ and merged under every theme. **Every site renders reasonably with no theme at
 all** — the guarantee strengthens from "reasonable with every theme" to
 "reasonable with nothing."
 
-**Cascade layers**: `@layer reset, base, theme, overlay, post`. Base and theme
-are declared; `overlay` (site-owned `.style.scss`) and `post` (per-post CSS)
-remain planned. A theme rule beats the base's regardless of selector specificity
+**Cascade layers**: `@layer reset, base, theme, overlay, post`. Base, theme,
+and `overlay` (site-owned `.style.scss`) are built; `post` (per-post CSS)
+remains planned. A theme rule beats the base's regardless of selector specificity
 (no arms race). The review test: **a rule belongs in the base if a theme would
 have to re-derive it; it does not if a theme would have to undo it.** This is
 backed by measurement, not taste.
@@ -458,8 +458,8 @@ in the base root like the frame itself.
 ### Derived surfaces
 
 - **Head**: the expand form gains a second pool —
-  `{ from = "shell.atom", rel = '"alternate"', type =
-  '"application/atom+xml"', title = 'site.title', href = 'site.url + url' }`
+  `{ where = "shell == 'atom'", rel = '"alternate"', type =
+  '"application/atom+xml"', title = 'site.title', href = 'url' }`
   expands over fold routes wearing that shell, every member in route order
   (discoverability lists all feeds, where the chrome part links only the
   first). An explicit `rel` frees the key to be a name, because `alternate`
@@ -472,13 +472,14 @@ in the base root like the frame itself.
   substituted at emission, never matched by hand. This deletes the
   `SEARCH_VER`-coupling class of 404 (both example sites ship it today) and
   the loader URL rides a fragment attribute so `baseurl` holds.
-- **The scheme boot script**: ~150 bytes, engine-emitted inline in the
-  computed head only when the `scheme` part fills, applying the stored
-  preference (`localStorage["grackle:scheme"]`) before first paint. It
+- **The scheme boot script**: ~290 bytes (~275 without the `<script>`
+  tags), engine-emitted inline as the first thing in `<body>` only when the
+  `scheme` part fills, applying the stored preference
+  (`localStorage["grackle:scheme"]`) before first paint. It
   touches only scheme-family tokens, so `wide` survives. Auto = both tokens
   removed; the theme's `prefers-color-scheme` default rules. The head fence
-  is untouched — it governs themes, and this is the engine's head, like the
-  stylesheet link.
+  is untouched — it governs themes, and this is the engine's, like the
+  stylesheet link is the engine's head content.
 
 ### Checks
 
