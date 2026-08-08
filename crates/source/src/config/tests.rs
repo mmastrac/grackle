@@ -147,6 +147,16 @@ fn a_view_embedding_field_is_a_load_error() {
     assert!(e.contains("[schema.fields]"), "{e}");
 }
 
+/// An ordering is a relation's rank; a column holding one would be dead.
+#[test]
+fn a_rank_typed_field_is_a_load_error() {
+    let e = cfg_err("[schema.fields]\nord = 'rank(title)'\n");
+    assert!(e.contains("only a relation's `rank`"), "{e}");
+    let e =
+        cfg_err("[views.recent]\nfrom = \"blog\"\n[views.recent.fields]\nord = 'rank(title)'\n");
+    assert!(e.contains("only a relation's `rank`"), "{e}");
+}
+
 /// A search entry is a text expression, checked at load like a head value,
 /// and the error names its table and key.
 #[test]

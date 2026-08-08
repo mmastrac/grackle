@@ -244,6 +244,13 @@ impl Config {
                          embedding is site-wide — declare it in [schema.fields]"
                     );
                 }
+                if ty == grackle_db::Type::Rank {
+                    anyhow::bail!(
+                        "view {vname}: field {fname:?} is an ordering, which \
+                         only a relation's `rank` reads — nothing would ever \
+                         consume this column"
+                    );
+                }
             }
         }
         let mut embeddings: Vec<&str> = Vec::new();
@@ -257,10 +264,14 @@ impl Config {
                     .map_err(|e| anyhow::anyhow!("[schema.fields]: queryable: {e}"))?;
                 continue;
             }
-            if self.check_computed_field(fname, f, "[schema.fields]")?
-                == grackle_db::Type::Embedding
-            {
-                embeddings.push(fname);
+            match self.check_computed_field(fname, f, "[schema.fields]")? {
+                grackle_db::Type::Embedding => embeddings.push(fname),
+                grackle_db::Type::Rank => anyhow::bail!(
+                    "[schema.fields]: field {fname:?} is an ordering, which \
+                     only a relation's `rank` reads — nothing would ever \
+                     consume this column"
+                ),
+                _ => {}
             }
         }
         // One site, one embedding: `embedding_similarity` reads THE site

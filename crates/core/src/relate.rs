@@ -148,16 +148,13 @@ impl<'a> Engine<'a> {
                 }
             }
             let members = self.evaluate(row, rel, &names, &ctx);
-            names.insert(
-                rel.name.clone(),
-                members.iter().map(|(u, _)| u.clone()).collect(),
-            );
+            names.insert(rel.name.clone(), members.clone());
             if members.is_empty() {
                 continue;
             }
             let items = members
                 .into_iter()
-                .filter_map(|(url, _)| self.db.row_by_url(&url).map(|r| r.url.clone()))
+                .filter_map(|url| self.db.row_by_url(&url).map(|r| r.url.clone()))
                 .collect();
             groups.push(Group {
                 name: rel.name.clone(),
@@ -284,16 +281,23 @@ impl<'a> Engine<'a> {
 
     /// Walk one relation's candidates: pool -> localized to self -> self-excluded
     /// -> `where` -> `rank` (+ `min_rank`) -> sort -> `limit`. Returns
-    /// `(url, score)` best-first.
+    /// member URLs best-first.
     fn evaluate(
         &self,
         row: &Row,
         rel: &Relation,
         names: &HashMap<String, Vec<String>>,
         ctx: &RelCtx,
-    ) -> Vec<(String, Option<f64>)> {
+    ) -> Vec<String> {
+        use grackle_db::filter::Score;
         let pool = self.pool_rows(rel, names);
-        let mut scored: Vec<(String, Option<f64>, Option<chrono::NaiveDate>)> = Vec::new();
+        type Scored = (
+            String,
+            Option<Score>,
+            Option<chrono::NaiveDate>,
+            std::path::PathBuf,
+        );
+        let mut scored: Vec<Scored> = Vec::new();
         let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for cand in pool {
             // Pivot into self's i18n member; two pool members can pivot to one
@@ -320,27 +324,39 @@ impl<'a> Engine<'a> {
                     // window rather than sorting to an arbitrary end.
                     None => continue,
                     Some(s) => {
-                        if rel.min_rank.is_some_and(|m| s < m) {
-                            continue;
+                        // `min_rank` on an ordering key was refused at load.
+                        if let (Some(m), Some(x)) = (rel.min_rank, s.as_f64()) {
+                            if x < m {
+                                continue;
+                            }
                         }
                         Some(s)
                     }
                 },
                 None => None,
             };
-            scored.push((cand.url.clone(), score, cand.as_date("date")));
+            scored.push((
+                cand.url.clone(),
+                score,
+                cand.as_date("date"),
+                cand.rel.clone(),
+            ));
         }
-        // Determinism: rank desc, then date desc, then url. Unranked
-        // relations (`linked_from`) fall through to date-then-url, newest
-        // first, the order the citations already carry.
+        // Determinism: rank best-first, then date desc, then the source
+        // path — the same total order every view's `order_by` ends on, so a
+        // tie never depends on pool iteration. Unranked relations
+        // (`linked_from`) fall through to date-then-path, newest first, the
+        // order the citations already carry.
         scored.sort_by(|a, b| {
-            b.1.partial_cmp(&a.1)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| b.2.cmp(&a.2))
-                .then_with(|| a.0.cmp(&b.0))
+            match (&a.1, &b.1) {
+                (Some(x), Some(y)) => x.best_first(y),
+                _ => std::cmp::Ordering::Equal,
+            }
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| a.3.cmp(&b.3))
         });
         scored.truncate(rel.limit);
-        scored.into_iter().map(|(u, s, _)| (u, s)).collect()
+        scored.into_iter().map(|(u, _, _, _)| u).collect()
     }
 
     /// The candidate rows for a relation's `over`. A set/collection is a fixed

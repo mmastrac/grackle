@@ -252,17 +252,20 @@ file = ["{date.year}-{date.month}-{date.day}-{slug}"]
   route = "/blog/{year}/{month:02}/{day:02}/{slug}/"
   defaults = { shell = "html" }
 
-  # Neighbour lists (§6g). See base.toml.
+  # Neighbour lists (§6g). Dates are ISO strings and order as such;
+  # `rank(candidate.date)` makes the date itself the rank (biggest wins,
+  # so the nearest earlier post), and the minus sign flips `later` to
+  # smallest-wins, the nearest later one.
   [collections.relations.earlier]
   from = "published"
-  where = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day < self.date.year * 10000 + self.date.month * 100 + self.date.day"
-  rank = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day"
+  where = "candidate.date < self.date"
+  rank = "rank(candidate.date)"
   limit = 1
 
   [collections.relations.later]
   from = "published"
-  where = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day > self.date.year * 10000 + self.date.month * 100 + self.date.day"
-  rank = "-(candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day)"
+  where = "candidate.date > self.date"
+  rank = "-rank(candidate.date)"
   limit = 1
 
   [collections.relations.related]

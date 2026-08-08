@@ -47,6 +47,13 @@ pub enum Type {
     /// only consumer is the engine's embed pass, which reads the text and
     /// owns the text -> vector cache. The vector never enters the language.
     Embedding,
+    /// An ordering key from `rank(value)`: the value to order by plus a
+    /// direction, unary minus flips the direction. Only a relation's
+    /// `rank` accepts it — an ordering exists to BE a rank, so it takes no
+    /// arithmetic and no comparisons. This is how "nearest by date" is a
+    /// one-liner: dates are ISO strings, strings order, `rank(x)` says
+    /// biggest-wins and `-rank(x)` smallest-wins.
+    Rank,
     /// A CEL map literal (`{"a": 1}`). Keys are int/bool/string; values are
     /// whatever the language already types.
     Map,
@@ -74,6 +81,7 @@ impl fmt::Display for Type {
             Type::Content => "content",
             Type::Outline => "outline",
             Type::Embedding => "embedding",
+            Type::Rank => "rank",
             Type::Map => "map",
             Type::Any => "any",
         })
@@ -712,6 +720,12 @@ pub enum Value {
     /// and keeping the wrapper opaque is what stops an expression from
     /// observing whether the vector behind it is fresh or stale.
     Embedding(String),
+    /// An ordering key from `rank(value[, dim])`: `(dimension, key,
+    /// reversed)` entries, sorted by dimension. Dimension 0 is primary,
+    /// 1 the first tiebreak; `+` merges keys with disjoint dimensions,
+    /// and minus flips every direction — a mirrored lexicographic order
+    /// is exactly each component mirrored.
+    Rank(Vec<(u32, Value, bool)>),
     /// CEL map: key/value pairs in literal order. Keys are int/bool/string.
     Map(Vec<(Value, Value)>),
     Null,
@@ -748,6 +762,7 @@ impl Value {
             Value::Content(_) => "content",
             Value::Outline(_) => "an outline",
             Value::Embedding(_) => "an embedding",
+            Value::Rank(_) => "an ordering",
             Value::Map(_) => "a map",
             Value::Null => "null",
         }
@@ -802,7 +817,11 @@ impl Value {
             Value::Double(d) => *d != 0.0,
             Value::Str(s) => !s.is_empty(),
             Value::List(v) => !v.is_empty(),
-            Value::Content(_) | Value::Outline(_) | Value::Embedding(_) | Value::Map(_) => false,
+            Value::Content(_)
+            | Value::Outline(_)
+            | Value::Embedding(_)
+            | Value::Rank(_)
+            | Value::Map(_) => false,
             Value::Null => false,
         }
     }
@@ -972,6 +991,9 @@ pub struct Func {
     /// When set, further arguments of this type are allowed after `params`
     /// (at least one required). Used by `filter_blocks` / `keep_blocks`.
     rest: Option<Type>,
+    /// When set, ONE more argument of this type may follow `params` —
+    /// optional, unlike `rest`'s at-least-one. Used by `rank(value[, dim])`.
+    opt: Option<Type>,
     returns: Type,
     /// Whatever the function can work out once, at parse time, from its
     /// literal arguments. A glob is a regex; compiling one per row per filter
@@ -1080,6 +1102,42 @@ fn eval_relative(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
         Some(j) => rest[j..].to_string(),
         None => "/".to_string(),
     })
+}
+
+/// Wrap a scalar as an ordering key: bigger wins, and `-rank(x)` makes
+/// smaller win. The value itself is what orders — a date is an ISO string
+/// and strings order — so no arithmetic reconstruction of "comparable"
+/// is ever needed. The second argument is the dimension: 0 (the default)
+/// is primary, 1 the first tiebreak, so `rank(a) + -rank(b, 1)` orders by
+/// `a` and breaks ties by smallest `b`. Null stays Null — the unrankable
+/// candidate drops, and a sparse tiebreak field spells its own fallback
+/// (`rank(title ? title : "", 1)`). A key passes through unchanged, so
+/// double-wrapping cannot go wrong.
+fn eval_rank(prep: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
+    let dim = match prep {
+        Prepared::Dim(d) => *d,
+        _ => 0,
+    };
+    match args.first() {
+        Some(v @ (Value::Str(_) | Value::Int(_) | Value::Double(_) | Value::Bool(_))) => {
+            Value::Rank(vec![(dim, v.clone(), false)])
+        }
+        Some(v @ Value::Rank(_)) => v.clone(),
+        _ => Value::Null,
+    }
+}
+
+/// The dimension argument, settled at parse: a literal int >= 0, because a
+/// tiebreak level that varies per row is not an ordering anyone can read.
+fn prepare_rank(args: &[Operand]) -> Result<Prepared> {
+    match args.get(1) {
+        None => Ok(Prepared::Dim(0)),
+        Some(Operand::Lit(Lit::Int(n))) if *n >= 0 => Ok(Prepared::Dim(*n as u32)),
+        Some(other) => bail!(
+            "`rank` takes a literal dimension (0 is primary, 1 the first \
+             tiebreak), but `{other}` is not one"
+        ),
+    }
 }
 
 /// Wrap the evaluated text as the row's embedding declaration. Null when
@@ -1258,6 +1316,7 @@ fn value_to_json_value(v: &Value) -> serde_json::Value {
         }),
         Value::Outline(_) => J::String("<outline>".into()),
         Value::Embedding(_) => J::String("<embedding>".into()),
+        Value::Rank(_) => J::String("<rank>".into()),
         Value::Null => J::Null,
     }
 }
@@ -1277,6 +1336,9 @@ fn map_key_json(k: &Value) -> String {
 enum Prepared {
     None,
     Glob(globset::GlobMatcher),
+    /// `rank(value, n)`: the ordering dimension, settled at parse — 0 is
+    /// primary (the default), 1 the first tiebreak, and so on.
+    Dim(u32),
 }
 
 fn no_prep(_: &[Operand]) -> Result<Prepared> {
@@ -1326,6 +1388,7 @@ impl Func {
             name,
             params,
             rest: None,
+            opt: None,
             returns,
             prepare: no_prep,
             eval,
@@ -1344,6 +1407,7 @@ impl Func {
             name,
             params,
             rest: Some(rest),
+            opt: None,
             returns,
             prepare: no_prep,
             eval,
@@ -1356,6 +1420,7 @@ const FUNCS: &[Func] = &[
         name: "under",
         params: &[Type::Str, Type::Str],
         rest: None,
+        opt: None,
         returns: Type::Bool,
         prepare: no_prep,
         eval: |_, args, _| match (&args[0], &args[1]) {
@@ -1369,6 +1434,7 @@ const FUNCS: &[Func] = &[
         name: "glob",
         params: &[Type::Str, Type::Str],
         rest: None,
+        opt: None,
         returns: Type::Bool,
         prepare: |args| {
             let pat = literal_arg(args, 1, "glob")?;
@@ -1453,6 +1519,18 @@ const FUNCS: &[Func] = &[
     // opaque (no operator takes an embedding), so the expression can shape
     // the text and nothing else.
     Func::simple("embed", &[Type::Str], Type::Embedding, eval_embed),
+    // The ordering key: `rank = "rank(candidate.date)"` is nearest-wins
+    // without arithmetic; unary minus flips direction, and `+` composes
+    // disjoint dimensions (`rank(a) + -rank(b, 1)`: a primary, b tiebreak).
+    Func {
+        name: "rank",
+        params: &[Type::Any],
+        rest: None,
+        opt: Some(Type::Int),
+        returns: Type::Rank,
+        prepare: prepare_rank,
+        eval: eval_rank,
+    },
     Func::simple("word_count", &[Type::Content], Type::Int, eval_word_count),
     Func::simple("links", &[Type::Content], Type::List, eval_links),
     Func::simple("images", &[Type::Content], Type::List, eval_images),
@@ -1816,12 +1894,14 @@ impl Parser {
         self.parse_atom()
     }
 
-    /// The leaf of an operand: a parenthesized arithmetic group, a call, a
-    /// field, a literal, or a map, then optional `[index]` suffixes.
+    /// The leaf of an operand: a parenthesized group, a call, a field, a
+    /// literal, or a map, then optional `[index]` suffixes. The group takes
+    /// the full operand grammar, so a parenthesized conditional composes:
+    /// `(cond ? rank(a) : rank(b, 1)) + rank(c, 2)`.
     fn parse_atom(&mut self) -> Result<Operand> {
         let mut base = match self.next() {
             Some(Tok::LParen) => {
-                let e = self.parse_arith()?;
+                let e = parse_field_operand(self)?;
                 if !self.eat(&Tok::RParen) {
                     bail!("expected `)`");
                 }
@@ -1897,13 +1977,18 @@ impl Parser {
         let min = func.params.len() + usize::from(func.rest.is_some());
         let ok = if func.rest.is_some() {
             args.len() >= min
+        } else if func.opt.is_some() {
+            args.len() == func.params.len() || args.len() == func.params.len() + 1
         } else {
             args.len() == func.params.len()
         };
         if !ok {
-            let want = match func.rest {
-                Some(_) => format!("at least {min}"),
-                None => format!("{}", func.params.len()),
+            let want = match (func.rest, func.opt) {
+                (Some(_), _) => format!("at least {min}"),
+                (None, Some(_)) => {
+                    format!("{} or {}", func.params.len(), func.params.len() + 1)
+                }
+                (None, None) => format!("{}", func.params.len()),
             };
             bail!(
                 "`{name}` takes {want} argument{}, but {} were given",
@@ -2025,6 +2110,18 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
                     }
                 }
             }
+            if let (None, Some(want), Some(arg)) =
+                (func.rest, func.opt, args.get(func.params.len()))
+            {
+                let got = operand_type(arg, schema)?;
+                if want != Type::Any && got != want {
+                    bail!(
+                        "`{}` argument {} is {want}, but `{arg}` is {got}",
+                        func.name,
+                        func.params.len() + 1
+                    );
+                }
+            }
             Ok(func.returns)
         }
         // Arithmetic is numbers only, and Int mixed with Double is Double,
@@ -2033,6 +2130,11 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
         // makes: `rank = "title"`.
         Operand::Neg(o) => {
             let t = operand_type(o, schema)?;
+            // Minus on an ordering key flips its direction — the
+            // `-levenshtein(...)` idiom generalized to non-numbers.
+            if t == Type::Rank {
+                return Ok(Type::Rank);
+            }
             if !t.is_numeric() {
                 bail!("`-{o}` negates {t}, but only a number can be negated");
             }
@@ -2045,6 +2147,13 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
             // the language wanted it, which is why it arrived late.
             if at == Type::Str && bt == Type::Str && *op == ArithOp::Add {
                 return Ok(Type::Str);
+            }
+            // …and composes ordering keys: `rank(a) + -rank(b, 1)` is
+            // a-then-b. Disjoint dimensions are checked by `Rank::parse`,
+            // which makes the addition commutative — the dimension, not
+            // the operand order, says which key is primary.
+            if at == Type::Rank && bt == Type::Rank && *op == ArithOp::Add {
+                return Ok(Type::Rank);
             }
             for (side, t) in [(a, at), (b, bt)] {
                 if !t.is_numeric() {
@@ -2122,6 +2231,12 @@ fn check_cmp(l: &Operand, op: Op, r: &Operand, schema: &Schema) -> Result<()> {
     if lt == Type::List || rt == Type::List {
         let (list, other) = if lt == Type::List { (l, r) } else { (r, l) };
         bail!("`{list}` is a list; use `{other} in {list}` instead of a comparison");
+    }
+    if lt == Type::Rank || rt == Type::Rank {
+        bail!(
+            "an ordering key is not comparable — `rank(...)` exists to BE a \
+             rank; compare the values themselves instead"
+        );
     }
     let ok = lt == rt || (lt.is_numeric() && rt.is_numeric());
     if !ok {
@@ -2227,6 +2342,126 @@ impl Filter {
 #[derive(Debug, Clone)]
 pub struct Rank {
     op: Operand,
+    /// Ordering-key expression (`rank(...)`), not a numeric score.
+    keyed: bool,
+}
+
+/// One pair's rank value: a numeric score (bigger wins), or an ordering
+/// key from `rank(...)`. The two never mix within one relation — the
+/// expression typed as one or the other at load.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Score {
+    Num(f64),
+    Key {
+        /// `(dimension, key, reversed)`, sorted by dimension: dimension 0
+        /// decides, 1 breaks its ties, and so on.
+        entries: Vec<(u32, Value, bool)>,
+    },
+}
+
+impl Score {
+    /// The `sort_by` ordering that puts the best candidate first: bigger
+    /// numbers first; keys dimension by dimension — biggest wrapped value
+    /// first upright, smallest first reversed — falling through to the
+    /// next dimension on a tie.
+    pub fn best_first(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Score::Num(a), Score::Num(b)) => b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal),
+            (Score::Key { entries: a }, Score::Key { entries: b }) => {
+                // One expression produces one shape, so entries pair up; a
+                // conditional CAN yield different shapes per branch, so a
+                // dimension one side lacks reads as Null there and loses
+                // regardless of direction — the Null-last rule every sort
+                // here has — keeping the comparison total.
+                let dims: std::collections::BTreeSet<u32> =
+                    a.iter().chain(b).map(|(d, _, _)| *d).collect();
+                for d in dims {
+                    let (ka, ra) = key_at(a, d);
+                    let (kb, rb) = key_at(b, d);
+                    let reversed = ra.or(rb).unwrap_or(false);
+                    let ord = match (ka, kb) {
+                        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
+                        (Value::Null, _) => std::cmp::Ordering::Greater,
+                        (_, Value::Null) => std::cmp::Ordering::Less,
+                        _ => {
+                            let o = ka.order(kb, false);
+                            if reversed {
+                                o
+                            } else {
+                                o.reverse()
+                            }
+                        }
+                    };
+                    if ord != std::cmp::Ordering::Equal {
+                        return ord;
+                    }
+                }
+                std::cmp::Ordering::Equal
+            }
+            // One expression, one variant; a mixed pair cannot arise.
+            _ => std::cmp::Ordering::Equal,
+        }
+    }
+
+    /// The numeric score, for `min_rank` and display; a key has none.
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Score::Num(x) => Some(*x),
+            Score::Key { .. } => None,
+        }
+    }
+}
+
+/// The ordering dimensions an operand can produce, refusing a collision:
+/// `+` composes DISJOINT dimensions, so `rank(a) + rank(b)` (both primary)
+/// is a load error naming the level to give one of them. A conditional's
+/// branches never collide with each other — only one evaluates — but their
+/// union flows up so an addition around the conditional is still checked.
+fn rank_dims(op: &Operand) -> Result<Vec<(u32, String)>> {
+    Ok(match op {
+        Operand::Call(f, _, prep) if f.name == "rank" && f.returns == Type::Rank => {
+            let d = match prep {
+                Prepared::Dim(d) => *d,
+                _ => 0,
+            };
+            vec![(d, op.to_string())]
+        }
+        Operand::Neg(x) => rank_dims(x)?,
+        Operand::Arith(a, ArithOp::Add, b) => {
+            let mut dims = rank_dims(a)?;
+            for (d, disp) in rank_dims(b)? {
+                if let Some((_, prev)) = dims.iter().find(|(pd, _)| *pd == d) {
+                    bail!(
+                        "dimension {d} is ranked twice (`{prev}` and `{disp}`) — \
+                         each tiebreak level takes one key; the next is {}",
+                        d + 1
+                    );
+                }
+                dims.push((d, disp));
+            }
+            dims
+        }
+        Operand::Cond(_, t, e) => {
+            let mut dims = rank_dims(t)?;
+            for x in rank_dims(e)? {
+                if !dims.iter().any(|(d, _)| *d == x.0) {
+                    dims.push(x);
+                }
+            }
+            dims
+        }
+        _ => Vec::new(),
+    })
+}
+
+/// The key and direction one dimension holds in an entry list, Null when
+/// absent so a missing dimension orders last.
+fn key_at(entries: &[(u32, Value, bool)], dim: u32) -> (&Value, Option<bool>) {
+    entries
+        .iter()
+        .find(|(d, _, _)| *d == dim)
+        .map(|(_, k, rev)| (k, Some(*rev)))
+        .unwrap_or((&Value::Null, None))
 }
 
 impl Rank {
@@ -2243,17 +2478,35 @@ impl Rank {
             bail!("trailing tokens after a complete expression");
         }
         let t = operand_type(&op, schema)?;
-        if !t.is_numeric() {
-            bail!("a rank must be a number, but `{op}` is {t}");
+        if !t.is_numeric() && t != Type::Rank {
+            bail!(
+                "a rank must be a number or an ordering, but `{op}` is {t} — \
+                 wrap it in rank(...) to order by the value directly"
+            );
         }
-        Ok(Rank { op })
+        if t == Type::Rank {
+            rank_dims(&op)?;
+        }
+        Ok(Rank {
+            op,
+            keyed: t == Type::Rank,
+        })
+    }
+
+    /// A numeric score, not an ordering key. `min_rank` only means
+    /// something against a number.
+    pub fn numeric(&self) -> bool {
+        !self.keyed
     }
 
     /// The score, or `None` when an input was missing (an undated row in
     /// `year_gap`, a row with no vector), an unrankable pair, dropped before
     /// the window rather than sorted to an arbitrary end.
-    pub fn eval(&self, row: &impl Row, ctx: &dyn Ctx) -> Option<f64> {
-        operand_value(&self.op, row, ctx).as_f64()
+    pub fn eval(&self, row: &impl Row, ctx: &dyn Ctx) -> Option<Score> {
+        match operand_value(&self.op, row, ctx) {
+            Value::Rank(entries) => Some(Score::Key { entries }),
+            v => v.as_f64().map(Score::Num),
+        }
     }
 
     /// Every field name the rank reads, same purpose as `Filter`'s.
@@ -2506,10 +2759,19 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
             (func.eval)(prep, &vals, ctx)
         }
         // A missing input propagates as Null: `-year_gap(...)` on an undated
-        // pair is unrankable, not zero.
-        Operand::Neg(o) => match operand_value(o, row, ctx).as_f64() {
-            Some(x) => Value::Double(-x),
-            None => Value::Null,
+        // pair is unrankable, not zero. Minus on an ordering key flips its
+        // direction instead of negating anything.
+        Operand::Neg(o) => match operand_value(o, row, ctx) {
+            Value::Rank(entries) => Value::Rank(
+                entries
+                    .into_iter()
+                    .map(|(d, k, rev)| (d, k, !rev))
+                    .collect(),
+            ),
+            v => match v.as_f64() {
+                Some(x) => Value::Double(-x),
+                None => Value::Null,
+            },
         },
         Operand::Arith(a, op, b) => {
             let (l, r) = (operand_value(a, row, ctx), operand_value(b, row, ctx));
@@ -2524,6 +2786,7 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
                     (Value::Str(x), Value::Str(y)) => return Value::Str(format!("{x}{y}")),
                     (Value::Str(x), Value::Null) => return Value::Str(x.clone()),
                     (Value::Null, Value::Str(y)) => return Value::Str(y.clone()),
+                    (Value::Rank(_), _) | (_, Value::Rank(_)) => return merge_ranks(l, r),
                     _ => {}
                 }
             }
@@ -2584,6 +2847,25 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
             operand_value(branch, row, ctx)
         }
     }
+}
+
+/// `rank + rank`: disjoint dimensions merge into one composite key. A
+/// Null side is a missing input and Nulls the whole key — an unrankable
+/// candidate, not a shorter one. A colliding dimension was refused at
+/// load; Null here keeps eval total if one ever slips through.
+fn merge_ranks(l: Value, r: Value) -> Value {
+    let (Value::Rank(a), Value::Rank(b)) = (l, r) else {
+        return Value::Null;
+    };
+    let mut merged = a;
+    for e in b {
+        if merged.iter().any(|(d, _, _)| *d == e.0) {
+            return Value::Null;
+        }
+        merged.push(e);
+    }
+    merged.sort_by_key(|(d, _, _)| *d);
+    Value::Rank(merged)
 }
 
 fn values_eq(a: &Value, b: &Value) -> bool {
@@ -3124,7 +3406,7 @@ mod tests {
             &s,
         )
         .unwrap();
-        let score = rk.eval(&r, &FakeCtx).unwrap();
+        let score = rk.eval(&r, &FakeCtx).unwrap().as_f64().unwrap();
         assert!((score - 0.77).abs() < 1e-9, "got {score}");
     }
 
@@ -3141,7 +3423,7 @@ mod tests {
             }
         }
         // edit distance kitten->sitting is 3, negated so nearer ranks higher.
-        assert_eq!(rk.eval(&R, &NoCtx), Some(-3.0));
+        assert_eq!(rk.eval(&R, &NoCtx), Some(Score::Num(-3.0)));
     }
 
     #[test]
@@ -3204,6 +3486,136 @@ mod tests {
         assert!(e.contains("needs numbers"), "{e}");
     }
 
+    /// `rank(value)` makes the value itself the rank: biggest wins
+    /// upright, the minus sign flips to smallest-wins. Dates are ISO
+    /// strings and order as strings, so the neighbour relations are
+    /// exactly this — no arithmetic reconstruction of "comparable".
+    #[test]
+    fn rank_orders_by_the_value_itself() {
+        use std::cmp::Ordering;
+        let mut s = Schema::new();
+        s.insert("candidate.date", Type::Str);
+        struct R(&'static str);
+        impl Row for R {
+            fn field(&self, _: &str) -> Value {
+                Value::Str(self.0.into())
+            }
+        }
+        let eval =
+            |src: &str, d: &'static str| Rank::parse(src, &s).unwrap().eval(&R(d), &NoCtx).unwrap();
+        let old = eval("rank(candidate.date)", "2020-01-01");
+        let new = eval("rank(candidate.date)", "2021-05-02");
+        // Best-first: the later date wins upright (nearest earlier post)…
+        assert_eq!(new.best_first(&old), Ordering::Less);
+        assert_eq!(old.best_first(&new), Ordering::Greater);
+        // …and the earlier date wins reversed (nearest later post).
+        let old = eval("-rank(candidate.date)", "2020-01-01");
+        let new = eval("-rank(candidate.date)", "2021-05-02");
+        assert_eq!(old.best_first(&new), Ordering::Less);
+        // A tie is a tie — the caller's total order (source path) settles it.
+        assert_eq!(old.best_first(&old.clone()), Ordering::Equal);
+        // An absent value is unrankable: dropped, never sorted arbitrarily.
+        struct N;
+        impl Row for N {
+            fn field(&self, _: &str) -> Value {
+                Value::Null
+            }
+        }
+        let rk = Rank::parse("rank(candidate.date)", &s).unwrap();
+        assert!(rk.eval(&N, &NoCtx).is_none());
+        assert!(!rk.numeric());
+    }
+
+    /// `+` composes ordering keys by dimension: 0 decides, 1 breaks its
+    /// ties. The dimension, not the operand order, says which is primary,
+    /// so the addition is commutative; a missing tiebreak input Nulls the
+    /// whole key (the candidate drops, same as any missing rank input).
+    #[test]
+    fn rank_addition_composes_tiebreaks_by_dimension() {
+        use std::cmp::Ordering;
+        let mut s = Schema::new();
+        s.insert("candidate.date", Type::Str);
+        s.insert("candidate.title", Type::Str);
+        struct R(&'static str, &'static str);
+        impl Row for R {
+            fn field(&self, n: &str) -> Value {
+                match n {
+                    "candidate.date" => Value::Str(self.0.into()),
+                    "candidate.title" if !self.1.is_empty() => Value::Str(self.1.into()),
+                    _ => Value::Null,
+                }
+            }
+        }
+        for src in [
+            "rank(candidate.date) + -rank(candidate.title, 1)",
+            "-rank(candidate.title, 1) + rank(candidate.date)",
+        ] {
+            let rk = Rank::parse(src, &s).unwrap();
+            let eval = |d, t| rk.eval(&R(d, t), &NoCtx).unwrap();
+            // Different dates: the primary decides, the tiebreak is idle.
+            let newer = eval("2021-01-01", "Zebra");
+            let older = eval("2020-01-01", "Apple");
+            assert_eq!(newer.best_first(&older), Ordering::Less, "{src}");
+            // Same date: the reversed tiebreak puts Apple before Zebra.
+            let apple = eval("2020-01-01", "Apple");
+            let zebra = eval("2020-01-01", "Zebra");
+            assert_eq!(apple.best_first(&zebra), Ordering::Less, "{src}");
+            // A missing tiebreak input drops the candidate whole; the
+            // fallback is spelled in config when wanted.
+            assert!(rk.eval(&R("2020-01-01", ""), &NoCtx).is_none(), "{src}");
+        }
+    }
+
+    /// Each tiebreak level takes one key: a colliding dimension is a load
+    /// error naming both spellings, and the dimension is a literal int.
+    #[test]
+    fn rank_dimensions_are_literal_and_disjoint() {
+        let mut s = Schema::new();
+        s.insert("a", Type::Str);
+        s.insert("b", Type::Str);
+        s.insert("n", Type::Int);
+        let e = Rank::parse("rank(a) + rank(b)", &s)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("dimension 0 is ranked twice"), "{e}");
+        let e = Rank::parse("rank(a, 1) + -rank(b, 1)", &s)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("dimension 1 is ranked twice"), "{e}");
+        let e = Rank::parse("rank(a) + rank(b, n)", &s)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("literal dimension"), "{e}");
+        let e = Rank::parse("rank(a, \"x\")", &s).unwrap_err().to_string();
+        assert!(e.contains("literal dimension"), "{e}");
+        // A conditional's branches never collide with each other — only
+        // one evaluates — but an addition around it is still checked.
+        Rank::parse("n > 0 ? rank(a) : rank(b)", &s).unwrap();
+        let e = Rank::parse("(n > 0 ? rank(a) : rank(b, 1)) + rank(a, 1)", &s)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("dimension 1 is ranked twice"), "{e}");
+    }
+
+    /// An ordering key is only a rank: arithmetic refuses it, comparisons
+    /// refuse it, and a bare non-numeric rank names the wrapper to reach
+    /// for. Double minus and double wrap both stay coherent.
+    #[test]
+    fn an_ordering_key_is_only_a_rank() {
+        let mut s = Schema::new();
+        s.insert("title", Type::Str);
+        let e = Rank::parse("rank(title) + 1", &s).unwrap_err().to_string();
+        assert!(e.contains("needs numbers"), "{e}");
+        let e = Filter::parse("rank(title) == rank(title)", &s)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not comparable"), "{e}");
+        let e = Rank::parse("title", &s).unwrap_err().to_string();
+        assert!(e.contains("wrap it in rank(...)"), "{e}");
+        Rank::parse("-(-rank(title))", &s).expect("minus round-trips");
+        Rank::parse("rank(rank(title))", &s).expect("wrapping is idempotent");
+    }
+
     /// `/` and `%`, the arithmetic CEL has that this language lacked.
     /// Division is always a double — a config ratio means the fraction —
     /// where the others keep two Ints an Int; a zero divisor is Null, the
@@ -3233,11 +3645,11 @@ mod tests {
             }
         }
         let rk = Rank::parse("year > 2020 ? 1.0 : 0.5", &s).unwrap();
-        assert_eq!(rk.eval(&R(2024), &NoCtx), Some(1.0));
-        assert_eq!(rk.eval(&R(2019), &NoCtx), Some(0.5));
+        assert_eq!(rk.eval(&R(2024), &NoCtx), Some(Score::Num(1.0)));
+        assert_eq!(rk.eval(&R(2019), &NoCtx), Some(Score::Num(0.5)));
         Rank::parse("year > 2020 ? 1 : 0.5", &s).expect("numeric branches promote");
         let rk = Rank::parse("(year - 2000) / 10", &s).unwrap();
-        assert_eq!(rk.eval(&R(2020), &NoCtx), Some(2.0));
+        assert_eq!(rk.eval(&R(2020), &NoCtx), Some(Score::Num(2.0)));
     }
 
     /// A parenthesised operand on the left of a comparison is ordinary CEL
@@ -3297,12 +3709,12 @@ mod tests {
         // 2 + 2*2 = 6, not 8, `*` binds tighter.
         assert_eq!(
             Rank::parse("x + x * x", &s).unwrap().eval(&R, &NoCtx),
-            Some(6.0)
+            Some(Score::Num(6.0))
         );
         // parens override.
         assert_eq!(
             Rank::parse("(x + x) * x", &s).unwrap().eval(&R, &NoCtx),
-            Some(8.0)
+            Some(Score::Num(8.0))
         );
     }
 

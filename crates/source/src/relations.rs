@@ -53,6 +53,13 @@ fn compile_one(
         Some(src) => Some(Rank::parse(src, schema).with_context(|| format!("rank {src:?}"))?),
         None => None,
     };
+    // A floor cuts a number; an ordering key has none to cut.
+    if rc.min_rank.is_some() && rank.as_ref().is_some_and(|r| !r.numeric()) {
+        anyhow::bail!(
+            "min_rank needs a numeric rank, but this rank is an ordering \
+             (rank(...)) — drop min_rank, or rank by a score"
+        );
+    }
     let scope = match rc.scope.as_deref() {
         Some(g) => Some(
             globset::Glob::new(g)
@@ -187,14 +194,14 @@ mod tests {
     const POSTS_DEFAULTS: &str = r#"
 [collections.relations.earlier]
 from = "published"
-where = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day < self.date.year * 10000 + self.date.month * 100 + self.date.day"
-rank = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day"
+where = "candidate.date < self.date"
+rank = "rank(candidate.date)"
 limit = 1
 
 [collections.relations.later]
 from = "published"
-where = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day > self.date.year * 10000 + self.date.month * 100 + self.date.day"
-rank = "-(candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day)"
+where = "candidate.date > self.date"
+rank = "-rank(candidate.date)"
 limit = 1
 
 [collections.relations.related]
@@ -320,6 +327,14 @@ order_by = "-date"
         assert!(e.contains("must be a number"), "{e}");
     }
 
+    /// `min_rank` cuts a numeric score; an ordering key has none to cut.
+    #[test]
+    fn min_rank_on_an_ordering_rank_is_a_load_error() {
+        let e = err("[collections.relations.x]\nfrom=\"posts\"\n\
+             rank=\"rank(candidate.date)\"\nmin_rank=0.5\n");
+        assert!(e.contains("min_rank needs a numeric rank"), "{e}");
+    }
+
     #[test]
     fn a_site_may_declare_related_differently_beside_the_other_defaults() {
         // Same shape as a site that inherits base and overrides `related` by
@@ -327,14 +342,14 @@ order_by = "-date"
         let extra = r#"
 [collections.relations.earlier]
 from = "published"
-where = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day < self.date.year * 10000 + self.date.month * 100 + self.date.day"
-rank = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day"
+where = "candidate.date < self.date"
+rank = "rank(candidate.date)"
 limit = 1
 
 [collections.relations.later]
 from = "published"
-where = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day > self.date.year * 10000 + self.date.month * 100 + self.date.day"
-rank = "-(candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day)"
+where = "candidate.date > self.date"
+rank = "-rank(candidate.date)"
 limit = 1
 
 [collections.relations.related]
@@ -371,15 +386,8 @@ where = "!draft && !hidden"
             .referenced_fields();
         assert_eq!(
             refs,
-            vec![
-                "candidate.date.year".to_string(),
-                "candidate.date.month".to_string(),
-                "candidate.date.day".to_string(),
-                "self.date.year".to_string(),
-                "self.date.month".to_string(),
-                "self.date.day".to_string(),
-            ],
-            "the default `earlier` compares date-field ordinals and nothing else"
+            vec!["candidate.date".to_string(), "self.date".to_string()],
+            "the default `earlier` compares the dates and nothing else"
         );
     }
 

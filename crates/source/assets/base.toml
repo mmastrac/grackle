@@ -275,15 +275,19 @@ order_by = "-date"
   route = "/blog/{year}/{month:02}/{day:02}/{slug}/"
   defaults = { shell = "html" }
 
-  # Neighbour lists.
+  # Neighbour lists. Dates are ISO strings and order as such; `rank()`
+  # makes the date itself the rank (biggest wins), so `earlier` takes the
+  # nearest earlier post, and the minus sign flips `later` to the nearest
+  # later one. The two relations differ only in the comparison, which is
+  # the one fact that distinguishes them.
   [collections.relations.earlier]
-  where = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day < self.date.year * 10000 + self.date.month * 100 + self.date.day"
-  rank = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day"
+  where = "candidate.date < self.date"
+  rank = "rank(candidate.date)"
   limit = 1
 
   [collections.relations.later]
-  where = "candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day > self.date.year * 10000 + self.date.month * 100 + self.date.day"
-  rank = "-(candidate.date.year * 10000 + candidate.date.month * 100 + candidate.date.day)"
+  where = "candidate.date > self.date"
+  rank = "-rank(candidate.date)"
   limit = 1
 
   [collections.relations.related]
