@@ -76,6 +76,11 @@ store = ["title", "date"]
 # emits no tag, which is §5e's "an empty part deletes its element" one layer
 # up, and is how every conditional here is spelled.
 #
+# `url` here is the page's published URL, ABSOLUTE (origin + baseurl + path):
+# a head talks to the outside world, so the absolute form is the fact.
+# `relative(url)` recovers the root-relative path; `site.url` is
+# origin + baseurl.
+#
 # A value may also be an *expand*: `{ from = "…", attr = 'expr', … }` emits
 # one tag per member of a candidate pool (`from` is the same word a relation
 # spells). That is how a variable-length list — `rel="alternate" hreflang` ×
@@ -108,7 +113,7 @@ robots = 'noindex ? "noindex,follow" : ""'
 [html.head.property]
 "og:title" = 'title'
 "og:description" = 'description'
-"og:url" = 'site.url + url'
+"og:url" = 'url'
 # A row with a date is an article. The fact drives the value; nothing branches.
 "og:type" = 'date ? "article" : "website"'
 # `date` is ISO-8601 already, so the Atom-shaped timestamp is a concatenation
@@ -117,17 +122,17 @@ robots = 'noindex ? "noindex,follow" : ""'
 "article:author" = 'date ? site.author : ""'
 
 [html.head.link]
-canonical = 'site.url + url'
+canonical = 'url'
 # `site.icon` is the first of /favicon.{svg,png,ico,webp,gif} the tree fills,
 # under baseurl. No file ⇒ empty ⇒ neither tag is emitted.
 icon = 'site.icon'
 "shortcut icon" = 'site.icon'
 # Locale twins as hreflang alternates (self included). See base.toml.
 # `from = "axis.<name>"` expands over any declared axis's include-self pool.
-alternate = { from = "axis.locale", hreflang = 'locale', href = 'site.url + url' }
+alternate = { from = "axis.locale", hreflang = 'locale', href = 'url' }
 # Feed discoverability: one link per materialized route wearing the atom
 # fold shell; the explicit `rel` frees the key to be a name. See base.toml.
-feed = { where = "shell == 'atom'", rel = '"alternate"', type = '"application/atom+xml"', title = 'site.title', href = 'site.url + url' }
+feed = { where = "shell == 'atom'", rel = '"alternate"', type = '"application/atom+xml"', title = 'site.title', href = 'url' }
 
 # Extension → media type. See base.toml.
 [media_types]

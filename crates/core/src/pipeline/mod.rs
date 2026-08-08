@@ -83,6 +83,7 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
     let canon = cfg.pairing_canonical().unwrap_or("");
     let site = Site {
         url: &cfg.site.url,
+        baseurl: &cfg.site.baseurl,
         title: cfg.site_title(canon),
         author: &cfg.site.author,
         email: cfg.site.email.as_deref(),

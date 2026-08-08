@@ -66,7 +66,10 @@ pub(crate) fn emit(
             "shell": shell,
             "view": view,
             "route": r.url,
-            "site": { "url": site.url, "title": site.title, "author": site.author },
+            // `url` is origin + baseurl, the same fact the head's `site.url`
+            // binds: a script joining it with a row's path gets the
+            // published URL on a subpath deployment too.
+            "site": { "url": site.base(), "title": site.title, "author": site.author },
             "rows": rows,
         });
         let bytes = run(root, &def.command, &payload)

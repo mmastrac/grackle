@@ -77,7 +77,7 @@ robots = 'noindex ? "noindex,follow" : ""'
 [html.head.property]
 "og:title" = 'title'
 "og:description" = 'description'
-"og:url" = 'site.url + url'
+"og:url" = 'url'
 # A row with a date is an article. The fact drives the value; nothing branches.
 "og:type" = 'date ? "article" : "website"'
 # `date` is ISO-8601 already, so the Atom-shaped timestamp is a concatenation
@@ -86,7 +86,7 @@ robots = 'noindex ? "noindex,follow" : ""'
 "article:author" = 'date ? site.author : ""'
 
 [html.head.link]
-canonical = 'site.url + url'
+canonical = 'url'
 # `site.icon` is the first `/favicon.{svg,png,ico,webp,gif}` the tree fills.
 # This site has none, so both expressions are empty and emit no tag — which is
 # what makes copying them free, and is why the base can ship them for everyone.

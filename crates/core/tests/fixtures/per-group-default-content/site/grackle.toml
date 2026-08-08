@@ -12,7 +12,7 @@
 extends = "none"
 
 [html.head.link]
-canonical = 'site.url + url'
+canonical = 'url'
 
 [site]
 url = "https://example.com"

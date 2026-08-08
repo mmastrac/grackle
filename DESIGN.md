@@ -1162,7 +1162,7 @@ The head's contents sort into five classes by where their value comes from.
 |---|---|---|
 | **row columns** | `description`, `og:description`, `og:title` | ✅ `'description'`, `'title'` |
 | **config constants** | `author`, `article:author`, `viewport` | ✅ once `site.*` is in the environment |
-| **derived from a column** | `canonical`, `og:url`, `og:type`, `article:published_time` | ✅ once `+` concatenates and a conditional exists |
+| **derived from a column** | `canonical`, `og:url`, `og:type`, `article:published_time` | ✅ `url` binds absolute; `+` concatenates and a conditional exists |
 | **variable-length lists** | `rel="alternate" hreflang` × n (q53); link `sizes`/`type` | ✅ `Head.alternates` + table-form `[html.head.link]` entries |
 | **composites** | the JSON-LD `<script>` | ❌ a whole document, not a value |
 
@@ -1172,9 +1172,10 @@ Three additions made the first three classes reachable:
   the row. Rather than teach the evaluator about config, `HeadRow` answers
   three extra names and the schema gains them.
 - **String `+`.** CEL concatenates with it; nothing in grackle had needed it
-  until `site.url + url`. It also retires the one function this was going to
-  need: `date` is ISO-8601 already, so `date + "T00:00:00+00:00"` is the
-  Atom-shaped timestamp and no formatter had to be registered.
+  until the head (`site.url + "/"`, and originally `site.url + url` before
+  `url` learned to bind absolute). It also retires the one function this was
+  going to need: `date` is ISO-8601 already, so `date + "T00:00:00+00:00"` is
+  the Atom-shaped timestamp and no formatter had to be registered.
 - **Three tables, because there are three ELEMENTS** — `[html.head.meta]` is
   `<meta name>`, `[html.head.property]` is `<meta property>` (Open Graph and
   `article:*` use the other attribute), `[html.head.link]` is `<link rel>`.
@@ -1184,7 +1185,13 @@ Three additions made the first three classes reachable:
 **One compiled set, not one per surface.** The environment is the *head's*
 vocabulary — `title` and `url` are what the head is being built for, `site.*`
 is config, the rest is the row — so a listing simply reads Null for
-`description` and emits no tag. That is the `if let Some(d)` that used to live
+`description` and emits no tag. In this environment `url` is the page's
+published URL, *absolute*: every consumer in a head (canonical, `og:url`,
+hreflang, feed href) requires the absolute form, so it is the fact, `baseurl`
+rides it exactly once, and `relative(url)` recovers the path. `site.url`
+binds origin + baseurl for the same reason. Filters and fields keep the
+route path — a `where` clause must not change meaning with the deploy
+domain. That is the `if let Some(d)` that used to live
 in Rust, and it is why `og:title` works on a listing where a route-schema-only
 environment would have silently dropped it.
 

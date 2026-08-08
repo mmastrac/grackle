@@ -30,8 +30,8 @@ lang = { type = "string" }
 axis = "lang"
 
 [html.head.link]
-alternate = { from = "axis.lang", hreflang = 'lang', href = 'site.url + url' }
-canonical = 'site.url + url'
+alternate = { from = "axis.lang", hreflang = 'lang', href = 'url' }
+canonical = 'url'
 
 [html.html.attribute]
 lang = 'lang'

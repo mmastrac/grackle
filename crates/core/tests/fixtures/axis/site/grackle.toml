@@ -16,7 +16,7 @@ extends = "none"
 # Declared so the blessed output can show the point: every member's canonical
 # names the CANONICAL form, not itself.
 [html.head.link]
-canonical = 'site.url + url'
+canonical = 'url'
 
 [site]
 url = "https://example.com"

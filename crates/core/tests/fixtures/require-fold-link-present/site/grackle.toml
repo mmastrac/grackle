@@ -7,4 +7,4 @@ title = "A Fixture"
 author = "Tester"
 
 [html.head.link]
-feed = { where = "shell == 'atom'", require = true, rel = '"alternate"', type = '"application/atom+xml"', title = 'site.title', href = 'site.url + url' }
+feed = { where = "shell == 'atom'", require = true, rel = '"alternate"', type = '"application/atom+xml"', title = 'site.title', href = 'url' }

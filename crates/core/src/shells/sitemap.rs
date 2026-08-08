@@ -55,7 +55,7 @@ pub(crate) fn emit(
             .iter()
             .filter_map(|k| db.routes.get(k))
             .map(|r| {
-                let loc = format!("{}{}", site.url, r.url);
+                let loc = site.absolute(&r.url);
                 // `lastmod` follows the date, not the table: a dated tree row
                 // gets one too. Same `modified` source the feed's `<updated>`
                 // reads, so the two agree by construction.

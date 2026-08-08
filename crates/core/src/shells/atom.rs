@@ -66,18 +66,19 @@ pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]
     );
     let _ = writeln!(
         s,
-        "\t<link href=\"{u}{self_path}\" rel=\"self\"/>",
-        u = site.url
+        "\t<link href=\"{}\" rel=\"self\"/>",
+        site.absolute(self_path)
     );
-    let _ = writeln!(s, "\t<link href=\"{u}/\"/>", u = site.url);
+    let _ = writeln!(s, "\t<link href=\"{u}/\"/>", u = site.base());
     // Icon and logo take the site icon absolutely. Empty means absent,
-    // same rule as the head.
+    // same rule as the head. The icon is a *published* URL, baseurl
+    // already on it, so the bare origin is the right prefix here.
     if !site.icon.is_empty() {
         let _ = writeln!(s, "\t<icon>{u}{i}</icon>", u = site.url, i = site.icon);
         let _ = writeln!(s, "\t<logo>{u}{i}</logo>", u = site.url, i = site.icon);
     }
     let _ = writeln!(s, "\t<updated>{updated}</updated>");
-    let _ = writeln!(s, "\t<id>{u}/</id>", u = site.url);
+    let _ = writeln!(s, "\t<id>{u}/</id>", u = site.base());
     s.push_str("\t<author>\n");
     let _ = writeln!(s, "\t\t<name><![CDATA[{}]]></name>", site.author);
     if let Some(email) = site.email {
@@ -96,13 +97,12 @@ pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]
             "\t\t<title type=\"html\"><![CDATA[{}]]></title>",
             cdata_escape(p.title.as_deref().unwrap_or_default())
         );
-        let _ = writeln!(s, "\t\t<link href=\"{}{}\"/>", site.url, p.url);
+        let _ = writeln!(s, "\t\t<link href=\"{}\"/>", site.absolute(&p.url));
         let _ = writeln!(s, "\t\t<updated>{updated}</updated>");
         let _ = writeln!(
             s,
-            "\t\t<id>{}{}</id>",
-            site.url,
-            p.url.trim_end_matches('/')
+            "\t\t<id>{}</id>",
+            site.absolute(&p.url).trim_end_matches('/')
         );
         let _ = writeln!(
             s,

@@ -10,9 +10,9 @@ extends = "none"
 locale = { type = "string" }
 
 [html.head.link]
-alternate = { from = "axis.locale", hreflang = 'locale', href = 'site.url + url' }
+alternate = { from = "axis.locale", hreflang = 'locale', href = 'url' }
 
-canonical = 'site.url + url'
+canonical = 'url'
 
 [site]
 url = "https://example.com"

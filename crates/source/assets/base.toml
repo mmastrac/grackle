@@ -58,6 +58,12 @@ store = ["title", "date"]
 
 # What the engine puts in the head. Text expressions over the row/listing route.
 # Expansions use "from", one per member of the pool.
+#
+# In these tables `url` is the page's published URL, ABSOLUTE — origin and
+# baseurl already on it, because everything a head says about a URL
+# (canonical, og:url, hreflang, feed href) requires the absolute form.
+# `relative(url)` recovers the root-relative path. `site.url` is
+# origin + baseurl, so `site.url + "/"` is the site root under a prefix too.
 
 # Attributes on <html>
 [html.html.attribute]
@@ -78,7 +84,7 @@ robots = 'noindex ? "noindex,follow" : ""'
 [html.head.property]
 "og:title" = 'title'
 "og:description" = 'description'
-"og:url" = 'site.url + url'
+"og:url" = 'url'
 # A row with a date is an article. The fact drives the value; nothing branches.
 "og:type" = 'date ? "article" : "website"'
 # `date` is ISO-8601 already, so the Atom-shaped timestamp is a concatenation
@@ -88,16 +94,16 @@ robots = 'noindex ? "noindex,follow" : ""'
 
 # <link rel="K" href="V">
 [html.head.link]
-canonical = 'site.url + url'
+canonical = 'url'
 # Drop a `favicon.{svg,png,ico,webp,gif}` at the site root and it gets linked.
 icon = 'site.icon'
 # Legacy rel="shortcut icon"
 "shortcut icon" = 'site.icon'
 # Locale twins as hreflang alternates (self included per spec).
 # TODO: If only one locale, don't emit this.
-alternate = { from = "axis.locale", hreflang = 'locale', href = 'site.url + url' }
+alternate = { from = "axis.locale", hreflang = 'locale', href = 'url' }
 # Feed discoverability: all atom routes.
-feed = { where = "shell == 'atom'", rel = '"alternate"', type = '"application/atom+xml"', title = 'site.title', href = 'site.url + url' }
+feed = { where = "shell == 'atom'", rel = '"alternate"', type = '"application/atom+xml"', title = 'site.title', href = 'url' }
 
 # Schema.org BlogPosting for dated rows.
 # <script type="application/ld+json">
@@ -105,14 +111,14 @@ feed = { where = "shell == 'atom'", rel = '"alternate"', type = '"application/at
 "@context" = '"https://schema.org"'
 "@type" = 'date ? "BlogPosting" : ""'
 headline = 'title'
-url = 'site.url + url'
+url = 'url'
 datePublished = 'date ? date + "T00:00:00+00:00" : ""'
 dateModified = 'date ? date + "T00:00:00+00:00" : ""'
 description = 'description'
 
 [html.head.jsonld.mainEntityOfPage]
 "@type" = '"WebPage"'
-"@id" = 'site.url + url'
+"@id" = 'url'
 
 [html.head.jsonld.author]
 "@type" = '"Person"'

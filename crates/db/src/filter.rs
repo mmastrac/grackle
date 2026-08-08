@@ -1022,6 +1022,25 @@ fn eval_levenshtein(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     url_pair(args).map_or(Value::Null, |(a, b)| Value::Int(levenshtein(a, b) as i64))
 }
 
+/// The root-relative path of an absolute URL: everything from the first `/`
+/// after the authority, `/` when the URL stops at the authority. Input
+/// without a scheme is already a path and passes through, so the function
+/// is idempotent. The result keeps any deployment prefix — it is the href a
+/// browser resolves, not a route key.
+fn eval_relative(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
+    let Some(s) = str_arg(args) else {
+        return Value::Null;
+    };
+    let Some(i) = s.find("://") else {
+        return Value::Str(s.to_string());
+    };
+    let rest = &s[i + 3..];
+    Value::Str(match rest.find('/') {
+        Some(j) => rest[j..].to_string(),
+        None => "/".to_string(),
+    })
+}
+
 fn eval_truncate_blocks(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     content_int_arg(args)
         .and_then(|(c, n)| c.truncate_blocks(n.max(0) as usize))
@@ -1316,6 +1335,10 @@ const FUNCS: &[Func] = &[
         Type::Int,
         eval_levenshtein,
     ),
+    // In head environments `url` binds absolute; this recovers the
+    // root-relative path when an expression wants one. Idempotent on input
+    // that is already a path.
+    Func::simple("relative", &[Type::Str], Type::Str, eval_relative),
     // field derivers: wrappers on Content. Compose for both budgets
     // (`truncate_chars(truncate_blocks(content, 4), 700)`) rather than a
     // map-literal options bag. Facts ride on the value (`truncated`).
@@ -2856,7 +2879,8 @@ mod tests {
     }
 
     /// String `+` concatenates, as CEL's does. The head needed it
-    /// (`site.url + url`) and nothing else in the language had.
+    /// (`date + "T00:00:00+00:00"`, `site.url + "/"`) and nothing else in
+    /// the language had.
     #[test]
     fn plus_concatenates_strings() {
         let t = Text::parse(r#"title + "!" + path"#, &schema()).unwrap();
@@ -2869,6 +2893,26 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("needs numbers"), "{e}");
+    }
+
+    /// `relative` recovers the root-relative path of an absolute URL, the
+    /// escape hatch for the head's absolute `url` binding. A bare path
+    /// passes through and so does its own output: no double application
+    /// can go wrong.
+    #[test]
+    fn relative_recovers_the_path() {
+        let t = |src: &str| {
+            Text::parse(src, &schema())
+                .unwrap()
+                .eval(&TestRow::default())
+        };
+        assert_eq!(t(r#"relative("https://e.com/sub/a/")"#), "/sub/a/");
+        assert_eq!(t(r#"relative("https://e.com")"#), "/");
+        assert_eq!(t(r#"relative("/a/")"#), "/a/");
+        assert_eq!(
+            t(r#"relative(relative("https://e.com/sub/a/"))"#),
+            "/sub/a/"
+        );
     }
 
     #[test]

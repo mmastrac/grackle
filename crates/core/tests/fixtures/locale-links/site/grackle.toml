@@ -34,7 +34,7 @@ policy = "strict"
 locale = { type = "string" }
 
 [html.head.link]
-alternate = { from = "axis.locale", hreflang = 'locale', href = 'site.url + url' }
+alternate = { from = "axis.locale", hreflang = 'locale', href = 'url' }
 
 [html.html.attribute]
 lang = 'locale'

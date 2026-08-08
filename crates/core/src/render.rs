@@ -79,7 +79,12 @@ impl MetaItem {
 
 #[derive(Clone, Copy)]
 pub struct Site<'a> {
+    /// The origin (`[site] url`), scheme + authority, no path.
     pub url: &'a str,
+    /// The path prefix (`[site] baseurl`), `""` or `/prefix` — leading
+    /// slash, no trailing slash. Route URLs do not carry it; published
+    /// asset URLs (site.icon, thumbnails) already do.
+    pub baseurl: &'a str,
     pub title: &'a str,
     pub author: &'a str,
     pub email: Option<&'a str>,
@@ -95,6 +100,27 @@ impl<'a> Site<'a> {
     /// Same site facts with a locale-resolved display title.
     pub fn with_title(self, title: &'a str) -> Self {
         Self { title, ..self }
+    }
+
+    /// Origin + baseurl, no trailing slash: the prefix every published
+    /// absolute URL starts with. This is the one place the two config
+    /// keys combine.
+    pub fn base(&self) -> String {
+        format!("{}{}", self.url.trim_end_matches('/'), self.baseurl)
+    }
+
+    /// The absolute form of a route URL: origin + baseurl + path, exactly
+    /// one slash at the seam. Input that already carries a scheme passes
+    /// through untouched, so applying this twice cannot double a prefix.
+    ///
+    /// For a *route* path only — published asset URLs (site.icon,
+    /// thumbnails) already carry baseurl and take the bare origin instead.
+    pub fn absolute(&self, path: &str) -> String {
+        if path.contains("://") {
+            return path.to_string();
+        }
+        let base = self.base();
+        format!("{base}/{}", path.trim_start_matches('/'))
     }
 }
 
@@ -189,6 +215,14 @@ fn primary_attr(tag: Tag) -> &'static str {
 /// the absolute URL a canonical link is built from, and none of that is a
 /// row field. Rather than teach the evaluator about config, the environment
 /// grows three names and the row answers them.
+///
+/// `url` here is the page's published URL, absolute — the head speaks to
+/// the outside world (canonical, og:url, hreflang, feed href all require
+/// absolute), so the absolute form is the fact and `relative(url)` recovers
+/// the path. Filters and fields keep the route path: a `where` clause must
+/// not depend on which domain the site deploys to. `site.url` binds
+/// origin + baseurl, so `site.url + "/"` is the site root on a subpath
+/// deployment too.
 struct HeadRow<'a, R: crate::filter::Row + ?Sized> {
     row: &'a R,
     site: &'a Site<'a>,
@@ -204,19 +238,20 @@ impl<R: crate::filter::Row + ?Sized> crate::filter::Row for HeadRow<'_, R> {
     fn field(&self, name: &str) -> crate::filter::Value {
         use crate::filter::Value as V;
         match name {
-            "site.url" => V::Str(self.site.url.to_string()),
+            "site.url" => V::Str(self.site.base()),
             "site.title" => V::Str(self.site.title.to_string()),
             "site.author" => V::Str(self.site.author.to_string()),
             "site.icon" => V::Str(self.site.icon.to_string()),
             "title" => V::Str(self.title.to_string()),
-            "url" => V::Str(self.url.to_string()),
+            "url" => V::Str(self.site.absolute(self.url)),
             other => self.row.field(other),
         }
     }
 }
 
 /// Attribute expressions share the head vocabulary, plus pairing-axis
-/// fallback so an unstamped canonical member still resolves.
+/// fallback so an unstamped canonical member still resolves. `url` and
+/// `site.url` bind absolute, exactly as [`HeadRow`] binds them.
 struct AttrRow<'a, R: crate::filter::Row + ?Sized> {
     row: &'a R,
     cfg: &'a Config,
@@ -229,12 +264,12 @@ impl<R: crate::filter::Row + ?Sized> crate::filter::Row for AttrRow<'_, R> {
     fn field(&self, name: &str) -> crate::filter::Value {
         use crate::filter::Value as V;
         match name {
-            "site.url" => V::Str(self.site.url.to_string()),
+            "site.url" => V::Str(self.site.base()),
             "site.title" => V::Str(self.site.title.to_string()),
             "site.author" => V::Str(self.site.author.to_string()),
             "site.icon" => V::Str(self.site.icon.to_string()),
             "title" => V::Str(self.title.to_string()),
-            "url" => V::Str(self.url.to_string()),
+            "url" => V::Str(self.site.absolute(self.url)),
             other => {
                 let v = self.row.field(other);
                 let empty = match &v {
@@ -979,6 +1014,7 @@ mod meta_tests {
     fn site() -> Site<'static> {
         Site {
             url: "https://e.com",
+            baseurl: "",
             title: "T",
             author: "Ada",
             email: None,
@@ -995,6 +1031,23 @@ mod meta_tests {
             .iter()
             .map(|m| (m.tag, m.key.clone(), m.value.clone()))
             .collect()
+    }
+
+    /// The one join: origin + baseurl + path, one slash at each seam, and
+    /// already-absolute input passes through so no caller can double a
+    /// prefix by applying it twice.
+    #[test]
+    fn absolute_joins_once_and_passes_absolutes_through() {
+        let s = Site {
+            url: "https://e.com/",
+            baseurl: "/sub",
+            ..site()
+        };
+        assert_eq!(s.absolute("/a/"), "https://e.com/sub/a/");
+        assert_eq!(s.absolute("/"), "https://e.com/sub/");
+        assert_eq!(s.absolute(&s.absolute("/a/")), "https://e.com/sub/a/");
+        assert_eq!(site().absolute("/a/"), "https://e.com/a/");
+        assert_eq!(site().base(), "https://e.com");
     }
 
     #[test]
@@ -1016,13 +1069,15 @@ mod meta_tests {
 
     /// The head's own vocabulary: `title` and `url` are what the head is being
     /// built FOR, so they answer on a listing too, without them `og:title`
-    /// would work on posts and silently vanish on listings.
+    /// would work on posts and silently vanish on listings. `url` binds
+    /// absolute — the head speaks to the outside world — and `relative(url)`
+    /// recovers the path.
     #[test]
     fn the_environment_carries_the_head_and_the_site() {
         let c = Config::from_toml(
             "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
-             [html.head.property]\n\"og:title\" = 'title'\n\"og:url\" = 'site.url + url'\n\
-             [html.head.meta]\nauthor = 'site.author'\n",
+             [html.head.property]\n\"og:title\" = 'title'\n\"og:url\" = 'url'\n\
+             [html.head.meta]\nauthor = 'site.author'\npath = 'relative(url)'\n",
         )
         .unwrap();
         let m = compile_metas(&c, &declared()).unwrap();
@@ -1036,9 +1091,44 @@ mod meta_tests {
         );
         assert!(
             got.contains(&("og:url".into(), "https://e.com/u/".into())),
-            "string `+` concatenates: {got:?}"
+            "`url` binds absolute: {got:?}"
+        );
+        assert!(
+            got.contains(&("path".into(), "/u/".into())),
+            "`relative(url)` recovers the path: {got:?}"
         );
         assert!(got.contains(&("author".into(), "Ada".into())), "{got:?}");
+    }
+
+    /// A subpath deployment: `baseurl` rides every absolute URL exactly
+    /// once — `url` and `site.url` both carry it, so `canonical = 'url'`
+    /// and `site.url + "/"` are right on a prefixed site without either
+    /// expression naming the prefix.
+    #[test]
+    fn baseurl_rides_absolute_urls_exactly_once() {
+        let c = Config::from_toml(
+            "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
+             [html.head.link]\ncanonical = 'url'\n\
+             [html.head.property]\n\"og:site\" = 'site.url + \"/\"'\n",
+        )
+        .unwrap();
+        let m = compile_metas(&c, &declared()).unwrap();
+        let site = Site {
+            baseurl: "/sub",
+            ..site()
+        };
+        let got: Vec<(String, String)> = eval_metas(&m, &row(false), &site, "Hello", "/u/")
+            .into_iter()
+            .map(|m| (m.key, m.value))
+            .collect();
+        assert!(
+            got.contains(&("canonical".into(), "https://e.com/sub/u/".into())),
+            "{got:?}"
+        );
+        assert!(
+            got.contains(&("og:site".into(), "https://e.com/sub/".into())),
+            "{got:?}"
+        );
     }
 
     /// A row-only name reads Null elsewhere, which yields empty, which emits
@@ -1071,7 +1161,7 @@ mod meta_tests {
             "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
              [schema]\nlocale = { type = \"string\" }\n\
              [axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n\
-             [html.head.link]\nalternate = { from = \"axis.locale\", hreflang = 'locale', href = 'site.url + url' }\n",
+             [html.head.link]\nalternate = { from = \"axis.locale\", hreflang = 'locale', href = 'url' }\n",
         )
         .unwrap();
         let mut decl = declared();
@@ -1128,7 +1218,7 @@ mod meta_tests {
         let c = Config::from_toml(
             "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
              [html.head.link]\n\
-             feed = { where = \"shell == 'atom'\", rel = '\"alternate\"', type = '\"application/atom+xml\"', title = 'site.title', href = 'site.url + url' }\n",
+             feed = { where = \"shell == 'atom'\", rel = '\"alternate\"', type = '\"application/atom+xml\"', title = 'site.title', href = 'url' }\n",
         )
         .unwrap();
         let m = compile_metas(&c, &declared()).unwrap();
@@ -1175,7 +1265,7 @@ mod meta_tests {
             let c = Config::from_toml(&format!(
                 "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
                  [axes.locale]\nvalues = [\"en\"]\nfield = \"locale\"\n\
-                 [html.head.link]\nfeed = {{ {entry}href = 'site.url + url' }}\n"
+                 [html.head.link]\nfeed = {{ {entry}href = 'url' }}\n"
             ))
             .unwrap();
             let e = format!("{:#}", compile_metas(&c, &declared()).unwrap_err());
@@ -1189,7 +1279,7 @@ mod meta_tests {
     #[test]
     fn require_on_an_undeclared_axis_refuses_at_load() {
         let head = "[html.head.link]\n\
-             alternate = { from = \"axis.locale\", require = true, href = 'site.url + url' }\n";
+             alternate = { from = \"axis.locale\", require = true, href = 'url' }\n";
         let c = Config::from_toml(&format!(
             "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n{head}"
         ))
@@ -1201,7 +1291,7 @@ mod meta_tests {
         // Without require, the same undeclared axis is an empty pool, not an
         // error — the base hreflang entry inherits into axis-less sites.
         let head = "[html.head.link]\n\
-             alternate = { from = \"axis.locale\", href = 'site.url + url' }\n";
+             alternate = { from = \"axis.locale\", href = 'url' }\n";
         let c = Config::from_toml(&format!(
             "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n{head}"
         ))
@@ -1216,6 +1306,7 @@ mod meta_tests {
             "/u/",
             &Site {
                 url: "https://e.com",
+                baseurl: "",
                 title: "t",
                 author: "a",
                 email: None,
@@ -1249,6 +1340,7 @@ mod meta_tests {
         let m = compile_metas(&c, &declared()).unwrap();
         let site = Site {
             url: "https://e.com",
+            baseurl: "",
             title: "T",
             author: "Ada",
             email: None,
