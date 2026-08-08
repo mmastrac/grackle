@@ -67,6 +67,14 @@ impl Pass for Listing {
             "tree" => {
                 let rows: Vec<&crate::model::Row> =
                     r.members.iter().filter_map(|k| ctx.db.rows.get(k)).collect();
+                let outline_of = |row: &crate::model::Row| -> Vec<crate::outline::Node> {
+                    let doc = ctx
+                        .bodies
+                        .get(&row.key)
+                        .or_else(|| ctx.page_bodies.get(&row.url).and_then(|pb| pb.doc.as_ref()));
+                    doc.map(|d| crate::outline::heading_tree(&d.headings(), 2, 3))
+                        .unwrap_or_default()
+                };
                 chain::tree_faces(
                     view,
                     v.first_child.as_deref(),
@@ -74,6 +82,7 @@ impl Pass for Listing {
                     row_thm,
                     &rows,
                     &r.url,
+                    &outline_of,
                 )
                 .with_context(|| format!("view {view}"))?
             }

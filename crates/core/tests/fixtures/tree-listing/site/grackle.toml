@@ -1,5 +1,10 @@
 # layout = "tree": a listing that renders as the walk's shape — the
 # recursive outline_entry stream — instead of flat face concatenation.
+# The walk continues below the page level: a member with `toc: true`
+# (install) grafts its heading outline under its node, anchors made
+# page-absolute — parts, chapters, h2, h3, one recursive kind all the
+# way down. Embeds ({% view toc %}) do not descend: bodies are not in
+# the embed context, the standing second-class embed edge.
 # Three surfaces in one site: /guide/ is a mode-B landing whose claimed
 # index.md places the view; about.md embeds the routeless `toc`; and
 # /reverse/ overrides one protocol edge, walking its members backwards

@@ -266,6 +266,8 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
         let rows: Vec<&crate::model::Row> =
             v.members.iter().filter_map(|k| cx.db.rows.get(k)).collect();
         let proto = cfg.views.get(name);
+        // No heading descent in an embed: bodies are not in this context
+        // (the same second-class embed edge as locale, pending together).
         return crate::assemble::chain::tree_faces(
             name,
             proto.and_then(|p| p.first_child.as_deref()),
@@ -273,6 +275,7 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
             theme,
             &rows,
             "",
+            &|_| Vec::new(),
         )
         .with_context(|| format!("{}: view {name}", cx.source));
     }

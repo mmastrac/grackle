@@ -233,6 +233,13 @@ pub(crate) fn run(
             "tree" => {
                 let member_rows: Vec<&grackle_model::Row> =
                     r.members.iter().filter_map(|k| db.rows.get(k)).collect();
+                let outline_of = |row: &grackle_model::Row| -> Vec<crate::outline::Node> {
+                    let doc = bodies
+                        .get(&row.key)
+                        .or_else(|| page_bodies.get(&row.url).and_then(|pb| pb.doc.as_ref()));
+                    doc.map(|d| crate::outline::heading_tree(&d.headings(), 2, 3))
+                        .unwrap_or_default()
+                };
                 chain::tree_faces(
                     view,
                     v.first_child.as_deref(),
@@ -240,6 +247,7 @@ pub(crate) fn run(
                     row_thm,
                     &member_rows,
                     &r.url,
+                    &outline_of,
                 )
                 .with_context(|| format!("view {view}"))?
             }

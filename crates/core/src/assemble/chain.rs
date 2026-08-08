@@ -139,6 +139,7 @@ pub fn tree_faces(
     theme: &Theme,
     rows: &[&Row],
     page_url: &str,
+    outline_of: &dyn Fn(&Row) -> Vec<crate::outline::Node>,
 ) -> Result<String> {
     use anyhow::Context;
     let base = crate::walk::forest(view, rows)?;
@@ -204,7 +205,21 @@ pub fn tree_faces(
             crate::walk::forest_from_edges(view, rows, &fc, &ns)?
         }
     };
-    let nodes = tree_nodes(&forest, rows, &forest.roots);
+    // The walk continues below the page level: a member that opted into
+    // its heading outline (`toc:` — the same flag its own page honours)
+    // grafts it under its node, anchors made page-absolute since the
+    // tree renders elsewhere. The two hierarchies were always one
+    // recursive kind; this is the recursion not stopping.
+    let descend = |row: &Row| -> Vec<crate::outline::Node> {
+        if grackle_db::filter::Row::field(row, "toc") != grackle_db::Value::Bool(true) {
+            return Vec::new();
+        }
+        outline_of(row)
+            .into_iter()
+            .map(|n| anchored(n, &row.url))
+            .collect()
+    };
+    let nodes = tree_nodes(&forest, rows, &forest.roots, &descend);
     let stream = crate::outline::to_parts(&nodes, page_url);
     Ok(stream
         .iter()
@@ -217,18 +232,35 @@ fn tree_nodes(
     f: &crate::walk::Forest,
     rows: &[&Row],
     list: &[usize],
+    descend: &dyn Fn(&Row) -> Vec<crate::outline::Node>,
 ) -> Vec<crate::outline::Node> {
     list.iter()
-        .map(|&i| crate::outline::Node {
-            label: rows[i]
-                .title
-                .clone()
-                .unwrap_or_else(|| rows[i].stem.clone()),
-            url: Some(rows[i].url.clone()),
-            order: None,
-            children: tree_nodes(f, rows, &f.children[i]),
+        .map(|&i| {
+            // The page's own sections lead; its child pages follow.
+            let mut children = descend(rows[i]);
+            children.extend(tree_nodes(f, rows, &f.children[i], descend));
+            crate::outline::Node {
+                label: rows[i]
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| rows[i].stem.clone()),
+                url: Some(rows[i].url.clone()),
+                order: None,
+                children,
+            }
         })
         .collect()
+}
+
+/// A heading node's `#fragment` made absolute against its page.
+fn anchored(mut n: crate::outline::Node, page: &str) -> crate::outline::Node {
+    if let Some(u) = &n.url {
+        if u.starts_with('#') {
+            n.url = Some(format!("{page}{u}"));
+        }
+    }
+    n.children = n.children.into_iter().map(|c| anchored(c, page)).collect();
+    n
 }
 
 /// The protocol expressions' env: one member row, its URL as `self`, and

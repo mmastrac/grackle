@@ -27,7 +27,7 @@
 		</span>
 	</div>
 </header>
-<main data-frame id="content" data-slot="content"><article data-kind="row" data-scope="guide" data-tree>
+<main data-frame id="content" data-slot="content"><article data-kind="row" data-scope="guide" data-tree data-toc>
 	<nav aria-label="Breadcrumbs" data-slot="crumbs">
 		<span data-kind="crumb"><a href="/" data-slot="label">Home</a></span>
 	
@@ -41,9 +41,21 @@
 	</header>
 	
 	
+	<nav aria-label="On this page" data-slot="outline">
+		<div data-kind="outline_entry"><a href="#from-source" data-slot="label">From source</a></div>
 	
+		<div data-kind="outline_entry"><a href="#from-a-package" data-slot="label">From a package</a><div data-slot="children">
+		<div data-kind="outline_entry"><a href="#homebrew" data-slot="label">Homebrew</a></div>
+	</div></div>
+	</nav>
 	
-	<div data-slot="content"><p>x</p>
+	<div data-slot="content"><p>Intro.</p>
+<h2 id="from-source">From source<a href="#from-source" aria-label="Link to heading 'From source'" data-heading-content="From source" class="anchor"></a></h2>
+<p>x</p>
+<h2 id="from-a-package">From a package<a href="#from-a-package" aria-label="Link to heading 'From a package'" data-heading-content="From a package" class="anchor"></a></h2>
+<p>y</p>
+<h3 id="homebrew">Homebrew<a href="#homebrew" aria-label="Link to heading 'Homebrew'" data-heading-content="Homebrew" class="anchor"></a></h3>
+<p>z</p>
 </div>
 	
 	<nav aria-label="Related" data-slot="relations">
