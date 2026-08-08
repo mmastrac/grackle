@@ -943,92 +943,42 @@ impl Config {
         }
     }
 
-    pub fn search_streams(&self, p: &grackle_model::Row, body: &str) -> Vec<(u32, String)> {
-        const BOOST: u32 = 5;
-        const BODY: u32 = 1;
-        let mut out = Vec::new();
-        for f in &self.schema.search.index {
-            match f.as_str() {
-                "body" => {
-                    if !body.is_empty() {
-                        out.push((BODY, body.to_string()));
-                    }
-                }
-                "title" => {
-                    if let Some(t) = p.title.as_deref().filter(|s| !s.is_empty()) {
-                        out.push((BOOST, t.to_string()));
-                    }
-                }
-                other => match grackle_db::filter::Row::field(p, other) {
-                    grackle_db::Value::List(v) => {
-                        for x in v {
-                            if let grackle_db::Value::Str(s) = x {
-                                if !s.is_empty() {
-                                    out.push((BOOST, s));
-                                }
-                            }
-                        }
-                    }
-                    grackle_db::Value::Str(s) if !s.is_empty() => out.push((BOOST, s)),
-                    grackle_db::Value::Int(n) => out.push((BOOST, n.to_string())),
-                    grackle_db::Value::Bool(b) => out.push((BOOST, b.to_string())),
-                    _ => {}
-                },
-            }
+    /// The search doc's shape, compiled: one parse per pass, not per row.
+    /// Validation ran these at load, so a loaded config cannot fail here.
+    pub fn search_exprs(&self) -> SearchExprs {
+        let schema = self.field_expr_schema();
+        SearchExprs {
+            index: self
+                .schema
+                .search
+                .index
+                .values()
+                .map(|e| {
+                    let expr = grackle_db::Text::parse(&e.text, &schema)
+                        .expect("search index validated at load");
+                    (e.boost, expr)
+                })
+                .collect(),
+            store: self
+                .schema
+                .search
+                .store
+                .iter()
+                .map(|(k, src)| {
+                    let expr = grackle_db::Text::parse(src, &schema)
+                        .expect("search store validated at load");
+                    (k.clone(), expr)
+                })
+                .collect(),
         }
-        out
     }
+}
 
-    pub fn search_store(
-        &self,
-        p: &grackle_model::Row,
-        body: &str,
-    ) -> std::collections::BTreeMap<String, String> {
-        let mut out = std::collections::BTreeMap::new();
-        for f in &self.schema.search.store {
-            let value = match f.as_str() {
-                "body" => {
-                    if body.is_empty() {
-                        continue;
-                    }
-                    body.to_string()
-                }
-                "title" => p
-                    .title
-                    .clone()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| p.url.clone()),
-                other => {
-                    if let Some(d) = p.as_date(other) {
-                        format!("{d}T00:00:00+00:00")
-                    } else {
-                        match grackle_db::filter::Row::field(p, other) {
-                            grackle_db::Value::List(v) => {
-                                let joined = v
-                                    .into_iter()
-                                    .filter_map(|x| match x {
-                                        grackle_db::Value::Str(s) if !s.is_empty() => Some(s),
-                                        _ => None,
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join(", ");
-                                if joined.is_empty() {
-                                    continue;
-                                }
-                                joined
-                            }
-                            grackle_db::Value::Str(s) if !s.is_empty() => s,
-                            grackle_db::Value::Int(n) => n.to_string(),
-                            grackle_db::Value::Bool(b) => b.to_string(),
-                            _ => continue,
-                        }
-                    }
-                }
-            };
-            out.insert(f.clone(), value);
-        }
-        out
-    }
+/// Compiled `[schema.search]`: weighted stream expressions in declaration
+/// order, and `(stored key, expression)` pairs for hit display.
+pub struct SearchExprs {
+    pub index: Vec<(u32, grackle_db::Text)>,
+    pub store: Vec<(String, grackle_db::Text)>,
 }
 
 /// Fill archive route for probe/pills; axis tokens stay for `select_path`.

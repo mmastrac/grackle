@@ -66,9 +66,18 @@ outline = 'toc ? outline(content, 3) : outline(content, 0)'
 # stripped to text; `join(tags)` says a list as text.
 embedding = 'embed("title: " + title + " tags: " + join(tags) + " body: " + plain(content))'
 
-[schema.search]
-index = ["title", "tags", "body"]
-store = ["title", "date"]
+# The search doc's shape: weighted streams to index, display fields to
+# store, every value a text expression over the row. The boost is why a
+# title hit outranks a body hit; the store's title expression is where
+# "an untitled hit shows its URL" lives — policy in config, not Rust.
+[schema.search.index]
+title = { text = 'title', boost = 5 }
+tags = { text = 'join(tags)', boost = 5 }
+body = 'plain(content)'
+
+[schema.search.store]
+title = 'title ? title : url'
+date = 'date ? date + "T00:00:00+00:00" : ""'
 
 # The head, declared rather than compiled in (§4e). Every tag below is one
 # the engine used to emit from Rust.

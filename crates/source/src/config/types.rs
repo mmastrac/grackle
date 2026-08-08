@@ -1057,14 +1057,61 @@ pub struct SchemaBag {
     pub decls: toml::Table,
 }
 
-/// Search index vs store fields; `body` is stripped text.
+/// The search doc's shape: named weighted text streams to index, named
+/// display fields to store. Every value is a text expression over the row
+/// (plus `content`, the rendered body); an empty result indexes or stores
+/// nothing for that row, the same deletion rule the head tables have. The
+/// stream keys are config identity only — the shipped index stores
+/// `(boost, text)` — where the store keys survive into the hit display.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchSchema {
     #[serde(default)]
-    pub index: Vec<String>,
+    pub index: BTreeMap<String, IndexEntry>,
     #[serde(default)]
-    pub store: Vec<String>,
+    pub store: BTreeMap<String, String>,
+}
+
+/// One indexed stream: `'expr'`, or `{ text = 'expr', boost = N }` when a
+/// match there should outrank one elsewhere. Bare spelling is boost 1.
+#[derive(Debug, Clone)]
+pub struct IndexEntry {
+    pub text: String,
+    pub boost: u32,
+}
+
+impl<'de> serde::Deserialize<'de> for IndexEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        match toml::Value::deserialize(d)? {
+            toml::Value::String(text) => Ok(IndexEntry { text, boost: 1 }),
+            toml::Value::Table(t) => {
+                let mut text = None;
+                let mut boost = 1u32;
+                for (k, v) in t {
+                    match (k.as_str(), v) {
+                        ("text", toml::Value::String(s)) => text = Some(s),
+                        ("boost", toml::Value::Integer(n))
+                            if (0..=u32::MAX as i64).contains(&n) =>
+                        {
+                            boost = n as u32;
+                        }
+                        (k, _) => {
+                            return Err(D::Error::custom(format!(
+                                "an index stream takes `text` and `boost`, not `{k}`"
+                            )))
+                        }
+                    }
+                }
+                let text =
+                    text.ok_or_else(|| D::Error::custom("an index stream needs `text = 'expr'`"))?;
+                Ok(IndexEntry { text, boost })
+            }
+            _ => Err(D::Error::custom(
+                "an index stream is `'expr'` or `{ text = 'expr', boost = N }`",
+            )),
+        }
+    }
 }
 
 impl crate::shape::Shaped for SchemaBag {

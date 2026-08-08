@@ -54,9 +54,19 @@ queryable = '!hidden'
 # as empty, so an untitled or untagged row still embeds.
 embedding = 'embed("title: " + title + " tags: " + join(tags) + " body: " + plain(content))'
 
-[schema.search]
-index = ["title", "tags", "body"]
-store = ["title", "date"]
+# The search doc's shape. Streams are text expressions over the row
+# (`content` is the rendered body); a bigger boost ranks a match in that
+# stream higher. Store entries are what a hit displays; empty stores
+# nothing, so the date line guards — an unguarded concat would store the
+# bare suffix on an undated row.
+[schema.search.index]
+title = { text = 'title', boost = 5 }
+tags = { text = 'join(tags)', boost = 5 }
+body = 'plain(content)'
+
+[schema.search.store]
+title = 'title ? title : url'
+date = 'date ? date + "T00:00:00+00:00" : ""'
 
 # What the engine puts in the head. Text expressions over the row/listing route.
 # Expansions use "from", one per member of the pool.

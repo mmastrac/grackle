@@ -8,11 +8,34 @@ use crate::markdown::Doc;
 use crate::model::{Row, SiteDb};
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
 
-fn search_doc(cfg: &Config, p: &Row, body: &str) -> grackle_search_core::SearchDoc {
+/// One row's search document: the compiled `[schema.search]` expressions
+/// evaluated with `content` bound to the body. An empty result indexes or
+/// stores nothing, the head tables' deletion rule; stripping to text is the
+/// expression's own `plain(content)`, not a pass here.
+fn search_doc(
+    exprs: &crate::config::SearchExprs,
+    p: &Row,
+    content: grackle_db::Content,
+) -> grackle_search_core::SearchDoc {
+    let bind = crate::passes::preview::FieldBind { row: p, content };
     grackle_search_core::SearchDoc {
         url: p.url.clone(),
-        store: cfg.search_store(p, body),
-        streams: cfg.search_streams(p, body),
+        store: exprs
+            .store
+            .iter()
+            .filter_map(|(k, e)| {
+                let v = e.eval(&bind);
+                (!v.is_empty()).then(|| (k.clone(), v))
+            })
+            .collect(),
+        streams: exprs
+            .index
+            .iter()
+            .filter_map(|(boost, e)| {
+                let v = e.eval(&bind);
+                (!v.is_empty()).then_some((*boost, v))
+            })
+            .collect(),
     }
 }
 
@@ -23,16 +46,13 @@ fn search_doc(cfg: &Config, p: &Row, body: &str) -> grackle_search_core::SearchD
 pub fn search_docs(
     cfg: &Config,
     db: &SiteDb,
-    html_of: impl Fn(&Row) -> String,
+    markdown_of: impl Fn(&Row) -> String,
 ) -> Vec<grackle_search_core::SearchDoc> {
+    let exprs = cfg.search_exprs();
     db.rows
         .iter()
         .filter(|p| cfg.body_held(p))
-        .map(|p| {
-            let html = html_of(p);
-            let body = grackle_search_core::strip_tags(&html);
-            search_doc(cfg, p, &body)
-        })
+        .map(|p| search_doc(&exprs, p, grackle_db::Content::markdown(markdown_of(p))))
         .collect()
 }
 
@@ -82,6 +102,7 @@ pub(crate) fn search_pass(
             ),
         }
         // Resolved at load, like the sitemap's.
+        let exprs = cfg.search_exprs();
         let docs: Vec<grackle_search_core::SearchDoc> = fold
             .route_members
             .iter()
@@ -89,8 +110,8 @@ pub(crate) fn search_pass(
             .filter_map(|r| {
                 let p = r.row.as_ref().and_then(|k| db.rows.get(k))?;
                 if let Some(doc) = bodies.get(&p.key) {
-                    let body = grackle_search_core::strip_tags(&doc.whole);
-                    return Some(search_doc(cfg, p, &body));
+                    let content = grackle_db::Content::new(doc.blocks.clone());
+                    return Some(search_doc(&exprs, p, content));
                 }
                 let pb = page_bodies.get(&r.url).filter(|pb| !pb.skipped)?;
                 let html = pb
@@ -98,8 +119,11 @@ pub(crate) fn search_pass(
                     .as_ref()
                     .map(|d| d.whole.as_str())
                     .unwrap_or(pb.frag.as_str());
-                let body = grackle_search_core::strip_tags(html);
-                Some(search_doc(cfg, p, &body))
+                Some(search_doc(
+                    &exprs,
+                    p,
+                    grackle_db::Content::from_html_document(html),
+                ))
             })
             .collect();
         let t = std::time::Instant::now();
@@ -205,5 +229,62 @@ mod tests {
         );
         assert!(js.contains("fetch(\"/sub/static/abc.wasm\")"), "{js}");
         assert!(!js.contains("__SEARCH_"), "unfilled sentinel:\n{js}");
+    }
+
+    /// The doc is the declared expressions and nothing else: boosts are the
+    /// config's numbers, the title->url fallback and the date guard are the
+    /// store's spelling, and stripping is `plain(content)` — none of it
+    /// engine policy any more.
+    #[test]
+    fn the_search_doc_is_the_declared_expressions() {
+        let cfg = Config::from_toml(
+            "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
+             [schema]\ntags = { type = \"list\" }\ndate = { type = \"date\" }\n\
+             [schema.search.index]\n\
+             title = { text = 'title', boost = 5 }\n\
+             tags = { text = 'join(tags)', boost = 5 }\n\
+             body = 'plain(content)'\n\
+             [schema.search.store]\n\
+             title = 'title ? title : url'\n\
+             date = 'date ? date + \"T00:00:00+00:00\" : \"\"'\n",
+        )
+        .expect("config parses");
+        let exprs = cfg.search_exprs();
+
+        let mut p = Row {
+            title: Some("T".into()),
+            url: "/a/".into(),
+            ..Row::default()
+        };
+        p.fields.insert(
+            "tags".into(),
+            grackle_db::Value::str_list(vec!["x".into(), "y".into()]),
+        );
+        p.fields
+            .insert("date".into(), grackle_db::Value::Str("2020-01-02".into()));
+        let doc = search_doc(&exprs, &p, grackle_db::Content::markdown("*hi*"));
+        let mut streams = doc.streams.clone();
+        streams.sort();
+        assert_eq!(
+            streams,
+            vec![
+                (1, "hi".to_string()),
+                (5, "T".to_string()),
+                (5, "x, y".to_string()),
+            ]
+        );
+        assert_eq!(doc.store["title"], "T");
+        assert_eq!(doc.store["date"], "2020-01-02T00:00:00+00:00");
+
+        // Untitled, undated: the URL stands in for display, the date key is
+        // absent rather than a bare suffix — the guard's whole point.
+        let bare = Row {
+            url: "/b/".into(),
+            ..Row::default()
+        };
+        let doc = search_doc(&exprs, &bare, grackle_db::Content::markdown("hi"));
+        assert_eq!(doc.store["title"], "/b/");
+        assert!(!doc.store.contains_key("date"), "{:?}", doc.store);
+        assert_eq!(doc.streams, vec![(1, "hi".to_string())]);
     }
 }

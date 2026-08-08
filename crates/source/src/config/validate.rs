@@ -172,23 +172,22 @@ impl Config {
         let declared_route =
             crate::schema::site_fields(&cfg.schema.decls, "grackle.toml [schema]")?;
         {
-            let row = grackle_model::row_schema();
-            for (slot, fields) in [
-                ("index", &cfg.schema.search.index),
-                ("store", &cfg.schema.search.store),
-            ] {
-                for f in fields {
-                    if f == "body" || f == "title" {
-                        continue;
-                    }
-                    if declared_route.contains_key(f) || row.contains_key(f.as_str()) {
-                        continue;
-                    }
+            let schema = self.field_expr_schema();
+            for (name, e) in &cfg.schema.search.index {
+                // Weight zero contributes nothing to any score: dead config
+                // wearing a declaration's clothes.
+                if e.boost == 0 {
                     anyhow::bail!(
-                        "[schema.search].{slot}: field {f:?} is not a row field — \
-                         declare it in [schema] or use \"title\" / \"body\""
+                        "[schema.search.index] {name}: boost = 0 indexes \
+                         nothing — delete the stream or raise the boost"
                     );
                 }
+                grackle_db::Text::parse(&e.text, &schema)
+                    .map_err(|err| anyhow::anyhow!("[schema.search.index] {name}: {err}"))?;
+            }
+            for (name, src) in &cfg.schema.search.store {
+                grackle_db::Text::parse(src, &schema)
+                    .map_err(|err| anyhow::anyhow!("[schema.search.store] {name}: {err}"))?;
             }
         }
         for (vname, v) in &cfg.views {

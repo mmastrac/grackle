@@ -147,6 +147,33 @@ fn a_view_embedding_field_is_a_load_error() {
     assert!(e.contains("[schema.fields]"), "{e}");
 }
 
+/// A search entry is a text expression, checked at load like a head value,
+/// and the error names its table and key.
+#[test]
+fn a_search_expression_is_checked_at_load() {
+    let e = cfg_err("[schema.search.index]\nbogus = 'nope'\n");
+    assert!(e.contains("[schema.search.index] bogus"), "{e}");
+    assert!(e.contains("unknown field"), "{e}");
+    let e = cfg_err("[schema.search.store]\nbogus = 'nope'\n");
+    assert!(e.contains("[schema.search.store] bogus"), "{e}");
+}
+
+/// Weight zero contributes nothing to any score: dead config, refused.
+#[test]
+fn a_zero_boost_stream_is_a_load_error() {
+    let e = cfg_err("[schema.search.index]\nt = { text = 'title', boost = 0 }\n");
+    assert!(e.contains("boost = 0"), "{e}");
+}
+
+/// The bare spelling is boost 1, the table spelling carries its number.
+#[test]
+fn an_index_entry_spells_bare_or_boosted() {
+    let c = cfg("[schema.search.index]\nbody = 'plain(content)'\n\
+         t = { text = 'title', boost = 5 }\n");
+    assert_eq!(c.schema.search.index["body"].boost, 1);
+    assert_eq!(c.schema.search.index["t"].boost, 5);
+}
+
 #[test]
 fn single_filter_is_not_parenthesised() {
     let c = cfg("[views.published]\nfrom = \"blog\"\nwhere = \"!draft\"\n");
