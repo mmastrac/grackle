@@ -15,44 +15,6 @@ of the code — check them before acting.
 
 ---
 
-## Defects
-
-- [x] **Audit the compressed docs for claims whose correction was deleted** —
-      **Ran 2026-08-08** as a two-stage agent audit (13 finders confirming
-      every checkable claim against the code, one adversarial verifier per
-      section): 56 confirmed stale claims across DESIGN.md / THEME.md /
-      themes/DESIGN.md, 1 refuted, 55 fixed + the q34 ledger paragraph fixed
-      by hand. Dominant pattern was exactly the predicted one: the
-      `[sets.*]`/`[routes.*]` → `[views.*]` rename left a dozen superseded
-      spellings standing; the rest were retired keys (`kind`,
-      `filename_formats`, `[cache]`), fictional structures (`post_ix`,
-      `object_schema`, the four layout kinds), and drift from the 2026-08-08
-      config folds. Method worth re-running after the next compression pass.
-      Original charge follows. —
-      the one failure mode of the compression pass. These documents state a
-      claim in one section and correct it in another, and the correction usually
-      lives in the dated ledger prose the criteria classify as build narration.
-      Removing the narration can leave the superseded claim standing alone,
-      looking authoritative, with the only thing that contradicted it gone — the
-      doc comes out *more* wrong than it went in. Found twice: `themes/DESIGN.md`
-      §7 said typography was opt-in while its correction (the `_type.scss` split)
-      sat in the cut ledger; §4e's "a marker cannot set a declared field" claim
-      survived one pass past the code that fixed it. Both now fixed. The check is
-      mechanical: for each surviving rule, confirm it against the code, not the
-      document. `git show dc96d5d^:grackle/DESIGN.md` and its `themes/` sibling
-      hold the pre-compression text.
-
-- [x] **A site-declared fold over every output** *(absent `from` under a
-      fold shell)* — superseded by mechanism, no validator needed: hidden
-      rows are stamped unqueryable (`queryable = '!hidden'`), drafts are
-      unpublished (or stamped unqueryable under `--profile drafts`), and an
-      all-outputs fold never sees an unqueryable route (`resolve_pool_folds`).
-      A flag-less site fold is therefore safe as declared — the base's own
-      sitemap is one. Pinned by the `hidden-out-of-folds` fixture: hidden
-      rows publish at their URLs and reach no fold; drafts don't publish.
-      The examples' restated `!draft && !hidden` are documentation, not
-      load-bearing. (§5c)
-
 ## Tooling
 
 - [ ] **`grackle explain <url> --parts`** — the part map, which producer filled
@@ -146,11 +108,6 @@ Everything here is specced somewhere and owned by nobody. *(all from doc prose)*
 - [ ] **Authored `.rewrite.toml` rules** — the full rule table with selectors and
       wrapping. Stage A shipped the narrow HTML-source-link rewrite; the general
       form waits for a second consumer. (§6d)
-- [x] **Parenthesised expressions in rank** — `(a + b) > c` parses now: a
-      leading `(` tries the operand shape first and falls back to the boolean
-      group. `/` and `%` arrived in the same pass, and Text/Rank share the
-      field-operand grammar (nested conditionals everywhere). **Not q13**
-      (that is embedding model pinning) — this carries no number. (§6g)
 - [ ] **Embedded views follow their embedding page's locale** — specced,
       pending. (§6f, §5h)
 - [ ] **Orphaned translation warning** — `index.fr.md` with no French rows should
@@ -182,11 +139,6 @@ design question without a release consequence and is not listed here.
       hole drops that part silently, and a deliberate omission is byte-identical
       to a forgotten one. `explain --parts` above is the partial answer that
       needs no settlement.
-- [x] **q34 — three "not content" lists.** Paid by `fcc38fd`: one shared
-      `store::NotContent` is the only definition (tree walk, declaration
-      walks, slots, serve's watcher); `themes` is a separate positional fact
-      named once (`store::THEMES`). The private skip lists are gone, so there
-      is nothing left to drift. §11 item 34 rewritten to match.
 - [ ] **q14 — `<style>` auto-scoping default.** A decision, not a build; cheap to
       settle and it blocks per-post CSS. *(The retired MERGE ledger's q4 is the layering half.)*
 
@@ -216,39 +168,6 @@ Not work until decided. The retired MERGE ledger's §7 holds the full text.
 - [ ] **`--effective` struct-level defaults** — nested defaults invisible when
       neither base nor site writes the table. Grow `--effective`, or a future
       `config --projected`?
-
-## Known gaps: document, don't fix
-
-Real, understood, and cheaper to write down than to close. All nine now have
-their lines in the manual outline (ch. 35 "Documented limits", 2026-08-08);
-the release-prose pass inherits them from there. *(from doc prose)*
-
-- [x] **Same-day neighbours** — `earlier`/`later` compare day-granular with
-      strict `<`, so two posts on one day are neither's neighbour. Zero pairs in
-      the corpus today. (§6g)
-- [x] **Cross-kind relation pools** — a pool spanning kinds may compare only
-      fields every candidate carries; the rest is a load error where checkable.
-      (§6g)
-- [x] **A script shell's source is a content file** — it will be routed and
-      published unless excluded. The example site shipped `shells/llms.py` this
-      way. (§5g)
-- [x] **Silent variant degradation is the design** — a row-requested variant the
-      theme lacks falls back quietly; a fragment's own `data-fragment=` override
-      naming a missing fragment IS a load error. The contrast is the teachable
-      part. (§5e)
-- [x] **Bare-name resolution is parked** — all 194 site invocations use paths,
-      so §6a's bubble-and-bucket branch never had production coverage; it is
-      specced-and-parked and the `bucket` key is deleted. §0's
-      tour now writes the path form. Reintroduction trigger: page bundles
-      (§5b). (§6a)
-- [x] **Embedding text includes title and tags** — retitling re-embeds, so
-      "Related changed" after a refactor does not indicate semantic drift. (§6b)
-- [x] **Footnote duplicate `id` collision** — theoretical: one post has
-      footnotes, and it only bites if two such posts ever list together. (§6d)
-- [x] **The streaming rewriter cannot use `:first-of-type` or `:has()`** — verify
-      the selector subset before relying on either. (§6d)
-- [x] **Raw-HTML bodies cannot distinguish engine-derived from authored URLs** —
-      one asymmetry in the rewrite stage, scoped to unavoidable cases. (§6d)
 
 ## Surveys and audits worth re-running
 
