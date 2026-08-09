@@ -51,3 +51,13 @@ main { max-width: 80rem; }
 	.doc { grid-template-columns: 1fr; }
 	.doc-tree { position: static; max-height: none; border-right: none; }
 }
+
+// The section in view (scrollspy's data-active): a quieter cousin of
+// aria-current — the page fact keeps its weight, the transient one only
+// borrows the tint.
+.doc-tree a[data-active] {
+	background: color-mix(in srgb, currentColor 8%, transparent);
+	border-radius: 4px;
+	opacity: 1;
+}
+h2 { scroll-margin-top: 1rem; }
