@@ -6,9 +6,12 @@
 @import "tokens";
 @import "skin";
 
+// A reference manual breathes wider than prose: widen the base frame.
+main { max-width: 80rem; }
+
 .doc {
 	display: grid;
-	grid-template-columns: 16rem minmax(0, 1fr);
+	grid-template-columns: 15rem minmax(0, 1fr);
 	gap: 2.5rem;
 	align-items: start;
 }
@@ -38,7 +41,7 @@
 	display: none;
 }
 .doc-tree [data-node="heading"] a { opacity: 0.75; font-size: 0.95em; }
-.doc-main { max-width: 46rem; }
+.doc-main { max-width: 62rem; }
 .relations {
 	margin-top: 2.5rem;
 	padding-top: 1rem;
