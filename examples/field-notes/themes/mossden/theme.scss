@@ -52,12 +52,13 @@ main { max-width: 80rem; }
 	.doc-tree { position: static; max-height: none; border-right: none; }
 }
 
-// The section in view (scrollspy's data-active): a quieter cousin of
-// aria-current — the page fact keeps its weight, the transient one only
-// borrows the tint.
-.doc-tree a[data-active] {
-	background: color-mix(in srgb, currentColor 8%, transparent);
+// The section in view: the engine emits html:has(#id:target) rules
+// setting --spy on the rail entry (no JS), and the scroll enhancer
+// drives the same property inline. Decoration lives HERE, behind the
+// var — the engine ships correlation, never looks.
+.doc-tree [data-node="heading"] a {
+	background: color-mix(in srgb, currentColor calc(var(--spy, 0) * 8%), transparent);
 	border-radius: 4px;
-	opacity: 1;
 }
+.doc-tree a[style*="--spy"] { opacity: 1; }
 h2 { scroll-margin-top: 1rem; }

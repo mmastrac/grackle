@@ -171,6 +171,38 @@ pub fn own_toc(row: &grackle_model::Row, doc: Option<&crate::markdown::Doc>) -> 
         .collect()
 }
 
+/// The no-JS scrollspy hook: one rule per grafted heading, lighting its
+/// rail entry while its fragment is the URL target —
+/// `html:has(#id:target)` reaches down to `a[href$="#id"]`, the
+/// correlation CSS cannot express generically. The engine emits ONLY the
+/// correlation and a custom property; what the highlight looks like is
+/// the theme's, read through `var(--spy)`.
+pub fn target_rules(own: &[Node]) -> String {
+    fn ids(nodes: &[Node], out: &mut Vec<String>) {
+        for n in nodes {
+            if let Some((_, id)) = n.url.as_deref().and_then(|u| u.split_once('#')) {
+                out.push(id.to_string());
+            }
+            ids(&n.children, out);
+        }
+    }
+    let mut list = Vec::new();
+    ids(own, &mut list);
+    if list.is_empty() {
+        return String::new();
+    }
+    let rules: String = list
+        .iter()
+        .map(|id| {
+            format!(
+                "html:has(#{id}:target) [data-slot=\"section\"] \
+                 a[href$=\"#{id}\"]{{--spy:1}}"
+            )
+        })
+        .collect();
+    format!("<style>{rules}</style>")
+}
+
 /// A heading node's `#fragment` made absolute against its page.
 fn anchor(mut n: Node, page: &str) -> Node {
     if let Some(u) = &n.url {

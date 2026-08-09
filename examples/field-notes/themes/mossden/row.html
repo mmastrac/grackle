@@ -9,27 +9,29 @@
 	</div>
 </article>
 <script>
-// Scrollspy: the rail's heading entry for the section in view wears
-// data-active. Presentation over shipped facts (data-node="heading",
-// page-absolute #anchors) — enhancement only, nothing without JS.
+// Scroll enhancement over the engine's no-JS spy: jumps light entries
+// through the emitted html:has(#id:target) rules; scrolling drives the
+// SAME --spy channel directly (browsers do not re-evaluate :target on
+// replaceState, so the URL sync below is courtesy, not the mechanism).
 addEventListener('DOMContentLoaded', () => {
 	const links = [...document.querySelectorAll('.doc-tree [data-node="heading"] a[href*="#"]')];
 	if (!links.length) return;
 	const by = new Map(links.map(a => [decodeURIComponent(new URL(a.href).hash.slice(1)), a]));
 	const hs = [...by.keys()].map(id => document.getElementById(id)).filter(Boolean);
-	const spot = () => {
-		let cur = null;
-		for (const h of hs) if (h.getBoundingClientRect().top <= 120) cur = h;
-		// A short page never scrolls a section into the band: honour the hash.
-		if (!cur) {
-			const h = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-			if (h && by.has(h.id)) cur = h;
-		}
-		links.forEach(a => a.removeAttribute('data-active'));
-		if (cur) by.get(cur.id)?.setAttribute('data-active', '');
-	};
-	addEventListener('scroll', spot, { passive: true });
-	addEventListener('hashchange', spot);
-	spot();
+	let ticking = false;
+	addEventListener('scroll', () => {
+		if (ticking) return;
+		ticking = true;
+		requestAnimationFrame(() => {
+			ticking = false;
+			let cur = null;
+			for (const h of hs) if (h.getBoundingClientRect().top <= 120) cur = h;
+			links.forEach(a => a.style.removeProperty('--spy'));
+			if (cur) {
+				by.get(cur.id)?.style.setProperty('--spy', '1');
+				if ('#' + cur.id !== location.hash) history.replaceState(null, '', '#' + cur.id);
+			}
+		});
+	}, { passive: true });
 });
 </script>

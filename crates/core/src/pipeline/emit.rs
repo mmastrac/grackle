@@ -433,13 +433,23 @@ pub(crate) fn run(
             stats.skipped.push(r.url.clone());
             continue;
         }
-        let frag = &pb.frag;
         let pairing_keep = cfg
             .pairing_axis()
             .map(|(_, a)| (a.field.as_str(), a.canonical().unwrap_or("")));
-        let section = row
-            .map(|p| section_parts(db, &mut section_trees, &p.rel, &r.url, pairing_keep, &crate::outline::own_toc(p, pb.doc.as_ref())))
+        let own = row
+            .map(|p| crate::outline::own_toc(p, pb.doc.as_ref()))
             .unwrap_or_default();
+        let section = row
+            .map(|p| section_parts(db, &mut section_trees, &p.rel, &r.url, pairing_keep, &own))
+            .unwrap_or_default();
+        // The grafted rail's no-JS spy: correlation rules ride the body,
+        // decoration stays in the theme behind var(--spy).
+        let spy = crate::outline::target_rules(&own);
+        let frag = match spy.is_empty() {
+            true => pb.frag.clone(),
+            false => format!("{}{spy}", pb.frag),
+        };
+        let frag = &frag;
 
         // Theme per row; axis theme beats the row's.
         let (theme_name, subtheme) =
