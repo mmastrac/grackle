@@ -1,0 +1,50 @@
+// mossden — the manual wears MSDN: a fixed tree on the left drives the
+// page on the right, mdBook-shaped. The tree is the engine's section
+// rail: every page ships the whole walk, the CURRENT page's headings
+// grafted under its own entry, and collapse is stylesheet policy over
+// data-node / aria-current — no engine knobs, facts only.
+@import "tokens";
+@import "skin";
+
+.doc {
+	display: grid;
+	grid-template-columns: 16rem minmax(0, 1fr);
+	gap: 2.5rem;
+	align-items: start;
+}
+.doc-tree {
+	position: sticky;
+	top: 0;
+	max-height: 100vh;
+	overflow-y: auto;
+	padding: 1rem 0;
+	font-size: 0.9em;
+	border-right: var(--rule);
+}
+.doc-tree [data-slot="children"] { padding-left: 0.9rem; }
+.doc-tree a {
+	display: block;
+	padding: 0.15rem 0.5rem;
+	text-decoration: none;
+}
+.doc-tree a[aria-current] {
+	font-weight: 600;
+	background: color-mix(in srgb, currentColor 12%, transparent);
+	border-radius: 4px;
+}
+// Off the active trail, subtrees fold; the current page's own grafted
+// headings are the one expanded branch. Top-level entries stay.
+.doc-tree [data-node]:not(:has(a[aria-current])) > [data-slot="children"] {
+	display: none;
+}
+.doc-tree [data-node="heading"] a { opacity: 0.75; font-size: 0.95em; }
+.doc-main { max-width: 46rem; }
+.relations {
+	margin-top: 2.5rem;
+	padding-top: 1rem;
+	border-top: var(--rule);
+}
+@media (max-width: 52rem) {
+	.doc { grid-template-columns: 1fr; }
+	.doc-tree { position: static; max-height: none; border-right: none; }
+}

@@ -86,6 +86,13 @@ file = ["{stem}.{axis:locale}", "{stem}"]
   match = "recipes/**"
   defaults = { theme = "recipes" }
 
+  # The manual wears mossden: tree on the left drives the page, and
+  # toc: true grafts each page's headings under its own rail entry.
+  [[collections.rules]]
+  partial = true
+  match = "manual/**"
+  defaults = { theme = "mossden", toc = true }
+
   [[collections.rules]]
   match = "**/index.{html,md}"
   route = ["/{axis:locale}/{dir}/", "/{dir}/"]

@@ -1,5 +1,6 @@
 ---
 title: Configuration
+toc: true
 order: 2
 toc: true
 ---
