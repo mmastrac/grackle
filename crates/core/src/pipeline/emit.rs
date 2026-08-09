@@ -247,6 +247,7 @@ pub(crate) fn run(
                     row_thm,
                     &member_rows,
                     &r.url,
+                    v.depth,
                     &outline_of,
                 )
                 .with_context(|| format!("view {view}"))?
@@ -325,7 +326,8 @@ pub(crate) fn run(
         let pairing_keep = cfg
             .pairing_axis()
             .map(|(_, a)| (a.field.as_str(), a.canonical().unwrap_or("")));
-        let section = section_parts(db, &mut section_trees, &row.rel, &r.url, pairing_keep);
+        let own = crate::outline::own_toc(row, bodies.get(&row.key).or_else(|| page_bodies.get(&r.url).and_then(|pb| pb.doc.as_ref())));
+        let section = section_parts(db, &mut section_trees, &row.rel, &r.url, pairing_keep, &own);
         let groups = parts::relation_groups(
             cfg,
             db,
@@ -436,7 +438,7 @@ pub(crate) fn run(
             .pairing_axis()
             .map(|(_, a)| (a.field.as_str(), a.canonical().unwrap_or("")));
         let section = row
-            .map(|p| section_parts(db, &mut section_trees, &p.rel, &r.url, pairing_keep))
+            .map(|p| section_parts(db, &mut section_trees, &p.rel, &r.url, pairing_keep, &crate::outline::own_toc(p, pb.doc.as_ref())))
             .unwrap_or_default();
 
         // Theme per row; axis theme beats the row's.
@@ -557,13 +559,20 @@ pub(crate) fn section_parts(
     rel: &Path,
     page_url: &str,
     pairing_keep: Option<(&str, &str)>,
+    own: &[crate::outline::Node],
 ) -> Vec<parts::PartMap> {
     crate::outline::nearest(&db.sections, rel)
         .map(|sec| {
             let tree = section_trees
                 .entry(sec.to_path_buf())
                 .or_insert_with(|| crate::outline::section_tree(db, sec, pairing_keep));
-            crate::outline::to_parts(tree, page_url)
+            match own.is_empty() {
+                true => crate::outline::to_parts(tree, page_url),
+                false => crate::outline::to_parts(
+                    &crate::outline::graft_own(tree, page_url, own),
+                    page_url,
+                ),
+            }
         })
         .unwrap_or_default()
 }

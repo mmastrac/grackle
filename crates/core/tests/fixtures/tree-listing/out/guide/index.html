@@ -38,23 +38,33 @@
 		
 	</header>
 	
+	<nav aria-label="Section contents" data-slot="section">
+		<div data-node="page" data-kind="outline_entry"><a href="/guide/" aria-current="page" data-slot="label">Guide</a></div>
 	
+		<div data-node="page" data-kind="outline_entry"><a href="/guide/install/" data-slot="label">Install</a></div>
+	
+		<div data-node="page" data-kind="outline_entry"><a href="/guide/first/" data-slot="label">First site</a></div>
+	
+		<div data-node="page" data-kind="outline_entry"><a href="/guide/more/" data-slot="label">More</a><div data-slot="children">
+		<div data-node="page" data-kind="outline_entry"><a href="/guide/more/deep/" data-slot="label">Deep</a></div>
+	</div></div>
+	</nav>
 	
 	
 	<div data-slot="content"><p>The guide, as a tree.</p>
 
-		<div data-kind="outline_entry"><a href="/guide/install/" data-slot="label">Install</a><div data-slot="children">
-		<div data-kind="outline_entry"><a href="/guide/install/#from-source" data-slot="label">From source</a></div>
+		<div data-node="page" data-kind="outline_entry"><a href="/guide/install/" data-slot="label">Install</a><div data-slot="children">
+		<div data-node="heading" data-kind="outline_entry"><a href="/guide/install/#from-source" data-slot="label">From source</a></div>
 	
-		<div data-kind="outline_entry"><a href="/guide/install/#from-a-package" data-slot="label">From a package</a><div data-slot="children">
-		<div data-kind="outline_entry"><a href="/guide/install/#homebrew" data-slot="label">Homebrew</a></div>
+		<div data-node="heading" data-kind="outline_entry"><a href="/guide/install/#from-a-package" data-slot="label">From a package</a><div data-slot="children">
+		<div data-node="heading" data-kind="outline_entry"><a href="/guide/install/#homebrew" data-slot="label">Homebrew</a></div>
 	</div></div>
 	</div></div>
 	
-		<div data-kind="outline_entry"><a href="/guide/first/" data-slot="label">First site</a></div>
+		<div data-node="page" data-kind="outline_entry"><a href="/guide/first/" data-slot="label">First site</a></div>
 	
-		<div data-kind="outline_entry"><a href="/guide/more/" data-slot="label">More</a><div data-slot="children">
-		<div data-kind="outline_entry"><a href="/guide/more/deep/" data-slot="label">Deep</a></div>
+		<div data-node="page" data-kind="outline_entry"><a href="/guide/more/" data-slot="label">More</a><div data-slot="children">
+		<div data-node="page" data-kind="outline_entry"><a href="/guide/more/deep/" data-slot="label">Deep</a></div>
 	</div></div>
 	
 </div>

@@ -82,6 +82,7 @@ impl Pass for Listing {
                     row_thm,
                     &rows,
                     &r.url,
+                    v.depth,
                     &outline_of,
                 )
                 .with_context(|| format!("view {view}"))?

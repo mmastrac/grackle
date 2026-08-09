@@ -39,6 +39,7 @@ order_by = "order"
 [views.toc]
 from = "chapters"
 layout = "tree"
+depth = 1
 
 [views.manual]
 path = "/guide/"

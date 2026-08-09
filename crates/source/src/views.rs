@@ -441,10 +441,10 @@ fn build_view(
                     .with_context(|| format!("view {name}: {key} = {src:?}"))?;
             }
         }
-    } else if v.first_child.is_some() || v.next_sibling.is_some() {
+    } else if v.first_child.is_some() || v.next_sibling.is_some() || v.depth.is_some() {
         bail!(
-            "view {name}: first_child/next_sibling are the tree protocol — \
-             they mean nothing without layout = \"tree\""
+            "view {name}: first_child/next_sibling/depth belong to the tree \
+             listing — they mean nothing without layout = \"tree\""
         );
     }
     // Filter once per view (startup error), same schema as order_by.

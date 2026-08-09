@@ -1777,6 +1777,11 @@ pub struct View {
     /// is derived, which is why only these two exist.
     pub first_child: Option<String>,
     pub next_sibling: Option<String>,
+    /// `layout = "tree"` only: levels of the walk the listing EMITS
+    /// (1 = roots alone). Production policy, not display — never ship
+    /// levels a stylesheet hides; collapse rules are the theme's, over
+    /// `data-node` and `aria-current`.
+    pub depth: Option<usize>,
     /// Axes this route materializes across.
     #[serde(default, deserialize_with = "one_or_many_string")]
     pub axis: Vec<String>,

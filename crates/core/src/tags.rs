@@ -275,6 +275,7 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
             theme,
             &rows,
             "",
+            proto.and_then(|p| p.depth),
             &|_| Vec::new(),
         )
         .with_context(|| format!("{}: view {name}", cx.source));

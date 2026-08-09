@@ -1153,6 +1153,7 @@ fn db_outline_to_node(n: grackle_db::OutlineNode) -> crate::outline::Node {
         label: n.label,
         url: n.url,
         order: None,
+        heading: true,
         children: n.children.into_iter().map(db_outline_to_node).collect(),
     }
 }

@@ -58,6 +58,7 @@ impl Dir {
                     label,
                     url,
                     order,
+                    heading: false,
                     children: d.into_nodes(),
                 }
             })
@@ -108,6 +109,7 @@ pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>
                     label,
                     url: Some(p.url.clone()),
                     order: p.order,
+                    heading: false,
                     children: Vec::new(),
                 });
             } else {
@@ -122,6 +124,7 @@ pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>
                 label,
                 url: Some(p.url.clone()),
                 order: p.order,
+                heading: false,
                 children: Vec::new(),
             });
         }
@@ -131,6 +134,52 @@ pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>
     out.extend(root_index); // the section home leads, outside the sort
     out.extend(top.into_nodes());
     out
+}
+
+/// The docs sidebar: the CURRENT page's heading outline grafted under
+/// its own entry in a section tree. Only current descends — every other
+/// page's entry stays a link — so the rail's cost never grows with the
+/// corpus, and collapse behaviour stays a stylesheet decision over
+/// `data-node`/`aria-current`, not engine configuration.
+pub fn graft_own(nodes: &[Node], page_url: &str, headings: &[Node]) -> Vec<Node> {
+    nodes
+        .iter()
+        .map(|n| {
+            let mut n2 = n.clone();
+            if n.url.as_deref() == Some(page_url) {
+                let mut kids: Vec<Node> = headings.to_vec();
+                kids.extend(std::mem::take(&mut n2.children));
+                n2.children = kids;
+            } else {
+                n2.children = graft_own(&n.children, page_url, headings);
+            }
+            n2
+        })
+        .collect()
+}
+
+/// A row's own page-anchored heading outline: empty unless the row
+/// opted in (`toc:`) and its rendered blocks are in hand.
+pub fn own_toc(row: &grackle_model::Row, doc: Option<&crate::markdown::Doc>) -> Vec<Node> {
+    if grackle_db::filter::Row::field(row, "toc") != grackle_db::Value::Bool(true) {
+        return Vec::new();
+    }
+    let Some(doc) = doc else { return Vec::new() };
+    heading_tree(&doc.headings(), 2, 3)
+        .into_iter()
+        .map(|n| anchor(n, &row.url))
+        .collect()
+}
+
+/// A heading node's `#fragment` made absolute against its page.
+fn anchor(mut n: Node, page: &str) -> Node {
+    if let Some(u) = &n.url {
+        if u.starts_with('#') {
+            n.url = Some(format!("{page}{u}"));
+        }
+    }
+    n.children = n.children.into_iter().map(|c| anchor(c, page)).collect();
+    n
 }
 
 /// heading axis: the same recursive shape, from the document's own
@@ -157,6 +206,7 @@ fn db_to_node(n: grackle_db::OutlineNode) -> Node {
         label: n.label,
         url: n.url,
         order: None,
+        heading: true,
         children: n.children.into_iter().map(db_to_node).collect(),
     }
 }
@@ -169,6 +219,13 @@ pub fn to_parts(nodes: &[Node], current_url: &str) -> Vec<PartMap> {
         .map(|n| {
             let mut m = PartMap::new("outline_entry");
             m.set("label", Part::Text(n.label.clone()));
+            // The fact collapse rules select on: a page entry or a
+            // heading inside one. Attribute hole, so a fragment that
+            // doesn't place it emits nothing.
+            m.set(
+                "node",
+                Part::Text(if n.heading { "heading" } else { "page" }.into()),
+            );
             if let Some(u) = &n.url {
                 m.set("url", Part::Text(u.clone()));
             }

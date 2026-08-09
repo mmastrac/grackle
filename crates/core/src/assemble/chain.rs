@@ -139,6 +139,7 @@ pub fn tree_faces(
     theme: &Theme,
     rows: &[&Row],
     page_url: &str,
+    depth: Option<usize>,
     outline_of: &dyn Fn(&Row) -> Vec<crate::outline::Node>,
 ) -> Result<String> {
     use anyhow::Context;
@@ -219,7 +220,12 @@ pub fn tree_faces(
             .map(|n| anchored(n, &row.url))
             .collect()
     };
-    let nodes = tree_nodes(&forest, rows, &forest.roots, &descend);
+    let mut nodes = tree_nodes(&forest, rows, &forest.roots, &descend);
+    // `depth` is production policy: levels beyond it are not emitted at
+    // all (never ship levels a stylesheet hides). 1 = roots alone.
+    if let Some(d) = depth {
+        prune(&mut nodes, d.max(1));
+    }
     let stream = crate::outline::to_parts(&nodes, page_url);
     Ok(stream
         .iter()
@@ -246,10 +252,20 @@ fn tree_nodes(
                     .unwrap_or_else(|| rows[i].stem.clone()),
                 url: Some(rows[i].url.clone()),
                 order: None,
+                heading: false,
                 children,
             }
         })
         .collect()
+}
+
+fn prune(nodes: &mut Vec<crate::outline::Node>, depth: usize) {
+    for n in nodes {
+        match depth <= 1 {
+            true => n.children.clear(),
+            false => prune(&mut n.children, depth - 1),
+        }
+    }
 }
 
 /// A heading node's `#fragment` made absolute against its page.
