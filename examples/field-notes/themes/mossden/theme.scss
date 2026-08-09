@@ -62,3 +62,14 @@ main { max-width: 80rem; }
 }
 .doc-tree a[style*="--spy"] { opacity: 1; }
 h2 { scroll-margin-top: 1rem; }
+
+// Native scrollspy: the rail is a scroll-target-group, and the browser
+// itself marks the link whose section is in view — the correlation no
+// selector could say. Where unsupported, the engine's emitted
+// html:has(#id:target) rules still light jumps; nothing needs JS.
+.doc-tree { scroll-target-group: auto; }
+.doc-tree a:target-current {
+	background: color-mix(in srgb, currentColor 8%, transparent);
+	border-radius: 4px;
+	opacity: 1;
+}

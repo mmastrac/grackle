@@ -8,30 +8,3 @@
 		<nav class="relations" data-slot="relations" data-fragment="relation" aria-label="Neighbours"></nav>
 	</div>
 </article>
-<script>
-// Scroll enhancement over the engine's no-JS spy: jumps light entries
-// through the emitted html:has(#id:target) rules; scrolling drives the
-// SAME --spy channel directly (browsers do not re-evaluate :target on
-// replaceState, so the URL sync below is courtesy, not the mechanism).
-addEventListener('DOMContentLoaded', () => {
-	const links = [...document.querySelectorAll('.doc-tree [data-node="heading"] a[href*="#"]')];
-	if (!links.length) return;
-	const by = new Map(links.map(a => [decodeURIComponent(new URL(a.href).hash.slice(1)), a]));
-	const hs = [...by.keys()].map(id => document.getElementById(id)).filter(Boolean);
-	let ticking = false;
-	addEventListener('scroll', () => {
-		if (ticking) return;
-		ticking = true;
-		requestAnimationFrame(() => {
-			ticking = false;
-			let cur = null;
-			for (const h of hs) if (h.getBoundingClientRect().top <= 120) cur = h;
-			links.forEach(a => a.style.removeProperty('--spy'));
-			if (cur) {
-				by.get(cur.id)?.style.setProperty('--spy', '1');
-				if ('#' + cur.id !== location.hash) history.replaceState(null, '', '#' + cur.id);
-			}
-		});
-	}, { passive: true });
-});
-</script>
