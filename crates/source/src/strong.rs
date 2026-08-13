@@ -1,12 +1,21 @@
-//! Strong addresses: hash URLs from the input bytes and transform params.
+//! Content-addressed urls: `/static/{digest}.{ext}`.
+//!
+//! The address is a function of the input bytes and a variant string naming
+//! the transform, so a page can cite an output before the transform runs. Two
+//! transforms of one input get two addresses.
+//!
+//! A change to the digest length, to `PREFIX`, or to any variant string moves
+//! every address the site has already published.
 
-/// Variant for untransformed embeds, distinct from rendition variants.
+/// Variant for bytes published unchanged. It keeps a raw file's address apart
+/// from a rendition of the same bytes.
 pub const IDENTITY: &str = "identity-v1";
 
-/// Fixed `/static` prefix for hash-addressed outputs.
+/// Directory every content-addressed output publishes under. The digest in
+/// the name makes `Cache-Control: immutable` correct for everything below it.
 pub const PREFIX: &str = "/static";
 
-/// Blake3(bytes + variant), truncated to 32 hex chars. Computable at planning time.
+/// Blake3 over the bytes then the variant, as the first 32 hex characters.
 pub fn digest(bytes: &[u8], variant: &str) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(bytes);
@@ -14,7 +23,8 @@ pub fn digest(bytes: &[u8], variant: &str) -> String {
     hasher.finalize().to_hex().as_str()[..32].to_string()
 }
 
-/// Format digest as `/static/{digest}[.{ext}]`. Self-describing ext.
+/// The url a digest publishes at. An empty `ext` gives a bare digest, which
+/// backs the `{hash}` route token.
 pub fn at(digest: &str, ext: &str) -> String {
     match ext.is_empty() {
         true => format!("{PREFIX}/{digest}"),
@@ -22,10 +32,12 @@ pub fn at(digest: &str, ext: &str) -> String {
     }
 }
 
+/// The url these bytes publish at under this variant.
 pub fn address(bytes: &[u8], variant: &str, ext: &str) -> String {
     at(&digest(bytes, variant), ext)
 }
 
+/// Lowercase extension of a path, or "" when the path has none.
 pub fn ext_of(path: &std::path::Path) -> String {
     path.extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -36,29 +48,19 @@ pub fn ext_of(path: &std::path::Path) -> String {
 mod tests {
     use super::*;
 
-    /// The address is a function of (bytes, variant) and nothing else. Two
-    /// files holding one byte string share one address, which is the
-    /// untransformed-twin rule and the dedupe claim at once.
     #[test]
     fn the_address_is_the_bytes_and_the_parameters() {
         let a = address(b"same bytes", IDENTITY, "png");
         let b = address(b"same bytes", IDENTITY, "png");
         assert_eq!(a, b);
         assert!(a.starts_with("/static/"), "{a}");
-        // The parameters are part of the key, so a rendition of these bytes
-        // can never land on top of the original.
         assert_ne!(
             a,
             address(b"same bytes", "fit640x600-jpg85-pngbest-v1", "png")
         );
-        // The bytes are part of the key too, so a changed input is a
-        // different key.
         assert_ne!(a, address(b"other bytes", IDENTITY, "png"));
     }
 
-    /// The extension travels with the URL and is normalized, so
-    /// `after-theme-hack.PNG` and `a.png` do not mint two spellings of one
-    /// address.
     #[test]
     fn the_extension_travels_and_is_normalized() {
         assert!(address(b"x", IDENTITY, "PNG").ends_with(".png"));

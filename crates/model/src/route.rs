@@ -34,7 +34,8 @@ pub struct Route {
     /// View that produced this route, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
-    /// Group key for subdivided views.
+    /// Group key for subdivided views. A paginated view with no grouping puts
+    /// `page {n}` here instead, so this is not empty for page 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// Member count for listing routes.

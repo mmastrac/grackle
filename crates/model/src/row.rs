@@ -43,7 +43,9 @@ pub struct Row {
     pub images: BTreeMap<String, String>,
     /// Author-declared sort position when a view asks for it.
     pub order: Option<i64>,
-    /// Shared identity for file-axis twins (root-relative, no extension).
+    /// Shared identity for file-axis twins: root-relative, axis token removed,
+    /// extension kept. A view's declared `content` path is matched against this,
+    /// so the extension has to survive.
     #[serde(skip)]
     pub logical: String,
     /// Canonical published URL, empty when unrouted.

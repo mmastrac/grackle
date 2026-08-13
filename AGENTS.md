@@ -28,7 +28,8 @@ delete it if the code already says it.
 - No internal references (`Q30`, "open question 30", "batch review 2"). State
   constraints or link an external tracker.
 - No history ("previously", "now uses"). Regression tests may state the defect.
-- Public items need a doc: one summary sentence, errors/panics/complexity
+- Public items need a doc even when it restates the body, since rustdoc shows
+  the signature alone. One summary sentence, errors/panics/complexity.
   optional (delegate to humans if unsure).
 - Existing comments carry no authority. Fix them rather than matching them.
   Delete them unless they say something. Comments are cheap to rewrite and must
