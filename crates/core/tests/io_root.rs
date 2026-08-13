@@ -1,31 +1,13 @@
-//! `root.html`: a theme root may be document-shaped.
+//! `root.html`, a theme's chrome file, in the two shapes it may take: a bare
+//! fragment, which is the body, or a top-level `<head>`/`<body>` pair. The
+//! engine writes the doctype, `<html>` and the computed head (title, charset,
+//! canonical, the `[html.head.*]` tables, hreflang, the one stylesheet link),
+//! so a root declaring any of those is refused. `binder::split_root` is the
+//! split and `assemble::theme` is the merge.
 //!
-//! The claims:
-//!
-//! 1. a body-only root is the old chrome fragment byte for byte. The `<body>`
-//!    wrapper is optional, and a file with neither wrapper is the body, which
-//!    made `shell.html` to `root.html` a rename across nine themes;
-//! 2. a theme root's `<head>` may hold `<style>` and nothing else, because the
-//!    engine computes the head: title, charset, canonical, the
-//!    `[html.head.*]` tables, hreflang, the one stylesheet link. A theme
-//!    `<title>` would shadow every page's silently, and a second stylesheet
-//!    `<link>` would break the one-artifact rule the CSS assembly rests on, so
-//!    either is a load error naming the file and the element;
-//! 3. a head `<style>` compiles into the theme layer of the theme's own sheet,
-//!    after `theme.scss`, so the page keeps one stylesheet link and no inline
-//!    `<style>`;
-//! 4. a stale `shell.html` is a load error naming `root.html`.
-//!    `Fragments::load` would reject it anyway, but "fragment names no layout
-//!    kind `shell`" sends the reader hunting for a kind when the fix is a
-//!    rename;
-//! 5. a top-level `<html>` or doctype is refused. Inside an `<html>` the head
-//!    and body are invisible to the split, so the file reads as a fragment and
-//!    the theme's `<title>` and metas ship inside `<body>` on every page.
-//!    Authored words beside the two halves are the same mistake one size down;
-//! 6. the orphaned-tokens check reads every source the theme has. Giving the
-//!    head style its own compile pass gave it its own import list, and the
-//!    "`_tokens.scss` that nothing imports" warning read only `theme.scss`'s,
-//!    so a theme whose head imported the tokens was told nothing did.
+//! The `<head>` half holds `<style>` and nothing else, and it leaves as CSS:
+//! `shells::css::css_pass` compiles it into the theme's own sheet, so a page
+//! keeps one stylesheet link and no inline `<style>`.
 //!
 //! These build a site rather than calling the loader, because the head half is
 //! only observable after the computed head, the theme merge and the root shell
@@ -36,6 +18,8 @@ use std::path::{Path, PathBuf};
 mod support;
 
 /// One post and one theme, whose `root.html` is whatever the caller says.
+/// `who` names the temp tree, so each case here passes its own: the tests run
+/// in parallel and each wipes its tree at both ends.
 fn site(who: &str, root_html: &str) -> PathBuf {
     site_with(who, root_html, &[])
 }
@@ -55,9 +39,10 @@ fn site_with(who: &str, root_html: &str, extra: &[(&str, &str)]) -> PathBuf {
             "---\ntitle: Hello\n---\n\nProse.\n".to_string(),
         ),
         ("themes/mine/root.html".to_string(), root_html.to_string()),
-        // An identity slot with words in it: the derivation reads the root
-        // kind's schema and the root fragment's slots, so a fill that lands
-        // shows both followed the rename.
+        // An identity slot with words in it: the theme root places
+        // `<p data-slot="copyright">` and the tree owns what goes in it. A fill
+        // lands only when the root kind's schema and the root fragment's slots
+        // agree on the name.
         (
             ".slots/copyright.md".to_string(),
             "Copyright the tree.\n".to_string(),
@@ -79,6 +64,9 @@ fn render(dir: &Path) -> grackle_core::build::SiteOutput {
     render_stats(dir).0
 }
 
+/// Renders and keeps the stats the CSS passes wrote. A stylesheet that fails
+/// to compile lands in `Stats::css_errors` and the render still returns an
+/// output, because `build` is where a publishing run refuses.
 fn render_stats(dir: &Path) -> (grackle_core::build::SiteOutput, grackle_core::build::Stats) {
     let cfg =
         grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
@@ -88,6 +76,9 @@ fn render_stats(dir: &Path) -> (grackle_core::build::SiteOutput, grackle_core::b
     out
 }
 
+/// The error a root the engine must refuse produces. The site's rows load
+/// first and are expected to load clean: every refusal here fires when
+/// `render_site` loads the theme.
 fn fails(dir: &Path) -> String {
     let cfg =
         grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
@@ -108,8 +99,9 @@ fn page(out: &grackle_core::build::SiteOutput, route: &str) -> String {
     .expect("the page is utf-8")
 }
 
-/// The chrome every case here arranges, as a bare fragment, which is what a
-/// `shell.html` was.
+/// The chrome every case here arranges, as a bare fragment. `site_title` and
+/// `content` are engine parts. `nav` and `copyright` are identity slots the
+/// tree fills, and only `copyright` has a fill in these sites.
 const CHROME: &str = "<header><a data-slot=\"site_title\" href=\"/\"></a>\
                       <nav data-slot=\"nav\"></nav></header>\
                       <main data-slot=\"content\"></main>\
@@ -149,8 +141,8 @@ fn the_body_wrapper_is_optional_and_inert() {
 /// A `<meta>` in a theme root's head is a load error naming the file and the
 /// element, and saying what the engine owns instead.
 ///
-/// Mutation, measured on the mutant: delete the `check_head_fence(el, file)?`
-/// call in `binder::split_root` and a probe root carrying
+/// Mutation: delete the `check_head_fence(el, file)?` call in
+/// `binder::split_root` and a probe root carrying
 /// `<meta name="theme-color">`, `<title>Themed</title>` and a `<style>` builds
 /// clean, publishing a page with neither the meta nor the title, only the
 /// style in the sheet.
@@ -188,10 +180,10 @@ fn a_theme_head_may_hold_style_and_nothing_else() {
 /// carries no theme styles, the rule the theme declared is in the theme layer
 /// of the theme's own sheet, and the page links that sheet alone.
 ///
-/// Mutations: emit the head inline again (`head_html.push_str(&self.head)` in
-/// `Theme::page`) and the `!contains` and `<style` assertions go red; drop the
-/// `head_style` argument at `shells::css::css_pass`'s call sites (pass `""`)
-/// and the sheet loses the rule while the theme still loads clean.
+/// Mutations, each red on its own: push `head_style()` into the `head_html`
+/// `Theme::page` receives, and the `!contains` and `<style` assertions go red.
+/// Pass `""` for `head_style` at `shells::css::css_pass`'s call sites, and the
+/// sheet loses the rule while the theme still loads clean.
 #[test]
 fn a_head_style_lands_in_the_css_and_not_in_the_head() {
     let out = render(&site(
@@ -233,12 +225,10 @@ fn a_head_style_lands_in_the_css_and_not_in_the_head() {
 
 /// Given the same selector and property in `theme.scss` and in the root's
 /// head, the root's wins. Both land in the one `theme` layer, so the cascade
-/// decides on source order, and `theme.scss` goes first. It matches the old
-/// inline behaviour, where a `<style>` last in a `<head>` beat the stylesheet
-/// link above it.
+/// decides on source order, and `theme.scss` goes first.
 ///
-/// Mutation: swap the two pushes in `shells::css::css_pass` so the head style
-/// goes in first, and `from-scss` wins instead.
+/// Mutation: swap the two compile calls in `shells::css::css_pass` so the head
+/// style goes in first, and `theme.scss`'s `peru` wins instead of `teal`.
 #[test]
 fn a_root_head_style_outranks_the_themes_own_sheet() {
     let out = render(&site_with(
@@ -267,8 +257,9 @@ fn a_root_head_style_outranks_the_themes_own_sheet() {
 /// is reported on stderr, recorded in `Stats::css_errors`, and a publishing
 /// build refuses rather than shipping a sheet with a hole in it.
 ///
-/// Mutation: drop the `Err` arm's `css_errors.push` for the head style and the
-/// broken style is silently absent from a sheet that publishes fine.
+/// Mutation: drop the `css_errors.push` from `compile_theme_layer_fragment`'s
+/// `Err` arm and the broken style is silently absent from a sheet that
+/// publishes fine.
 #[test]
 fn a_head_style_is_scss_and_a_broken_one_refuses_to_publish() {
     // Nesting and a partial the theme owns, neither available to a style
@@ -305,8 +296,9 @@ fn a_head_style_is_scss_and_a_broken_one_refuses_to_publish() {
 }
 
 /// The orphaned-tokens warning asks the whole theme. It fires for one of the
-/// three shapes below and once fired for all three, by asking a single compile
-/// pass's import list a question about every source the theme has:
+/// three shapes below, and the defect it guards is a warning that fired for
+/// all three, by asking one compile pass's import list a question about every
+/// source the theme has:
 ///
 /// - tokens-only (`_tokens.scss`, no `theme.scss`): the partial is the
 ///   compiled sheet, so nothing imports it and nothing can. The advice named a
@@ -317,11 +309,11 @@ fn a_head_style_is_scss_and_a_broken_one_refuses_to_publish() {
 /// - a `theme.scss` beside a `_tokens.scss` that nothing in the theme pulls
 ///   in, a dead palette, which is what the warning is for.
 ///
-/// Mutations, one per false shape: pool only `theme.scss`'s imports (drop the
-/// head pass's `imported.append`) and the head-style case warns again; drop
-/// the `!tokens_only` term and the tokens-only case warns again. The third
-/// assertion is the control, since a warning deleted rather than narrowed
-/// passes the first two and fails this.
+/// Mutations, one per false shape: give the head-style compile its own
+/// throwaway import list, so only `theme.scss`'s imports pool, and the
+/// head-style case warns. Drop the `!tokens_only` term and the tokens-only
+/// case warns. The third assertion is the control, since a warning deleted
+/// rather than narrowed passes the first two and fails this.
 #[test]
 fn the_orphaned_tokens_warning_asks_the_whole_theme() {
     const TOKENS: (&str, &str) = ("themes/mine/_tokens.scss", ":root { --edge: peru; }\n");
@@ -383,7 +375,7 @@ fn the_orphaned_tokens_warning_asks_the_whole_theme() {
 
 /// A root with a `<head>` and no `<body>` is legal and inherits the base's
 /// chrome: the fragment merge is by name, so a theme contributing no `root`
-/// body keeps the base's. It is the cheapest theme the design allows.
+/// body keeps the base's.
 ///
 /// Mutation: make the head-only case keep an empty body fragment instead of
 /// dropping out of `own`, and `<body>` comes out empty, the page's own content
@@ -423,8 +415,8 @@ fn a_head_only_root_inherits_the_base_chrome() {
 /// CSS in its chrome: valid HTML, unlayered, on every page, with no build
 /// saying a word.
 ///
-/// Mutation: make the arm's advice unconditional `<body>` again and the
-/// `<style>` half goes red while the `<footer>` half stays green.
+/// Mutation: make the arm's advice an unconditional `<body>` and the `<style>`
+/// half goes red while the `<footer>` half stays green.
 #[test]
 fn nothing_may_sit_beside_a_roots_head_and_body() {
     let e = fails(&site(
@@ -457,16 +449,10 @@ fn nothing_may_sit_beside_a_roots_head_and_body() {
 /// reads as a fragment, the whole document becomes body chrome, and the
 /// theme's `<title>` and metas are published inside `<body>` of every page.
 ///
-/// Mutation, measured on the mutant: delete the
-/// `Node::Element(el) if el.tag == "html"` arm in `split_root`'s first loop
-/// and this site builds clean. The post's page comes out as the engine's
-/// document (doctype, `<html data-kind="root" lang="en">`, the computed head
-/// with `<title>Hello</title>` and the one stylesheet link) whose `<body>`
-/// then opens `<html>`, `<head>`, `<title>My Theme</title>`,
-/// `<meta name="description" content="themed">`, `</head>`, `<body>`, a second
-/// skeleton and a second title nested inside the first, closing with two spare
-/// `</body></html>` pairs. No build and no browser complains, and every page
-/// of the site carries it.
+/// Mutation: delete the `Node::Element(el) if el.tag == "html"` arm in
+/// `split_root`'s first loop and this site builds clean, publishing the
+/// theme's whole skeleton (a second `<html>`, `<head>` and `<title>`) inside
+/// the engine's `<body>` on every page. No build and no browser complains.
 #[test]
 fn an_html_wrapper_is_refused_and_says_what_to_unwrap() {
     let skeleton = format!(
@@ -493,7 +479,7 @@ fn an_html_wrapper_is_refused_and_says_what_to_unwrap() {
 /// doctype in front of a fragment rides into `<body>` as chrome on every page,
 /// and a doctype in front of a document is dropped.
 ///
-/// Mutation, measured on the mutant: delete the
+/// Mutation: delete the
 /// `Node::Text { .. } if is_doctype(text)` arm and the fragment shape builds
 /// clean, publishing `<!DOCTYPE html>` as the first bytes inside every page's
 /// `<body>`. The document shape falls through to the stray-text rule, which
@@ -529,9 +515,9 @@ fn a_doctype_in_a_theme_root_is_the_wrapper_mistake_too() {
 /// The message quotes the words, because a line number alone in a file whose
 /// halves are hundreds of lines apart is a search rather than a fix.
 ///
-/// Mutation, measured: restore the bare `else continue` (drop the
-/// `is_comment`/`trim` test) and the site builds clean, stderr says nothing,
-/// and the sentence is nowhere in the page.
+/// Mutation: drop the `is_comment`/`trim` test, leaving a bare `continue`, and
+/// the site builds clean, stderr says nothing, and the sentence is nowhere in
+/// the page.
 #[test]
 fn authored_text_beside_a_roots_head_and_body_is_an_error() {
     let e = fails(&site(
@@ -557,10 +543,11 @@ fn authored_text_beside_a_roots_head_and_body_is_an_error() {
     assert!(e.contains("Move it inside <body>"), "{e}");
 }
 
-/// The fragment shape is untouched, which is the parity claim: every theme in
-/// the repository is a bare fragment, and the two refusals must leave them
-/// alone. A fragment may hold comments, blank lines and an inline `<style>`,
-/// and the head fence applies to a `<head>`, which a fragment has none of.
+/// The fragment shape is untouched, which is the parity claim: a bare fragment
+/// is what the themes in this repository write, and the two refusals must
+/// leave them alone. A fragment may hold comments, blank lines and an inline
+/// `<style>`, and the head fence applies to a `<head>`, which a fragment has
+/// none of.
 ///
 /// The `<style>` case is worth stating: at the top level of a document it is
 /// an error pointing at the head, and here, inside the chrome the theme is
@@ -569,8 +556,8 @@ fn authored_text_beside_a_roots_head_and_body_is_an_error() {
 /// This is a control, so it is mutation-checked against a refusal that is too
 /// wide. Drop the `!is_comment(text)` half of `is_doctype` (a comment does
 /// start with `<!`) and this test goes red on the leading comment while every
-/// refusal above stays green, telling nine corpus themes' worth of ordinary
-/// markup that it declared a doctype.
+/// refusal above stays green, telling ordinary theme markup that it declared a
+/// doctype.
 #[test]
 fn a_fragment_root_may_still_hold_comments_and_styles() {
     let out = render(&site(
@@ -596,11 +583,12 @@ fn a_fragment_root_may_still_hold_comments_and_styles() {
     assert!(body.contains("footer { color: teal; }"), "{html}");
 }
 
-/// A theme still carrying `shell.html` is a load error naming `root.html`,
-/// because silence here would be silent chrome loss.
+/// A theme still carrying `shell.html` is a load error naming `root.html`.
 ///
-/// Without this check the failure names a missing layout kind and sends the
-/// reader looking for a kind when the fix is `git mv`.
+/// Without this check the theme loads the file as a fragment of kind `shell`
+/// and `Fragments::validate_against` refuses it with "fragment names no layout
+/// kind `shell`", which sends the reader looking for a kind when the fix is a
+/// rename.
 #[test]
 fn a_stale_shell_html_names_root_html() {
     let dir = site("stale", CHROME);
