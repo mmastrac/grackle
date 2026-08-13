@@ -182,10 +182,29 @@ impl LinkSpace {
             // A view route names itself by its view and group key. Every other
             // output names itself by its source path.
             let form = match &r.view {
-                Some(v) => Some(match &r.key {
-                    Some(k) => format!("view:{v}/{k}"),
-                    None => format!("view:{v}"),
-                }),
+                // Read the group values from `params` rather than from `key`.
+                // `key` is one display string: an ungrouped paginated view puts
+                // `page {n}` there, and a multi-level group joins its levels
+                // into one. `view_link` wants a bare view name in the first
+                // case and one segment per level in the second, so a suggestion
+                // built from `key` is one the same module then refuses.
+                Some(v) => {
+                    let chain = cfg.group_specs(v);
+                    if chain.is_empty() {
+                        Some(format!("view:{v}"))
+                    } else {
+                        chain
+                            .iter()
+                            .map(|f| {
+                                r.params
+                                    .iter()
+                                    .find(|(k, _)| k == f)
+                                    .map(|(_, v)| v.as_str())
+                            })
+                            .collect::<Option<Vec<_>>>()
+                            .map(|segs| format!("view:{v}/{}", segs.join("/")))
+                    }
+                }
                 None => r.source.as_ref().and_then(|s| {
                     s.strip_prefix(root)
                         .ok()
@@ -918,6 +937,55 @@ mod tests {
         );
         let url = got.unwrap().unwrap();
         assert_eq!(url, "/blog/2022/");
+    }
+
+    /// Strict mode answers a raw URL with the citation to write instead, so
+    /// that citation has to be one `view_link` accepts.
+    #[test]
+    fn the_suggested_citation_round_trips() {
+        let cfg: Config = Config::from_toml(
+            "root = \".\"\nextends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
+             [[collections]]\nname = \"blog\"\nsource = \"_posts\"\n\
+             [views.published]\nfrom = \"blog\"\n\
+             [views.feed]\nfrom = \"published\"\nlayout = \"card\"\n\
+             [views.yearly]\nfrom = \"published\"\ngroup_by = \"date.year\"\n\
+             path = \"/blog/{year}/\"\nlayout = \"card\"\n\
+             [views.monthly]\nfrom = \"yearly\"\ngroup_by = \"date.month\"\n\
+             path = \"/blog/{year}/{month}/\"\nlayout = \"card\"\n",
+        )
+        .unwrap();
+        let mut db = SiteDb::default();
+
+        // An ungrouped paginated view stamps `page 2` into `key`, which is not
+        // a group key and which `view_link` refuses.
+        let mut paged = Route::new("/feed/page/2/".to_string());
+        paged.view = Some("feed".to_string());
+        paged.key = Some("page 2".to_string());
+        db.routes.push(paged);
+
+        // A two-level group carries one param per level.
+        let mut deep = Route::new("/blog/2022/3/".to_string());
+        deep.view = Some("monthly".to_string());
+        deep.key = Some("2022-03".to_string());
+        deep.params = vec![
+            ("date.year".to_string(), "2022".to_string()),
+            ("date.month".to_string(), "3".to_string()),
+        ];
+        db.routes.push(deep);
+
+        let space = LinkSpace::new(&cfg, &db, Path::new("."));
+        let raw = |href: &str| {
+            format!(
+                "{:#}",
+                resolve(&cfg, &space, Path::new(""), "/", "en", "test.md", href).unwrap_err()
+            )
+        };
+
+        let err = raw("/feed/page/2/");
+        assert!(err.contains("\"view:feed\""), "{err}");
+
+        let err = raw("/blog/2022/3/");
+        assert!(err.contains("\"view:monthly/2022/3\""), "{err}");
     }
 }
 
