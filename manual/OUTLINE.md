@@ -80,9 +80,9 @@ Reader: Jekyll/Hugo or none. Running site by ch. 3; no "view" before ch. 6.
 - `build`, `serve` (watch + reload), `query`, `explain <url>`.
 - `urls --against <dir>` — URL-set parity (ch. 25): missing ⇒ exit non-zero; extra ⇒ report only. Body `diff` is spot-check, not a gate.
 - Build ~0.4s. Jekyll retired (say once).
-- `serve`: full rebuild ~0.3s, poll reload; no SSE/TLS ★(v2).
-- Write manual to `grackle explain`; today `query explain`; ★ top-level alias pre-1.0.
-- ★ `grackle config --effective` — merged config + per-key provenance (beside `explain`).
+- `serve`: full rebuild ~0.3s, poll reload; no SSE/TLS (v2).
+- Write manual to `grackle explain`; today `query explain`; top-level alias pre-1.0.
+- `grackle config --effective` — merged config + per-key provenance (beside `explain`).
 
 ### 3. Your first site: nothing but content
 - Minimum `grackle.toml` is empty. Base supplies collections, `published`, `/`, `/blog/`, feed, sitemap (`examples/minimal`).
@@ -155,7 +155,7 @@ Reader: Jekyll/Hugo or none. Running site by ch. 3; no "view" before ch. 6.
 - Base ships `/atom.xml`, `/sitemap.xml`. `shell` = how route serializes (`atom`/`sitemap`); full treatment ch. 19.
 - Fold shells may omit `from` (whole site). `from = "*"` retired. Listing with no `from` = load error naming folds.
 - Inherited-empty silent (no `_posts/` ⇒ no feed). Declared-empty still materializes.
-- Footgun: fold sees every output; sitemap must `where`-filter flags itself. Profiles (ch. 24) don't rescue. ★ validator for flag-less site folds = pre-1.0.
+- Footgun: fold sees every output; sitemap must `where`-filter flags itself. Profiles (ch. 24) don't rescue. validator for flag-less site folds = pre-1.0.
 
 ### 10. Images and links
 - Bare name vs path: `/` or `://` ⇒ path; else name, bubble (siblings → bucket → ascend → root → error).
@@ -252,7 +252,7 @@ Reader: Part I working. One idea (ch. 12), never contradicted.
 - errors: unknown slot; flag-as-content; stream missing `data-fragment`; missing aggregate face.
 - `<head>` = config: `[html.head.meta|property|link]` text exprs over row + `site.*`; empty ⇒ no tag. CEL ternary = deliberate `if` exception. Supersedes old `theme.toml` head-fact selection.
 - ★ `head.html` theme fragment (webfonts etc.).
-- ★ `theme.toml` extends chains; config `extends` built (ch. 3).
+- `theme.toml` extends chains; config `extends` built (ch. 3).
 - ★ New part vocabulary needs Rust (ch. 34).
 
 ### 15. CSS does the geometry
@@ -364,7 +364,7 @@ Reader: 100+ files, several kinds, multi-author. Database framing OK here.
 
 ### 23. Hierarchy: the page's tree and the tree's tree
 - Two axes; one recursive part (`outline_entry`); one fragment.
-- Heading: `toc: true` (+ marker). Depth: `fields.toc = 'outline(content, 3)'`. From rendered bytes. ★ depth fixed h2–h3.
+- Heading: `toc: true` (+ marker). Depth: `fields.toc = 'outline(content, 3)'`. From rendered bytes. depth fixed h2–h3.
 - Path: bare `.section`; subtree with `current`; `aria-current` shared.
 - Order: `order:` FM, else lexical — declare `order:`.
 - Index-less dirs = unlinked labels.
@@ -426,7 +426,7 @@ Needs: routes (5), shells (19), flags (24). Case: large tree, mostly passthrough
 - Body = block sequence. Address: position (summaries, built), selector (rewrites), identity (notes).
 - Body images: `width`/`height` (q26).
 - Rewrite stage: resolves `a[href]` in HTML-source rows only. ★ authored `.rewrite.toml` still specced — don't teach as usable.
-- ★ Notes stream / sidenotes (ch. 15). Dead footnote anchors in summaries possible today.
+- Notes stream / sidenotes (ch. 15). Dead footnote anchors in summaries possible today.
 - Pipeline: tags → comrak → (narrow) rewrites → layout picks blocks → theme.
 
 ### 28. Per-post CSS
@@ -526,7 +526,7 @@ Terse; generate where possible; link back to teaching chapter.
 - **33c. Row parts** — derived vocab; faces; shell parts; schema emit order. Generate from source (open Q8).
 - **33d. Front matter** — one row type: `date`, `tags`, flags, `order`, `theme`, `shell` (`raw`/`html`/`light_html`), `permalink`, typed fields. `layout:` gone. Sidecars: `X.toml` beside `X`.
 - **33e. Markdown tags** — `{% image %} {% view %} {% include %}` + widgets. `{% post_url %}` retired. Unknown verbatim.
-- **33f. CLI** — build/serve/query (`query stats`)/explain/urls/diff; `--profile` global. Today `query explain`. ★ `config --effective`, `explain --parts`.
+- **33f. CLI** — build/serve/query (`query stats`)/explain/urls/diff; `--profile` global. Today `query explain`. `config --effective`, `explain --parts`.
 - **33g. Error catalogue** — every load error, meaning, fix; sorted by message.
 - **33h. Glossary** — row, collection, origin, set, route, landing, claim, part, slot, fragment, kind, variant, row shell vs route shell, relation vs axis, profile, projection, marker, scope chain, computed field.
 
@@ -578,7 +578,7 @@ here or in the chapter that teaches the feature):
 Ledger (from `TODO-1.0.md`):
 - `.slots/` typed fills; authored `.rewrite.toml`; notes/footnote stream + sidenotes; per-post `<style>`; `md` shell; board kind; serve v2 (fanout built, still full rebuild); pagination × subdivision (q30); per-block facts; audio/video types; faceted filter; transclusion; profile `baseurl`; JSON-LD from `records` (q40); `light_html` into one chain; collapse `variant`/`layout` to one face key.
 - Theme distribution ★: `theme.toml` extends, `head.html`, `grackle theme` subcommands + lockfile, `?theme=` override, nested `@layer`, child-on-ancestor invalidation. Today: `cp -r` + `[site] theme`.
-- Pre-1.0 tooling ★: `explain` alias, `config --effective`, `explain --parts`.
+- Pre-1.0 tooling `explain` alias, `config --effective`, `explain --parts`.
 - Each row: look, blocker, q number.
 - Still open for readers: q48 (`type:` as row data); q50 transplant + forgotten-hole warning; q28 redirects; q30 paginate × subdivision.
 - Keep current or delete. Stale worse than absent.
