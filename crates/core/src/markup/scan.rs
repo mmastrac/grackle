@@ -1,6 +1,6 @@
 //! Liquid-shaped tag/var scanner.
 //!
-//! Walks `{% … %}` and `{{ … }}`, expands registered widgets, and asks the
+//! Walks `{% ... %}` and `{{ ... }}`, expands registered widgets, and asks the
 //! caller what each recognised tag or variable becomes. Unknown constructs
 //! stay verbatim.
 
@@ -25,7 +25,7 @@ enum Arg {
 }
 
 /// Parse `key="literal" key2=expr` widget arguments. A quoted value (single or
-/// double, so it may hold spaces) is a literal; a bare token is an expression.
+/// double, so it may hold spaces) is a literal. A bare token is an expression.
 fn parse_args(mut rest: &str) -> Result<Vec<(String, Arg)>, String> {
     let mut args = Vec::new();
     rest = rest.trim_start();
@@ -59,8 +59,8 @@ fn parse_args(mut rest: &str) -> Result<Vec<(String, Arg)>, String> {
 }
 
 /// Fill a widget template: `{body}` takes the expanded body verbatim (trusted
-/// HTML), each `{name}` takes its argument escaped (author text). A bare
-/// argument is evaluated by `eval_arg` first.
+/// HTML), each `{name}` takes its argument escaped (author text). `eval_arg`
+/// evaluates a bare argument first.
 fn fill(
     tmpl: &str,
     args: &[(String, Arg)],
@@ -89,7 +89,7 @@ fn esc(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// Find `{% endNAME %}` after an opening paired tag; returns (body_end, resume).
+/// Find `{% endNAME %}` after an opening paired tag. Returns (body_end, resume).
 fn find_end_tag(s: &str, name: &str) -> Option<(usize, usize)> {
     let want = format!("end{name}");
     let mut idx = 0;
@@ -106,8 +106,8 @@ fn find_end_tag(s: &str, name: &str) -> Option<(usize, usize)> {
 
 /// Expand liquid-shaped constructs with caller-supplied handlers.
 ///
-/// - `on_tag(name, arg)` — `{% name arg %}`; `Ok(None)` leaves the tag verbatim.
-/// - `on_var(inner)` — `{{ inner }}`; `None` leaves the var verbatim.
+/// - `on_tag(name, arg)`: `{% name arg %}`. `Ok(None)` leaves the tag verbatim.
+/// - `on_var(inner)`: `{{ inner }}`. `None` leaves the var verbatim.
 /// - `widgets` are `{% name arg="v" %}`, filling `{name}` holes. A `{body}`
 ///   hole makes it paired (`{% endname %}`), its absence self-closing.
 pub fn expand(
@@ -167,8 +167,6 @@ fn expand_inner(
                 let tmpl = def.template.as_str();
                 let args = parse_args(args_str)
                     .map_err(|e| anyhow::anyhow!("{source}: {{% {name} %}}: {e}"))?;
-                // `{body}` in the template makes the widget paired; without it
-                // the widget is self-closing and takes no body.
                 if tmpl.contains("{body}") {
                     let after = &rest[next + end + close.len()..];
                     let Some((body_end, resume)) = find_end_tag(after, name) else {
@@ -214,7 +212,7 @@ fn expand_inner(
 mod tests {
     use super::*;
 
-    /// Expand with no engine tag/var handlers; expression args echo as `[expr]`.
+    /// Expand with no engine tag/var handlers. Expression args echo as `[expr]`.
     fn go(body: &str, w: Option<&BTreeMap<String, WidgetDef>>) -> String {
         expand(
             body,
@@ -331,7 +329,6 @@ mod tests {
     #[test]
     fn bare_arg_is_an_expression_quoted_is_literal() {
         let w = widgets(&[("t", "<i>{a}</i><i>{b}</i>")]);
-        // `a=title` is an expression (echoed [title]); `b="raw"` is a literal.
         assert_eq!(
             go(r#"{% t a=title b="raw" %}"#, Some(&w)),
             "<i>[title]</i><i>raw</i>"

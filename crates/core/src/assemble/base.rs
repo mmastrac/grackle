@@ -1,9 +1,10 @@
 //! The base theme, compiled into the binary.
 //!
-//! Themes replace fragments by name; undeclared kinds keep the base. Sites
-//! with no `themes/` *are* this theme. Fragments exist because `canonical()`
-//! cannot pair label+url without them; the sheet selects only on engine
-//! vocabulary so it lands on base, partial themes, and the null fallback.
+//! Themes replace fragments by name; undeclared kinds keep the base. A site
+//! with no `themes/` directory renders with this theme. Fragments exist
+//! because `canonical()` cannot pair a label with a url. The sheet selects
+//! only on engine vocabulary, so it applies to the base, to partial themes,
+//! and to the null fallback.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -18,7 +19,7 @@ const FRAGMENTS: &[(&str, &str)] = &[
         "row--card",
         include_str!("../../assets/base/row--card.html"),
     ),
-    // A row that IS its picture (hero + gallery members).
+    // A row that is its picture (hero and gallery members).
     (
         "row--figure",
         include_str!("../../assets/base/row--figure.html"),
@@ -28,22 +29,21 @@ const FRAGMENTS: &[(&str, &str)] = &[
         include_str!("../../assets/base/row--link.html"),
     ),
     // Smaller kinds (crumb, tag, page_link, outline_entry, pagination,
-    // relation, axis, axis_member) and the row--neighbor face live inline
+    // relation, axis, axis_member) and the row--neighbor face are inline
     // under root/row.
 ];
 
-/// Dev-only: read the base from `assets/base/` on disk instead of from the
-/// bytes compiled in. `serve` turns this on when the source tree it was
-/// built from still exists, which restores the edit-reload loop for the one
-/// directory that gets edited most while the floor settles, without it, a
-/// one-character change to the base needs a `cargo build` before the preview
-/// moves. Off in every released binary, because `option_env!` is `None` for
-/// anything not built from source and the directory check fails anyway.
+/// Dev-only: read the base from `assets/base/` on disk instead of the bytes
+/// compiled in. `serve` turns this on when the source tree it was built from
+/// still exists, so a one-character edit to the base reaches the preview
+/// without a `cargo build`. Off in every released binary: `option_env!` is
+/// `None` for anything not built from source, and the directory check fails
+/// too.
 ///
-/// It leaks each re-read, deliberately: the signatures downstream are
-/// `&'static str` (as `PartMap` keys already are), the leak is bounded by
-/// how many times a human saves a file, and the alternative is threading
-/// lifetimes through the whole theme loader for a dev convenience.
+/// Each re-read leaks, deliberately. Downstream signatures are `&'static str`
+/// (as `PartMap` keys already are), the leak is bounded by how often a human
+/// saves a file, and the alternative is threading lifetimes through the whole
+/// theme loader for a dev convenience.
 static DEV_SOURCE: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 /// Enable the disk path if this binary was built from a source tree that is
@@ -57,8 +57,8 @@ pub fn use_source_tree_if_present() -> bool {
     on
 }
 
-/// The live base directory, when the dev path is on, `serve` watches it, so
-/// that editing the floor rebuilds the site the same way editing a theme does.
+/// The live base directory when the dev path is on. `serve` watches it, so
+/// editing the base rebuilds the site the same way editing a theme does.
 pub fn dev_source() -> Option<&'static Path> {
     DEV_SOURCE.get()?.as_deref()
 }
@@ -104,19 +104,19 @@ const PARTIALS: &[(&str, &str)] = &[
     ("base", include_str!("../../assets/base/_base.scss")),
     ("chrome", include_str!("../../assets/base/_chrome.scss")),
     ("search", include_str!("../../assets/base/_search.scss")),
-    // The ladder: imported by the base's own sheet, always. Exposed here
-    // too so a theme that wants it inside its OWN layer can re-import it.
+    // The ladder: always imported by the base's own sheet. Exposed here too
+    // so a theme can re-import it inside its own layer.
     ("type", include_str!("../../assets/base/_type.scss")),
-    // Opt-in: NOT imported by the base's own sheet. A theme takes the code
+    // Opt-in: the base's own sheet does not import it. A theme takes the code
     // panel, blockquote rule and table borders with `@import "skin";`.
     ("skin", include_str!("../../assets/base/_skin.scss")),
 ];
 
 const SHEET: &str = include_str!("../../assets/base/theme.scss");
 
-/// A partial by the name an `@import` would use, how a THEME reaches the
-/// base's partials (`@import "base"` in a theme with no `_base.scss` of its
-/// own resolves here, so a theme need not carry a reset it did not write).
+/// A partial by the name an `@import` would use. A theme reaches the base's
+/// partials this way: `@import "base"` in a theme with no `_base.scss` of its
+/// own resolves here, so the theme need not carry a reset it did not write.
 pub fn partial(name: &str) -> Option<&'static str> {
     if let Some(live) = from_disk(&format!("_{name}.scss")) {
         return Some(live);
@@ -127,8 +127,8 @@ pub fn partial(name: &str) -> Option<&'static str> {
         .map(|(_, src)| *src)
 }
 
-/// Compiled base stylesheet (`@layer base`). Ladder always; skins (`with_skin`)
-/// opt-in, measured inert under grack.com's own type sheet, skins are not.
+/// Compiled base stylesheet (`@layer base`). The ladder always ships; the
+/// skins ship only when `with_skin` is set.
 pub fn css(with_skin: bool) -> &'static str {
     static NO_SKIN: OnceLock<String> = OnceLock::new();
     static WITH_SKIN: OnceLock<String> = OnceLock::new();
@@ -141,18 +141,16 @@ pub fn css(with_skin: bool) -> &'static str {
         };
         match grass::from_string(inline(&src), &grass::Options::default()) {
             Ok(css) => css,
-            // An engine asset that does not compile is a build-time mistake,
-            // not a site's problem, but a panic here would take down every
-            // build, so it degrades to an unstyled page and says why.
+            // A panic here would take down every build, so a base that fails
+            // to compile degrades to an unstyled page and says why.
             Err(e) => {
                 eprintln!("grackle: the base stylesheet failed to compile: {e}");
                 String::new()
             }
         }
     };
-    // Memoized normally, the base cannot change under a running build. Under
-    // the dev source tree it can, so recompile and leak: hot reload is the
-    // whole point of that mode.
+    // Memoized, since the base cannot change under a running build. Under the
+    // dev source tree it can, so recompile and leak.
     if DEV_SOURCE.get().is_some_and(Option::is_some) {
         return Box::leak(compile().into_boxed_str());
     }
@@ -202,8 +200,6 @@ mod tests {
                 "base stylesheet should bind the token vocabulary: {}",
                 &css[..css.len().min(200)]
             );
-            // The ladder is unconditional; only the decorative half waits
-            // to be asked for. That asymmetry is the whole split.
             assert!(
                 css.contains("text-wrap: balance"),
                 "the heading ladder always ships"
@@ -211,7 +207,7 @@ mod tests {
             assert_eq!(
                 css.contains("border-left: calc(var(--border) * 3)"),
                 with_skin,
-                "the skins ship iff asked for (with_skin={with_skin})"
+                "the skins ship only when asked for (with_skin={with_skin})"
             );
         }
     }

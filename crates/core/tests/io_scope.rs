@@ -1,10 +1,8 @@
 //! Scope membership on the output pool: `collection` on the route.
 //!
-//! The `kind` enum is deleted. Its last two live filters (grack.com's search
-//! route and the drafts-profile restatement) respelled to what they always
-//! meant — which collection admitted the row — and that respelling stands on
-//! the `collection` column being queryable where fold filters run. This file
-//! pins that column at fixture scale.
+//! grack.com's search route and the drafts-profile restatement select on which
+//! collection admitted the row, which needs `collection` to be queryable where
+//! fold filters run. These pin that column at fixture scale.
 
 use std::path::PathBuf;
 
@@ -12,8 +10,8 @@ mod support;
 
 /// One corpus with every route shape beside the others: two posts, a
 /// front-mattered page, a byte-copy `.txt`, a routed `.png` in an objects
-/// scope, a paginated listing, a grouped archive, and two pool folds — one
-/// unfiltered, one selecting the posts collection.
+/// scope, a paginated listing, a grouped archive, and two pool folds, one
+/// unfiltered and one selecting the posts collection.
 fn site(who: &str) -> PathBuf {
     let files: [(&str, &[u8]); 6] = [
         (
@@ -58,12 +56,11 @@ fn site(who: &str) -> PathBuf {
     support::site("io-scope", who, &files)
 }
 
-/// Every route in the load table is exactly one of row-backed or view-minted
-/// — the split every render pass dispatches on now that `kind` is gone. A
-/// view route that forgot its `view` column would fall silently out of every
-/// pass that selects on it; a row route that gained one would render as a
-/// listing. Both sides witnessed, because a biconditional over an empty set
-/// is true and says nothing.
+/// Every route in the load table is row-backed or view-minted, the split every
+/// render pass dispatches on. A view route missing its `view` column falls
+/// silently out of every pass that selects on it, and a row route that gained
+/// one would render as a listing. Both sides are witnessed, because a
+/// biconditional over an empty set is true and says nothing.
 #[test]
 fn every_route_is_row_backed_xor_view_minted() {
     let dir = site("split");
@@ -103,8 +100,7 @@ fn collection_on_the_route_selects_the_blog_corpus() {
         ["/blog/2020/01/01/hello/", "/blog/2020/01/02/again/"],
         "scope membership, and nothing else"
     );
-    // The set it is NOT: every output — what any narrower column would have
-    // had to be carved from, and the pool the unfiltered fold still reads.
+    // The pool the unfiltered fold reads: every output.
     let all = locs("/everything.xml");
     for u in ["/about/", "/notes.txt", "/assets/kite.png", "/blog/"] {
         assert!(all.contains(&u.to_string()), "the pool holds {u}: {all:?}");

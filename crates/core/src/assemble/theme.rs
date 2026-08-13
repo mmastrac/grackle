@@ -1,20 +1,21 @@
-//! A theme is a directory of data: binder fragments + CSS. This module
+//! A theme is a directory of data: binder fragments and CSS. This module
 //! loads one and renders full pages: the layout kind's part map through its
 //! fragment, the result into the root chrome, identity slots filled from the
 //! tree.
 //!
-//! The chrome file is **`root.html`** and the kind it binds is `root`. It may be a bare fragment, which is the body chrome, and what every
-//! theme here writes, or document-shaped, with a `<head>` fenced to `<style>`
-//! and a `<body>`; `binder::split_root` is that split, and the engine keeps
-//! owning `<html>` and the computed head either way. The head half leaves as
-//! CSS: `head_style()` is read by the CSS assembly, never by a page.
+//! The chrome file is `root.html` and the kind it binds is `root`. It may be
+//! a bare fragment, which is the body chrome every theme here writes, or
+//! document-shaped, with a `<head>` fenced to `<style>` and a `<body>`;
+//! `binder::split_root` is that split, and the engine keeps owning `<html>`
+//! and the computed head either way. The head half leaves as CSS, which the
+//! CSS assembly reads through `head_style()`.
 //!
 //! The root's engine-provided parts are `site_title` (config), `axes` (the
-//! language/theme switcher) and `main` (the rendered kind). **Every other
-//! `html`-typed root slot is an identity slot**, resolved from `.slots/` up
-//! the source path, the theme places `<p data-slot="copyright">`; the tree
-//! owns the words. A fill is markup, so the part type is what decides
-//! (`from_sources`); a fill naming no identity slot of any loaded theme is a
+//! language/theme switcher) and `main` (the rendered kind). Every other
+//! `html`-typed root slot is an identity slot, resolved from `.slots/` up the
+//! source path: the theme places `<p data-slot="copyright">` and the tree
+//! owns the words. A fill is markup, so the part type decides
+//! (`from_sources`). A fill naming no identity slot of any loaded theme is a
 //! load-time warning (`build::render_site`).
 
 use anyhow::{Context, Result};
@@ -28,7 +29,8 @@ use grackle_source::store::NotContent;
 
 pub struct Theme {
     pub fragments: Fragments,
-    /// Part vocabulary for this theme: derived from fragments + field schemas.
+    /// Part vocabulary for this theme, derived from fragments and field
+    /// schemas.
     schemas: Schemas,
     fills: SlotFills,
     root: PathBuf,
@@ -44,7 +46,7 @@ pub struct Theme {
 /// A theme's `theme.toml`: today only `[subthemes]`, the declared token
 /// vocabulary a spec may name after the colon. A token may carry scheme
 /// semantics. A theme with no manifest declares nothing: its tokens stay
-/// unvalidated (the pre-manifest behavior) and it offers no scheme choice.
+/// unvalidated and it offers no scheme choice.
 #[derive(Debug, Default)]
 pub struct Manifest {
     declared: bool,
@@ -131,11 +133,11 @@ impl Manifest {
     }
 }
 
-/// Localized inputs for the chrome parts, built per page by
-/// `preview::chrome_input`. `None` means the capability's fact is absent
-/// (no route wears that shell) and the part stays empty, so the theme's
-/// hole deletes. The scheme fill decision is the theme's
-/// (`scheme_choice_offered`) and only its labels arrive here.
+/// Localized inputs for the chrome parts. `preview::chrome_input` builds them
+/// per page. `None` means the capability's fact is absent (no route wears
+/// that shell) and the part stays empty, so the theme's hole deletes. The
+/// theme decides the scheme fill (`scheme_choice_offered`), and only its
+/// labels arrive here.
 #[derive(Debug, Default, Clone)]
 pub struct ChromeInput {
     /// (label, loader URL) when a `shell = "search"` route materialized.
@@ -143,9 +145,9 @@ pub struct ChromeInput {
     /// (label, feed URL) when a `shell = "atom"` route materialized.
     pub feed: Option<(String, String)>,
     pub scheme: SchemeLabels,
-    /// The skip link's label (`@skip`). Not a capability, the link is
-    /// always correct, but the label is words, and words localize. Empty
-    /// (an `extends = "none"` site that declares no string) drops the link.
+    /// The skip link's label (`@skip`). The link is always correct; the label
+    /// is words, and words localize. Empty (an `extends = "none"` site that
+    /// declares no string) drops the link.
     pub skip: String,
 }
 
@@ -193,13 +195,12 @@ pub fn css_url(baseurl: &str, theme: Option<&str>) -> String {
 /// per row: a row names one (`theme:` front matter, cascadable via
 /// rule defaults); failing that the site default (`[site] theme`, else the
 /// `default` directory); a site with no themes at all gets the null theme,
-/// "needs no directory" made literal.
+/// which needs no directory.
 pub struct Themes {
     map: std::collections::BTreeMap<String, Theme>,
     null: Theme,
-    /// `[site] theme`, split. `None` keeps the historical behaviour exactly:
-    /// `get(None)` finds the `default` directory or the base, and the
-    /// stylesheet URL stays `/css/main.css`.
+    /// `[site] theme`, split. With `None`, `get(None)` finds the `default`
+    /// directory or the base, and the stylesheet URL is `/css/main.css`.
     site_name: Option<String>,
     site_sub: Option<String>,
 }
@@ -257,7 +258,7 @@ impl Themes {
 
     /// The site default, split: `[site] theme` when there is one, else
     /// `None`, which `get` reads as the `default` directory and `css_of` as
-    /// `/css/main.css`, exactly as before this key existed.
+    /// `/css/main.css`.
     pub fn site_default(&self) -> (Option<&str>, Option<String>) {
         (self.site_name.as_deref(), self.site_sub.clone())
     }
@@ -300,14 +301,13 @@ impl Themes {
         self.map.keys().map(String::as_str)
     }
 
-    /// Every slot the tree may fill, over every theme that can RENDER,
+    /// Every slot the tree may fill, over every theme that can render,
     /// sorted and deduped.
     ///
-    /// The union is the point. Themes ship their own roots and may
-    /// place different identity slots, so a fill is dead only when NO theme
-    /// would read it, a site that switches between two themes keeps both
-    /// sets of words, and neither is a typo. The base theme joins the union
-    /// on exactly the condition `get` reaches it: there is no
+    /// Themes ship their own roots and may place different identity slots, so
+    /// a fill is dead only when no theme would read it: a site that switches
+    /// between two themes keeps both sets of words. The base theme joins the
+    /// union on the same condition `get` reaches it, that there is no
     /// `themes/default` for it to stand behind.
     pub fn identity_slots(&self) -> Vec<&'static str> {
         let base = (!self.map.contains_key("default")).then_some(&self.null);
@@ -322,8 +322,7 @@ impl Themes {
     }
 
     /// The tree's `.slots/` fills. Every theme scans the same tree at load,
-    /// so the null theme's copy IS the tree's, this is a reader for that
-    /// scan, not a second one.
+    /// so the null theme's copy is the tree's, and this reads that scan.
     pub fn fills(&self) -> &SlotFills {
         &self.null.fills
     }
@@ -344,9 +343,9 @@ impl Themes {
 }
 
 impl Theme {
-    /// The null theme as a value, which is the BASE theme, not an empty one.
-    /// A site with no `themes/` directory renders through the fragments the
-    /// engine carries, so "no theme" means plain, never broken.
+    /// The null theme as a value, which is the base theme. A site with no
+    /// `themes/` directory renders through the fragments the engine carries,
+    /// so "no theme" means plain.
     pub fn null(
         site_root: &Path,
         fields: &[(String, grackle_source::schema::FieldType)],
@@ -436,12 +435,11 @@ impl Theme {
                 .with_context(|| format!("parsing theme {what}"))?;
         }
         // The site's cluster overrides: each `.slots/chrome.html` is a binder
-        // fragment shadowing `chrome` for its subtree over EVERY theme, the
-        // tree overlay rung of the precedence law applied to a fragment-
-        // bearing slot, and the place a site author mints chrome of their own
-        // (literal markup may sit beside the engine holes). Positional like
-        // every other fill: each registers as a variant of the `chrome` kind,
-        // and `page` resolves the nearest one up the source path.
+        // fragment shadowing `chrome` for its subtree over every theme, and
+        // the place a site author writes chrome of their own (literal markup
+        // may sit beside the engine holes). Positional like every other fill:
+        // each registers as a variant of the `chrome` kind, and `page`
+        // resolves the nearest one up the source path.
         let fills = SlotFills::load(site_root, not)?;
         let mut chrome_overrides = std::collections::BTreeMap::new();
         for (i, (owner, file, src)) in fills.chrome_sources().into_iter().enumerate() {
@@ -486,8 +484,8 @@ impl Theme {
     }
 
     /// Validate one subtheme token against the manifest. A theme with no
-    /// `theme.toml` declares nothing and validates nothing, the pre-manifest
-    /// behavior, kept so undeclared themes keep loading.
+    /// `theme.toml` declares nothing and validates nothing, so undeclared
+    /// themes keep loading.
     fn check_token(&self, token: &str, theme_name: &str) -> Result<()> {
         if !self.manifest.declared || self.manifest.subthemes.contains_key(token) {
             return Ok(());
@@ -501,8 +499,8 @@ impl Theme {
     }
 
     /// The scheme chrome part's fill rule: the theme declares both schemes,
-    /// and no rung of the cascade forced one. A spec wearing a scheme token
-    /// has decided, so the offered control stands down.
+    /// and no rung of the cascade forced one. A spec carrying a scheme token
+    /// has already decided, so the control is not offered.
     pub fn scheme_choice_offered(&self, subtheme: Option<&str>) -> bool {
         self.manifest.covers_both_schemes()
             && !subtheme.is_some_and(|toks| {
@@ -517,26 +515,26 @@ impl Theme {
         self.identity.iter().map(|(n, _)| *n)
     }
 
-    /// The CSS this theme's `root.html` declared in its `<head>`,
-    /// empty for the body-only roots every theme in the repository writes.
+    /// The CSS this theme's `root.html` declared in its `<head>`, empty for
+    /// the body-only roots every theme in the repository writes.
     ///
     /// Its one reader is `shells::css::css_pass`, which compiles it into the
-    /// theme's sheet. **No page ever sees it**: the head fence exists so
-    /// that a theme's presentation can join the one CSS artifact, and a page
-    /// carrying an inline `<style>` as well as the stylesheet link would be
-    /// the second artifact the model says does not exist.
+    /// theme's sheet. No page ever sees it: the head fence exists so a
+    /// theme's presentation joins the one CSS artifact, and a page carrying
+    /// an inline `<style>` beside the stylesheet link would be a second one.
     pub fn head_style(&self) -> &str {
         &self.style
     }
 
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     /// Render one full page: `main` is the already-rendered layout kind;
-    /// `source_dir` anchors identity-slot resolution (rows deeper in the
-    /// tree can override the site's identity, nearest wins); `subtheme`
-    /// is the row's `theme:` colon suffix, if any.
+    /// `source_dir` anchors identity-slot resolution, where a row deeper in
+    /// the tree overrides the site's identity; `subtheme` is the row's
+    /// `theme:` colon suffix, if any.
+    ///
     /// `resolve_link` sees every markdown link in a fill, with the fill's
-    /// owner directory as its relative base, this is how one nav.md
-    /// with `view:` links serves every pairing member: resolution runs per page.
+    /// owner directory as its relative base. Resolution runs per page, so one
+    /// `nav.md` with `view:` links serves every pairing member.
     pub fn page(
         &self,
         head_html: String,
@@ -555,24 +553,24 @@ impl Theme {
     ) -> Result<String> {
         let mut m = PartMap::new("root");
         m.set("site_title", Part::Text(site_title.to_string()));
-        // Chrome parts: each fills iff its fact holds, at whichever level the
-        // resolved root reads it, a slot the root places directly wins, the
-        // `chrome` cluster takes the rest, and a root placing neither drops
-        // the part. Placement is the theme's option, presence is the fact's.
+        // Chrome parts: each fills when its fact holds, at whichever level
+        // the resolved root reads it. A slot the root places directly wins,
+        // the `chrome` cluster takes the rest, and a root placing neither
+        // drops the part.
         let root_slots: std::collections::BTreeSet<String> = self
             .fragments
             .slot_tags("root")
             .into_iter()
             .map(|(s, _)| s)
             .collect();
-        // The skip link is not a widget, no fact gates it, but its label
-        // is words, and words localize. Root-level only.
+        // No fact gates the skip link, but its label is words, and words
+        // localize. Root-level only.
         if !chrome.skip.is_empty() && root_slots.contains("skip") {
             m.set("skip", Part::Text(chrome.skip.clone()));
         }
         let mut cluster = PartMap::new("chrome");
         // The nearest positional override up the source path renders the
-        // cluster for this page, the fills' ascent, applied to a fragment.
+        // cluster for this page: the fills' ascent, applied to a fragment.
         let chrome_face = {
             let mut cur = source_dir;
             loop {
@@ -662,7 +660,7 @@ mod tests {
             split_spec("recipes:spicy"),
             ("recipes", Some("spicy".into()))
         );
-        // Multiple tokens space-join for [data-subtheme~="…"] matching.
+        // Multiple tokens space-join for [data-subtheme~="..."] matching.
         assert_eq!(
             split_spec("recipes:spicy:festive"),
             ("recipes", Some("spicy festive".into()))
@@ -767,13 +765,13 @@ mod tests {
         let thm = Theme::null(&crate::workspace_root(), &[], &no_tree_fills()).expect("base loads");
         let schemas = thm.schemas();
         for kind in schemas.kind_names() {
-            // `root` is filled by `Theme::page`, not by a kind renderer.
+            // `Theme::page` fills `root`, rather than a kind renderer.
             if kind == "root" {
                 continue;
             }
             // `relation.items` holds full rows; `row--neighbor` chops them.
             // Depth 0 leaves items unset so this test measures the relation
-            // fragment itself, not every row part the face declines.
+            // fragment itself rather than every row part the face declines.
             let depth = if kind == "relation" { 0 } else { 2 };
             let full = crate::parts::populate(schemas, kind, depth);
             let out = thm.fragments.render(&full);
@@ -781,7 +779,7 @@ mod tests {
             // part names, so a summary's exempt parts are exempt inside it too.
             if let Some(missing) = first_dropped(&full, &out, EXEMPT) {
                 panic!(
-                    "the base drops `{missing}` and does not say why — either \
+                    "the base drops `{missing}` and does not say why. Either \
                      place it, or add it to EXEMPT with a reason:\n{out}"
                 );
             }
@@ -790,15 +788,14 @@ mod tests {
 
     /// Every theme renders every kind, stamps it, and keeps its name.
     ///
-    /// Deliberately weaker than completeness, because completeness is false
-    /// for themes and should be: `terminal`'s summary drops tags on purpose,
-    /// `row--card` is a jacket and drops the prose. An arrangement selects.
+    /// Weaker than completeness on purpose, because completeness is false for
+    /// themes: `terminal`'s summary drops tags, and `row--card` drops the
+    /// prose. An arrangement selects.
     ///
-    /// What no arrangement may do is lose the thing the row is CALLED. A
-    /// fragment that renders to nothing, or renders a summary with no title
-    /// in it anywhere, content slot, or an `alt` attribute, which is how
-    /// `summary--figure` legitimately carries one, is broken in every theme
-    /// anyone would write, so it is worth failing the build over.
+    /// What no arrangement may do is lose the row's name. A fragment that
+    /// renders to nothing, or renders a summary with no title anywhere, in a
+    /// content slot or in an `alt` attribute, is broken in every theme anyone
+    /// would write.
     #[test]
     fn every_gallery_theme_keeps_a_rows_name() {
         let root = crate::workspace_root();
@@ -821,7 +818,7 @@ mod tests {
                     "theme {name} rendered kind `{kind}` as `{out}`"
                 );
                 // Whatever this kind calls its name: title, label, or the
-                // `n` a page number wears.
+                // `n` of a page number.
                 for part in ["title", "label", "name", "n"] {
                     if m.get(part).is_some() {
                         let expect = format!("text-{kind}-{part}");
@@ -838,11 +835,11 @@ mod tests {
 
     // ------------------------------------------------- identity slots
 
-    /// The identity set is derived from the declared part type, not from
-    /// a list of names. `axes` is `stream:axis`, the engine's own
-    /// language/theme switcher, so `.slots/axes.md` cannot land in a
-    /// slot the binder validated as a stream. `site_title` falls out the same
-    /// way (`text`), which leaves `main` as the one hand-written name.
+    /// The declared part type derives the identity set. `axes` is
+    /// `stream:axis`, the engine's own language/theme switcher, so
+    /// `.slots/axes.md` cannot land in a slot the binder validated as a
+    /// stream. `site_title` falls out the same way (`text`), which leaves
+    /// `main` as the one hand-written name.
     ///
     /// Delete the `ty != PartType::Html` test and this fails on `axes`, and
     /// the `locale-axis` fixture panics with the switcher's stream and a
@@ -857,8 +854,8 @@ mod tests {
             ["nav", "copyright"],
             "canonical order, from the schema"
         );
-        // Stated as the thing the base's root DOES place, so this test fails
-        // if someone reads the exclusion off a name list again.
+        // Stated as what the base's root does place, so this test fails if
+        // someone reads the exclusion off a name list again.
         let placed: Vec<String> = base
             .fragments
             .slot_tags("root")
@@ -871,17 +868,14 @@ mod tests {
         }
     }
 
-    /// The union, and why it is one: themes ship their own roots and
-    /// may place different identity slots, so a fill is dead only when NO
-    /// loaded theme would read it.
+    /// Themes ship their own roots and may place different identity slots, so
+    /// a fill is dead only when no loaded theme would read it.
     ///
-    /// Two claims in one tree. `nav` is placed by `other` alone and is live
-    /// anyway, that is the union. `copyright` is placed by neither, and is
-    /// dead **even though the base's root places it**, because a site with
-    /// a `themes/default` can never reach the base's root: the union takes
-    /// the base on exactly the condition `get` does. This is the case
-    /// `no_theme_root_drops_an_identity_slot` calls a live hazard, reported
-    /// rather than merely linted.
+    /// `other` alone places `nav`, and it is live anyway: that is the union.
+    /// Neither theme places `copyright`, so it is dead even though the base's
+    /// root places it, because a site with a `themes/default` can never reach
+    /// the base's root. The union takes the base on the same condition `get`
+    /// does.
     #[test]
     fn a_stem_one_loaded_theme_places_is_not_dead() {
         let dir = std::env::temp_dir().join("grackle-theme-union");
@@ -916,13 +910,11 @@ mod tests {
         assert!(w[1].contains("copyrite.md"), "{}", w[1]);
     }
 
-    /// Edge 2 of back-tested list, as a lint rather than a hope: a
-    /// theme that writes its own `root.html` takes over the root's slots
-    /// too, and dropping one puts a site file, its copyright, its nav,
-    /// silently dark (or, for `main`, the page itself). Seven gallery themes
-    /// ship their own root, so this is a live hazard rather than a
-    /// hypothetical one. Until `theme check` exists, the gallery is the
-    /// corpus and this is the check.
+    /// A theme that writes its own `root.html` takes over the root's slots
+    /// too, and dropping one silently loses a site file: its copyright, its
+    /// nav, or for `main` the page itself. Seven gallery themes ship their
+    /// own root, so this is a live hazard. Until `theme check` exists, the
+    /// gallery is the corpus and this is the check.
     #[test]
     fn no_theme_root_drops_an_identity_slot() {
         let base: std::collections::HashSet<String> = slots_of(
@@ -942,24 +934,24 @@ mod tests {
             let own = slots_of(&std::fs::read_to_string(&root).unwrap());
             let missing: Vec<&String> = base
                 .difference(&own)
-                // Capability slots are a theme's option: dropping one loses
-                // a widget, not the site's words, and the capability-without-
-                // slot warning is the guard there.
+                // Capability slots are a theme's option: dropping one loses a
+                // widget rather than the site's words, and the
+                // capability-without-slot warning guards that.
                 .filter(|s| !["search", "scheme", "feed"].contains(&s.as_str()))
                 .collect();
             assert!(
                 missing.is_empty(),
-                "{}: its root drops {missing:?} — every identity slot the \
-                 base's root places is a place the TREE fills, so dropping one \
-                 loses the site's own words with no error anywhere",
+                "{}: its root drops {missing:?}. Every identity slot the \
+                 base's root places is a place the tree fills, so dropping \
+                 one loses the site's own words with no error anywhere",
                 root.display()
             );
         }
     }
 
-    /// The `data-slot="…"` names a fragment places on its own holes (after
-    /// inline fragment defaults are extracted, nested child slots do not
-    /// count as the parent's).
+    /// The `data-slot` names a fragment places on its own holes. After inline
+    /// fragment defaults are extracted, nested child slots do not count as
+    /// the parent's.
     fn slots_of(src: &str) -> std::collections::HashSet<String> {
         let f = crate::assemble::Fragments::parse(vec![(
             "root".into(),
@@ -1142,7 +1134,7 @@ mod tests {
         assert_eq!(
             html.matches("data-search-js").count(),
             1,
-            "one search button, not two:\n{html}"
+            "exactly one search button:\n{html}"
         );
         assert!(
             html.find("data-search-js").unwrap() < html.find("data-slot=\"chrome\"").unwrap(),
@@ -1285,10 +1277,10 @@ mod tests {
         .expect("page renders")
     }
 
-    /// The token contract (themes/README.md): a theme may add names, but it
-    /// may not USE one that neither it nor the base defines. An undefined
-    /// custom property is not an error in CSS, it silently resolves to
-    /// nothing, so this is the only place a typo can be caught.
+    /// The token contract: a theme may add names, but it may not use one that
+    /// neither it nor the base defines. An undefined custom property is no
+    /// error in CSS, it silently resolves to nothing, so this is the only
+    /// place a typo can be caught.
     #[test]
     fn no_theme_uses_a_token_nothing_defines() {
         let base = super::base::partial("tokens").expect("base tokens");
@@ -1325,10 +1317,9 @@ mod tests {
         }
     }
 
-    /// The gallery's headline claim, as an assertion: `_tokens.scss` holds
-    /// every literal a theme owns, and nothing below it names a colour or a
-    /// length. Breaking this is how a theme stops being retunable by editing
-    /// one file, which is the whole reason to build a gallery this way.
+    /// `_tokens.scss` holds every literal a theme owns, and nothing below it
+    /// names a colour or a length. Break this and a theme stops being
+    /// retunable by editing one file.
     #[test]
     fn no_literals_outside_a_themes_token_file() {
         let colour = regex_lite_colour;
@@ -1345,7 +1336,7 @@ mod tests {
                     let code = line.split("//").next().unwrap_or("");
                     assert!(
                         !colour(code),
-                        "{}:{}: names a colour below the token file — `{}`",
+                        "{}:{}: names a colour below the token file: `{}`",
                         file.display(),
                         n + 1,
                         line.trim()
@@ -1355,9 +1346,9 @@ mod tests {
         }
     }
 
-    /// `#abc`, `#aabbcc`, `rgb(` or `hsl(` in a declaration. Deliberately not
-    /// a regex crate: this is the only pattern matching in the test suite and
-    /// it is cheaper to spell out than to take a dependency for.
+    /// `#abc`, `#aabbcc`, `rgb(` or `hsl(` in a declaration. Spelled out
+    /// rather than taking a regex dependency: this is the only pattern
+    /// matching in the test suite.
     fn regex_lite_colour(code: &str) -> bool {
         if code.contains("rgb(") || code.contains("hsl(") {
             return true;

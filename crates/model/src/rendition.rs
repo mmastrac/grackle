@@ -1,7 +1,7 @@
 //! Transform parameters for a rendition output.
 //!
 //! Address is `hash(input bytes + variant())`. Parameters live on the output,
-//! not the graph edge: every content edge into one rendition shares one ask.
+//! because every content edge into one rendition shares one ask.
 
 use serde::{Deserialize, Serialize};
 

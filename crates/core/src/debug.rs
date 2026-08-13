@@ -1,18 +1,18 @@
 //! The dev-server inspector's payload (`/__debug/site.json`).
 //!
-//! A purpose-built serialization, deliberately *not* `grackle export`. The
-//! export is the database as the database sees it; this is the database as a
-//! person diagnosing it needs to see it, which means two differences:
+//! A serialization for diagnosis, separate from `grackle export`. The export is
+//! the database as the database sees it. This is the database as a person
+//! diagnosing it needs to see it:
 //!
 //! 1. It carries what `export` skips. Route `members` and the row flags are
-//!    `#[serde(skip)]` there, and they are exactly what answers "what picks
-//!    this up" and "why is this missing".
-//! 2. Members are emitted as **URLs, not indices**. An index is only
-//!    meaningful next to the table it indexes; a URL joins to everything the
-//!    inspector already has, so the client needs no lookup tables and no
-//!    knowledge of which table a view ranges over.
+//!    `#[serde(skip)]` there, and they answer "what picks this up" and "why is
+//!    this missing".
+//! 2. Members are emitted as URLs. An index only means something next to the
+//!    table it indexes. A URL joins to everything the inspector already has, so
+//!    the client needs no lookup tables and no knowledge of which table a view
+//!    ranges over.
 //!
-//! Serve-only: nothing here is emitted into a build.
+//! Serve-only: a build emits nothing from here.
 
 use anyhow::Result;
 use serde::Serialize;
@@ -48,8 +48,8 @@ struct Stats {
     load_ms: f64,
 }
 
-/// One row of any table, flattened to what the inspector shows. `table`
-/// distinguishes them; absent fields are simply omitted per table.
+/// One row of any table, flattened to what the inspector shows. `table` names
+/// which one. Fields that a table has no value for are omitted.
 #[derive(Serialize)]
 struct Row {
     table: &'static str,
@@ -65,9 +65,9 @@ struct Row {
     shell: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     theme: Option<String>,
-    /// A tree row with no front matter is copied, not rendered.
+    /// False for a tree row with no front matter, which is copied verbatim.
     rendered: bool,
-    /// A claimed row has no route of its own, its landing owns the URL.
+    /// A claimed row has no route of its own. Its landing owns the URL.
     claimed: bool,
     /// Typed schema fields, stringified for display.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -97,8 +97,8 @@ struct Route {
 #[derive(Serialize)]
 struct View {
     name: String,
-    /// The view's `from`, the pool it ranges over. Named for the config
-    /// key, which is what a reader of the inspector has in front of them.
+    /// The view's `from`: the pool it ranges over. Named for the config key,
+    /// which is what a reader of the inspector has in front of them.
     #[serde(skip_serializing_if = "Option::is_none")]
     from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,17 +115,14 @@ struct View {
     paginate: Option<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     routes: Vec<String>,
-    /// How many routes this view materialized, the fan-out that makes 7
-    /// views responsible for most of the URL space.
     route_count: usize,
 }
 
 pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
-    // Post `rel` is collection-relative; pages are root-relative. The tree
-    // lens joins them into one filesystem, so re-root the posts, from the
-    // row's own absolute path, not from a collection's source, because
-    // several collections feed this table and only the path knows which one
-    // a row came from.
+    // Post `rel` is collection-relative and page `rel` is root-relative. The
+    // tree lens joins them into one filesystem, so re-root the posts from the
+    // row's own absolute path. Several collections feed this table, and only
+    // the path knows which one a row came from.
     let rel_to_root = |abs: &std::path::Path| {
         abs.strip_prefix(cfg.root())
             .unwrap_or(abs)
@@ -205,10 +202,10 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
         })
         .collect();
 
-    // A fold with no `from` ranges over ROUTES, not a table, so it
-    // carries no `members`, the render passes re-evaluate its filter. The
-    // set is real all the same, so evaluate it here rather than show an
-    // empty list and imply otherwise.
+    // A fold with no `from` ranges over routes rather than a table, so it
+    // carries no `members`: the render passes re-evaluate its filter. The set
+    // is real all the same, so evaluate it here. An empty list would read as
+    // "this fold has no members".
     let pool_members = |name: &str| -> Vec<String> {
         let Some(v) = cfg.views.get(name) else {
             return Vec::new();
@@ -225,8 +222,8 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
         db.routes.matching(&pred).map(|r| r.url.clone()).collect()
     };
 
-    // Members are keys into the one row store, so the base kind does
-    // not enter into resolving them.
+    // Members are keys into the one row store, so the base kind does not
+    // affect how they resolve.
     let member_urls = |r: &crate::model::Route| -> Vec<String> {
         let Some(view) = r.view.as_deref() else {
             return Vec::new();
@@ -344,9 +341,9 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     }
 }
 
-/// A typed field as one display string. The inspector shows values, not
-/// types, an int and a string that both read `4` are the same to the eye,
-/// and the schema is one click away when the difference matters.
+/// A typed field as one display string. The inspector shows values. An int and
+/// a string that both read `4` look the same here, and the schema is one click
+/// away when the difference matters.
 pub fn value_text(v: &crate::filter::Value) -> String {
     use crate::filter::Value as V;
     match v {
@@ -402,18 +399,17 @@ pub fn row_facts(r: &crate::model::Row) -> String {
 
 /// The join's two list fields, as `explain` prints them.
 ///
-/// A capped list rather than a count: on grack.com a post is carried by five
-/// or six listings and a fold's `inputs` is the whole site, so the useful
-/// shape is "the first few, and how many there are". Sorted at construction,
-/// so what a reader sees is stable across runs.
+/// A capped list rather than a count: on grack.com five or six listings carry
+/// one post and a fold's `inputs` is the whole site, so the useful shape is
+/// "the first few, and how many there are". Sorted at construction, so what a
+/// reader sees is stable across runs.
 pub fn join_list(name: &str, keys: &[crate::model::Key]) -> String {
     let lines: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
     capped_list(name, &lines)
 }
 
-/// `join_list`'s shape over already-rendered lines, what `pull` prints its
-/// edge list and its work order with. One formatter, because two
-/// surfaces that cap differently are two surfaces a reader has to learn.
+/// `join_list`'s shape over already-rendered lines, what `pull` prints its edge
+/// list and its work order with. One formatter, so both surfaces cap alike.
 pub fn capped_list(name: &str, lines: &[String]) -> String {
     const SHOWN: usize = 8;
     if lines.is_empty() {
@@ -429,26 +425,23 @@ pub fn capped_list(name: &str, lines: &[String]) -> String {
     out
 }
 
-/// The rest of `explain`'s row block: the cascade keys the engine reads off
-/// the row by name, then every other declared field.
+/// The rest of `explain`'s row block: the cascade keys the engine reads off the
+/// row by name, then every other declared field.
 ///
-/// **A cascade key is two things at once**, and that is the whole bug this
-/// closes. The base declares `theme`/`shell`/`slot` in its
-/// base `[schema]` so a marker's or a rule's value for one of them travels
-/// the same typed cascade as any other field, which makes each of them a
-/// named field on `Row` *and* a column in `Row.fields`. A surface that prints
-/// the named field and then dumps the columns prints it twice: `explain` did,
-/// for every row that resolved a `layout`.
+/// A cascade key is two things at once. The base declares `theme`, `shell` and
+/// `slot` in its base `[schema]`, so a marker's or a rule's value for one of
+/// them travels the same typed cascade as any other field. That makes each one
+/// a named field on `Row` and a column in `Row.fields`, so a surface printing
+/// the named field and then dumping the columns prints it twice.
 ///
-/// **The named line wins and the dump skips the name**, following the facts pass's
-/// resolution for `shell`, because only the named line can answer for a row
-/// that resolved nothing, the dump prints a field only where a value landed,
-/// so its silence is indistinguishable from "no such key". Hence `-` for an
-/// unresolved `theme` or `slot`.
+/// The named line wins and the dump skips the name, matching the facts pass's
+/// resolution for `shell`. Only the named line can answer for a row that
+/// resolved nothing: the dump prints a field only where a value landed, so its
+/// silence reads the same as "no such key". Hence `-` for an unresolved `theme`
+/// or `slot`.
 ///
-/// `shell` is printed one block up, by `row_facts`, beside `front_mattered`
-/// and the output URL, not because it belongs to a different family. The
-/// skip below covers the cascade list.
+/// `row_facts` prints `shell` one block up, beside `front_mattered` and the
+/// output URL. The skip below covers the cascade list.
 pub fn row_fields(r: &crate::model::Row) -> String {
     let slot = match r.fields.get("slot") {
         Some(grackle_db::Value::Str(s)) => s.as_str(),

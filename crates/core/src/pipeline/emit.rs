@@ -44,13 +44,11 @@ pub(crate) fn run(
             .map(|t| t.url.clone())
             .unwrap_or_else(|| preview::asset_url(&cfg.site.baseurl, src))
     };
-    // Chrome-part facts, computed once per build.
     let chrome_facts = preview::ChromeFacts::of(cfg, db);
     prepass::check_required_expands(metas, db)?;
-    // ---- row documents held in `bodies` -> theme fragments -> shell
-    //
-    // Body-held routes take the document path; tree pages re-read into
-    // `page_bodies` and render in the Page arm below.
+    // Row documents held in `bodies` -> theme fragments -> shell.
+    // Tree pages are re-read into `page_bodies` and render in the page arm
+    // below.
     let body_routes: Vec<&Route> = db
         .routes
         .iter()
@@ -64,13 +62,10 @@ pub(crate) fn run(
             let lang = cfg.pairing_member(p);
             let site = site.with_title(cfg.site_title(lang.as_str()));
             let mut head = render::head_for_post(p, &site, metas);
-            // The head describes the DOCUMENT, and a document's address is its
-            // canonical URL, `p.url`, which is exactly what the canonical axis
-            // member is published at (an alternate is templated, the canonical
-            // one is not). So an alternate's `rel="canonical"` and `og:url`
-            // name the canonical form rather than themselves, which is the
-            // whole difference between an alternative form and a duplicate
-            // page. For a row on no axis this is the route's own URL anyway.
+            // The head describes the document, whose address is its canonical
+            // URL, `p.url`. So an alternate's `rel="canonical"` and `og:url`
+            // name the canonical form rather than themselves. For a row on no
+            // axis this is the route's own URL anyway.
             head.meta = render::eval_metas(metas, p, &site, &head.title, &p.url);
             head.meta
                 .extend(prepass::head_fold_links(metas, &site, &head.title, db));
@@ -133,10 +128,7 @@ pub(crate) fn run(
         stats.posts += 1;
     }
 
-    // one walk of the route table for aggregates.
-    //
-    // Layouted non-landing routes go through the listing pass; `layout` /
-    // `variant` only pick the member face the theme must ship.
+    // One walk of the route table for aggregates.
     {
         let ctx = crate::passes::Ctx {
             metas,
@@ -159,15 +151,13 @@ pub(crate) fn run(
         crate::passes::run(&ctx, &crate::passes::all(), out_map, stats)?;
     }
 
-    // ---- landings: routes whose view claims a content row.
+    // Landings: routes whose view claims a content row.
     //
-    // The row is the whole body and owns the arrangement; `{% view <owner> %}`
-    // substitutes THIS route's slice, page 2 renders page 2's rows, /fr/ the
-    // French partition, built by base kind exactly as the bare passes build
-    // it, minus title and crumbs (those are the row's to place). The row
-    // keeps everything rows have: front matter, its rule-derived theme, its
-    // directory (slot fills resolve nearest-wins from there), suffix
-    // localization with default-locale fallback.
+    // The row is the whole body and owns the arrangement. `{% view <owner> %}`
+    // substitutes this route's slice: page 2 renders page 2's rows, /fr/ the
+    // French partition, minus title and crumbs, which are the row's to place.
+    // The row keeps front matter, its rule-derived theme, and its directory,
+    // from which slot fills resolve nearest-wins.
     let mut section_trees: HashMap<PathBuf, Vec<crate::outline::Node>> = HashMap::new();
     let picture_keys: std::collections::HashSet<&grackle_db::Key> =
         db.by_name.values().flatten().collect();
@@ -178,14 +168,11 @@ pub(crate) fn run(
         };
         // Per-route content (templated `content`, or a templated
         // `default_content` this route accepted) beats the view-level literal
-        // one, which is what lets one grouped view give each route its own
-        // words. A view with neither has nothing to embed.
+        // one, so one grouped view can give each route its own words. A view
+        // with neither has nothing to embed.
         let Some(content) = r.content.as_deref().or(v.content.as_deref()) else {
             continue;
         };
-        // (A `kind != View` guard stood here and was DELETED, not
-        // respelled: the `let Some(view)` four lines up already asked it,
-        // "is this a view route" is the `view` column being non-empty.)
         let loc_owned = cfg.pairing_member(r);
         let loc = loc_owned.as_str();
 
@@ -259,10 +246,10 @@ pub(crate) fn run(
             embed_html.push_str(&row_thm.fragments.render(&p));
         }
 
-        // Must-place: the claimed row owns the arrangement, a body
-        // that never places the owner's embed strands the view's rows.
-        // (A `default_content` claim only exists if the row already placed the
-        // embed, see `resolve_default_content`, so this stays exact.)
+        // The claimed row owns the arrangement, so a body that never places the
+        // owner's embed strands the view's rows. A `default_content` claim only
+        // exists if the row already placed the embed
+        // (`resolve_default_content`).
         let text =
             std::fs::read_to_string(src).with_context(|| format!("reading {}", src.display()))?;
         let (_, _, body) = split_front_matter(&text);
@@ -292,11 +279,9 @@ pub(crate) fn run(
             ..tags::Ctx::new(db, &cfg.site.baseurl, src.display().to_string())
         };
         let expanded = tags::expand(body, &cx)?;
-        // Body links resolve at the route's locale (the slot-fill precedent:
-        // prose follows its reader), from the row's dir. No route exemption
-        // is needed on this path, unlike the bare page path above: the embed
-        // is still a SENTINEL here, so engine-derived URLs are not in the
-        // document yet and everything the resolver meets is authored.
+        // Body links resolve at the route's locale, from the row's dir. This
+        // path needs no route exemption: the embed is still the sentinel here,
+        // so everything the resolver meets is authored.
         let dir = row.rel.parent().map(Path::to_path_buf).unwrap_or_default();
         let rel = row.rel.to_string_lossy().to_string();
         let resolve = |form: crate::links::Cite, href: &str| {
@@ -309,9 +294,8 @@ pub(crate) fn run(
         )?;
         let frag = frag.replace(SENTINEL, &embed_html);
 
-        // Title: the row's front matter beats the view's declaration
-        // (explicit beats derived, per row), the trail's inert tail
-        // follows it.
+        // The row's front matter title beats the view's declaration, and the
+        // trail's inert tail follows it.
         let (vtitle, mut trail) = crate::trails::listing_title_and_trail(cfg, db, view, v, r)?;
         let title = row.title.clone().unwrap_or(vtitle);
         if let Some(last) = trail.last_mut() {
@@ -320,9 +304,9 @@ pub(crate) fn run(
             }
         }
 
-        // The landing's locale switcher and any axis are the `axes` slot now,
-        // computed per route by `axes_part`, a landing per locale IS the
-        // translation set (a fallback landing is still the French landing).
+        // `axes_part` computes the landing's locale switcher and any axis per
+        // route: a landing per locale is the translation set, and a fallback
+        // landing is still the French landing.
         let pairing_keep = cfg
             .pairing_axis()
             .map(|(_, a)| (a.field.as_str(), a.canonical().unwrap_or("")));
@@ -390,20 +374,18 @@ pub(crate) fn run(
         stats.listings += 1;
     }
 
-    // ---- fold shells: atom, sitemap, registered scripts
+    // Fold shells: atom, sitemap, registered scripts.
     crate::shells::atom::emit(cfg, db, site, bodies, page_bodies, out_map, stats);
     crate::shells::sitemap::emit(cfg, db, site, out_map, stats);
     crate::shells::script::emit(cfg, db, site, bodies, page_bodies, root, out_map, stats)?;
 
-    // ---- tree: rendered pages + static passthrough + objects
+    // Tree: rendered pages, static passthrough, objects.
     //
-    // Section trees derive once per `.section` root and are re-shaped
-    // per page, the tree is shared with the landing pass, only `current`
-    // moves.
+    // Section trees derive once per `.section` root and are re-shaped per page.
+    // The tree is shared with the landing pass, and only `current` moves.
     //
-    // The dispatch is the rendering law's own output: a route naming a view
-    // was emitted above, a row that does not render is a byte copy, and a
-    // rendered row is a page.
+    // Dispatch: a route naming a view was emitted above, a row that does not
+    // render is a byte copy, and a rendered row is a page.
     for r in &db.routes {
         if r.view.is_some() {
             continue;
@@ -423,9 +405,8 @@ pub(crate) fn run(
         let Some(src) = &r.source else { continue };
         let title = row.and_then(|p| p.title.clone()).unwrap_or_default();
 
-        // Bodies were rendered in the prepass (so the link graph
-        // could scan them); scss and unknown-construct pages were
-        // recorded there too.
+        // Bodies render in the prepass so the link graph can scan them. scss
+        // and unknown-construct pages are recorded there too.
         let Some(pb) = page_bodies.get(&r.url) else {
             continue;
         };
@@ -442,7 +423,7 @@ pub(crate) fn run(
         let section = row
             .map(|p| section_parts(db, &mut section_trees, &p.rel, &r.url, pairing_keep, &own))
             .unwrap_or_default();
-        // The grafted rail's no-JS spy: correlation rules ride the body,
+        // The grafted rail's no-JS spy: correlation rules go in the body,
         // decoration stays in the theme behind var(--spy).
         let spy = crate::outline::target_rules(&own);
         let frag = match spy.is_empty() {
@@ -451,7 +432,7 @@ pub(crate) fn run(
         };
         let frag = &frag;
 
-        // Theme per row; axis theme beats the row's.
+        // Theme per row. An axis theme beats the row's.
         let (theme_name, subtheme) =
             preview::resolve_theme(themes, r, row.and_then(|p| p.theme.as_deref()));
         let row_thm = themes.get(theme_name)?;
@@ -459,7 +440,7 @@ pub(crate) fn run(
         let lang = row.map(|p| cfg.pairing_member(p)).unwrap_or_default();
         let lang = lang.as_str();
         let site = site.with_title(cfg.site_title(lang));
-        // Metas read the ROW when present; sourceless routes use the route.
+        // Metas read the row when present, sourceless routes the route.
         let mut head = match row {
             Some(p) => render::head_for(&title, &p.url, &site, metas, p),
             None => render::head_for(&title, &r.url, &site, metas, r),
@@ -469,15 +450,12 @@ pub(crate) fn run(
         if let Some(doc) = &pb.doc {
             head.injected = doc.heads.clone();
         }
-        // The output picks its map shell. `raw` is the
-        // transparent one, the body IS the output, so an imported
-        // document can carry front matter (title, tags, hidden)
-        // without being nested inside a second `<html>`.
-        // an axis member over `shell` is the md twin's shape, the
-        // same row serialized two ways, at two URLs. The member's value
-        // beats the row's own for the same reason a member's theme
-        // does: the member IS the alternative form.
-        //
+        // The output picks its shell. Under `raw` the body is the output, so an
+        // imported document can carry front matter (title, tags, hidden)
+        // without nesting inside a second `<html>`. An axis member over `shell`
+        // is the md twin: the same row serialized two ways, at two URLs. The
+        // member's value beats the row's own, because the member is the
+        // alternative form.
         let shell = preview::axis_field(r, "shell").or(row.and_then(|p| p.shell.as_deref()));
         if shell == Some("raw") {
             out_map.insert(r.url.clone(), frag.clone().into_bytes());

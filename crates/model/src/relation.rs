@@ -9,7 +9,7 @@ pub struct Relation {
     pub name: String,
     /// Candidate pool (set, collection, or derived name).
     pub pool: Pool,
-    /// Which `self` rows carry this relation; `None` means all.
+    /// Which `self` rows carry this relation. `None` means all of them.
     pub scope: Option<globset::GlobMatcher>,
     pub filter: filter::Filter,
     pub rank: Option<filter::Rank>,

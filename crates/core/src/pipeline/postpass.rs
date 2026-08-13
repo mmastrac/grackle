@@ -1,4 +1,4 @@
-//! Post-emit: citations, on-demand publish; orchestrates search + CSS shells.
+//! Post-emit: citations, on-demand publish, search and CSS shells.
 
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap};
@@ -9,10 +9,9 @@ use crate::markdown::Doc;
 use crate::model::{Route, SiteDb};
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
 
-/// Rung 0: minting an
-/// output is the graph event, so every seam that mints a route applies the
-/// profile's forced fields. The two minting seams here call this pair rather
-/// than each restating the law.
+/// The profile's forced fields, applied wherever a route is minted. Minting an
+/// output is the graph event, so both minting seams here call this pair rather
+/// than each restating it.
 fn forced_fields(db: &SiteDb) -> Vec<(String, grackle_db::filter::Value)> {
     db.forced_fields
         .iter()
@@ -28,19 +27,15 @@ fn apply_forced(route: &mut Route, forced: &[(String, grackle_db::filter::Value)
 
 /// The citation half of `Route.inputs`, added once the bytes exist.
 ///
-/// **Facts at planning; content at materialization**, and `inputs` is the one
-/// join field that straddles the line. `load::join_arrangement` filled every
-/// edge planning knows (the row a route renders, a landing's claimed body, a
-/// view's members, the rows behind a fold's selected routes); the rest of the
-/// row-level closure is *cited* rows, and a citation is a fact about finished
-/// output. An `{% image %}` expands to markup no body contains, so there is no
-/// earlier moment this could be honest.
+/// `load::join_arrangement` filled every edge planning knows: the row a route
+/// renders, a landing's claimed body, a view's members, the rows behind a
+/// fold's selected routes. The rest of the row-level closure is cited rows, and
+/// a citation is a fact about finished output, since `{% image %}` expands to
+/// markup no body contains.
 ///
-/// The same scanner on-demand publishing uses, and deliberately the unfenced
-/// one (`cited_urls`, not `cited_urls_cited`): a spliced arrangement's links
-/// are not citations for the backlink graph's purpose, but an image a listing
-/// arranged is still an input to the bytes. What fence keeps out of
-/// "linked from" it must not keep out of "what would a rebuild need".
+/// Reads the unfenced scan (`cited_urls`), the one on-demand publishing uses.
+/// A spliced arrangement's links do not count as citations for the backlink
+/// graph, but an image a listing arranged is still an input to the bytes.
 ///
 /// Cited URLs that name no row are skipped rather than recorded: an
 /// output->output edge is `route_members`, and an external link is not an edge
@@ -65,19 +60,16 @@ pub(crate) fn join_citations(db: &mut SiteDb, cited: &[(String, Vec<String>)]) {
     }
 }
 
-/// The inputs one cited URL names, the address resolution
-/// both halves of the citation seam read, so the pull and the join cannot
-/// disagree about what an address means.
+/// The inputs one cited URL names. Both halves of the citation seam read this,
+/// so the pull and the join cannot disagree about what an address means.
 ///
-/// Two slots, two indexes. `by_url` answers a CANONICAL address and answers it
-/// uniquely. `by_strong` answers a hash address and answers it with a LIST,
-/// because the address is a pure function of the bytes and inputs holding one
-/// byte string share it. All of them are edges: over-approximating here costs
-/// a rebuild an extra output to reconsider, while dropping one is the stale
-/// page the graph exists to prevent.
+/// `by_url` answers a canonical address uniquely. `by_strong` answers a hash
+/// address with a list, because the address is a pure function of the bytes and
+/// inputs holding one byte string share it. Over-approximating costs a rebuild
+/// one extra output to reconsider, while dropping an edge ships a stale page.
 ///
-/// A URL in neither is not an edge at all, an external link, or an output
-/// (whose edge is `route_members`).
+/// Returns an empty vec for a URL in neither index: an external link, or an
+/// output, whose edge is `route_members`.
 pub(crate) fn resolve_citation(db: &SiteDb, url: &str) -> Vec<grackle_db::Key> {
     if let Some(k) = db.by_url.get(url) {
         return vec![k.clone()];
@@ -88,14 +80,12 @@ pub(crate) fn resolve_citation(db: &SiteDb, url: &str) -> Vec<grackle_db::Key> {
 /// Every internal citation of every finished output, by the URL it was
 /// published at.
 ///
-/// Each document is scanned against its OWN url, because a citation is usually
-/// relative: `code/legacy/romtool/index.html` says `<img src="screen1.png">`,
-/// which records as how that content has always been organised. Binary
-/// entries fail the UTF-8 gate and cite nothing.
+/// Each document is scanned against its own URL, because a citation is usually
+/// relative: `code/legacy/romtool/index.html` says `<img src="screen1.png">`.
+/// Binary entries fail the UTF-8 gate and cite nothing.
 ///
-/// One scan, two consumers (on-demand publishing and the join's citation
-/// edges), the seam that keeps the join's closure from costing a second pass
-/// over the whole site.
+/// One scan serves both consumers, on-demand publishing and the join's
+/// citation edges, so the join's closure costs no second pass over the site.
 pub(crate) fn citation_map(out: &SiteOutput, site_url: &str) -> Vec<(String, Vec<String>)> {
     out.iter()
         .filter_map(|(u, b)| std::str::from_utf8(b).ok().map(|t| (u, t)))
@@ -107,7 +97,7 @@ pub(crate) fn citation_map(out: &SiteOutput, site_url: &str) -> Vec<(String, Vec
 }
 
 /// Remove the `{% view %}` fence comments from the finished output. Only
-/// touches the few pages that carry them; binary entries fail the UTF-8 gate
+/// touches the few pages that carry them. Binary entries fail the UTF-8 gate
 /// and are skipped.
 pub(crate) fn strip_view_markers(out: &mut SiteOutput) {
     for bytes in out.values_mut() {
@@ -124,36 +114,27 @@ pub(crate) fn strip_view_markers(out: &mut SiteOutput) {
     }
 }
 
-/// **Renditions as outputs**: the artifacts `thumbs_pass`
-/// published, entered into the outputs database with the edges and the
-/// parameters that say what they are.
+/// Enter the artifacts `thumbs_pass` published into the outputs database, with
+/// the edges and the parameters that say what they are.
 ///
-/// Two halves, and the pair is the whole model:
+/// A rendition is an output of its input: one `Route` per distinct address,
+/// carrying `inputs` (the rows whose bytes fed the transform) and `rendition`
+/// (the parameters it was made with). That pair is the reproduction recipe.
+/// The edge runs input -> output, because the transform reads the input's bytes
+/// rather than the original output's. See `graph.rs`.
 ///
-/// 1. **A rendition is an output of its input.** One `Route` per distinct
-///    address, carrying `inputs`, the rows whose bytes fed the transform,
-///    and `rendition`, the parameters it was made with. That pair is the
-///    reproduction recipe: read those bytes, run `thumbs::render` with those
-///    parameters, get these bytes back. The edge runs **input -> output**,
-///    because the transform reads the INPUT's bytes and never the original
-///    output's; see `graph.rs` for what that answers.
-/// 2. **The citing edge names it.** An output whose finished bytes embed a
-///    rendition address gains a FACTS edge to it (`route_members`), it read
-///    the rendition's *url*, which the hashing law makes knowable at planning,
-///    and not its content, plus the CONTENT edges to the rows behind it,
-///    because those bytes are what its address is a function of.
+/// An output whose finished bytes embed a rendition address gains a facts edge
+/// to it (`route_members`), since it read the rendition's URL, which planning
+/// already knows. It also gains content edges to the rows behind the rendition,
+/// whose bytes its address is a function of. Those content edges matter where
+/// an affordance shows a rendition and links nothing else: a listing with a
+/// hero picture cites only `/static/{hash}`, so without them editing that image
+/// would ship a stale listing.
 ///
-/// The second half's content edges are required where an affordance shows
-/// a rendition and links nothing else: a LISTING with a hero picture cites only
-/// `/static/{hash}`, so without this its `inputs` would lose the image and
-/// editing that image would ship a stale listing. `{% image %}` happens to link
-/// the original beside its thumbnail, which is why the same edge arrives twice
-/// on a post page and exactly once here.
-///
-/// Runs at build, like `materialize_referenced` and for the same reason: a
-/// rendition exists because a citation asked for it, and citations live in
-/// finished bytes. So the CLI's load-only surfaces (`explain`, `query pull`)
-/// do not see these outputs, which is what they already do for on-demand ones.
+/// Runs at build, like `materialize_referenced`: a rendition exists because a
+/// citation asked for it, and citations live in finished bytes. The CLI's
+/// load-only surfaces (`explain`, `query pull`) therefore do not see these
+/// outputs.
 pub(crate) fn join_renditions(
     db: &mut SiteDb,
     thumbs: &crate::thumbs::Renditions,
@@ -162,11 +143,11 @@ pub(crate) fn join_renditions(
     if thumbs.is_empty() {
         return;
     }
-    let forced = forced_fields(db); // see `forced_fields`
+    let forced = forced_fields(db);
 
-    // One output per address; its inputs are every source whose bytes landed
-    // there. The union is over ROWS, so a source no rule admitted contributes
-    // an artifact with no edge rather than a dangling key.
+    // One output per address, its inputs every source whose bytes landed there.
+    // The union is over rows, so a source no rule admitted contributes an
+    // artifact with no edge rather than a dangling key.
     let mut by_address: BTreeMap<String, (grackle_model::Rendition, Vec<grackle_db::Key>)> =
         BTreeMap::new();
     for (ask, t) in thumbs {
@@ -185,9 +166,8 @@ pub(crate) fn join_renditions(
             continue;
         }
         let mut route = Route {
-            // A rendition's canonical address IS its strong address: no rule
-            // minted it, the content store did (the embed policy's reading, one transform
-            // along).
+            // A rendition's canonical address is its strong address: the
+            // content store minted it rather than a rule.
             strong_url: Some(address.clone()),
             inputs: inputs.clone(),
             rendition: Some(*rendition),
@@ -198,8 +178,7 @@ pub(crate) fn join_renditions(
     }
 
     // The citing edges. A citation writes the baseurl-bearing URL while an
-    // output's key does not carry one, so both spellings are indexed, the
-    // same seam `Row.url` has, answered here rather than left.
+    // output's key carries none, so both spellings are indexed.
     let mut addr_of: HashMap<&str, &String> = HashMap::new();
     for t in thumbs.values() {
         addr_of.insert(t.address.as_str(), &t.address);
@@ -237,31 +216,25 @@ pub(crate) fn join_renditions(
     }
 }
 
-/// on-demand: publish a row because something referenced it.
+/// Publish a row on demand because something referenced it.
 ///
-/// Runs after the write pass, because the references live in FINISHED output.
-/// A body alone is not enough, `{% image %}` expands to
-/// `<a href='/assets/…'>` so an original is cited by markup that does not
-/// exist at load time, and the shell's favicons and stylesheet link are cited
-/// by chrome that no body contains.
+/// Runs after the write pass, because the references live in finished output.
+/// A body alone is not enough: `{% image %}` expands to `<a href='/assets/...'>`
+/// so markup that does not exist at load time cites the original, and the
+/// shell's chrome cites favicons and a stylesheet that no body contains.
 ///
-/// **A fixpoint, not a pass.** Materializing a static HTML file or a
-/// stylesheet can introduce references of its own. No iteration bound is
-/// needed: each round only ever adds rows from a finite set and a row
-/// materializes once, so the loop is monotone and terminates structurally.
-/// `cited` is the seed AND the output: the caller scanned every finished
+/// A fixpoint. Materializing a static HTML file or a stylesheet can introduce
+/// references of its own. Each round only ever adds rows from a finite set and
+/// a row materializes once, so the loop is monotone and needs no iteration
+/// bound. `cited` is both seed and output: the caller scanned every finished
 /// document once (`citation_map`), this pass reads that as its frontier and
-/// appends an entry for each file it materializes, and the join's
-/// `join_citations` then reads the whole of it. One scan of the output serves
-/// both consumers, which is what keeps the join's citation edges free.
+/// appends an entry for each file it materializes, and `join_citations` then
+/// reads the whole of it.
 ///
-/// **A pull along the graph's edges**. A citation is a URL and
-/// `db.by_url` is the inputs database's address index, so resolving one *is*
-/// walking a content edge to the input at its far end, and the test for "have
-/// I materialized this already" is the join's own `output` column rather than
-/// a private map of pending URLs. One index of one fact: `by_url` holds
-/// exactly the rows that carry a URL, and `output` is `None` for an
-/// on-demand row until this line sets it.
+/// A citation is a URL and `db.by_url` is the inputs database's address index,
+/// so resolving one walks a content edge to the input at its far end. The test
+/// for "have I materialized this already" is the join's own `output` column,
+/// which is `None` for an on-demand row until this pass sets it.
 pub(crate) fn materialize_referenced(
     db: &mut SiteDb,
     out_map: &mut SiteOutput,
@@ -269,15 +242,15 @@ pub(crate) fn materialize_referenced(
     cited: &mut Vec<(String, Vec<String>)>,
 ) -> Result<usize> {
     // Nothing to pull: no input publishes lazily, so no edge this pass walks
-    // can end at an unminted output. Two shapes qualify, an `on_demand` row,
-    // whose rule deferred its route, and an embed-addressed row,
-    // which has no route to defer and publishes at its strong address.
+    // can end at an unminted output. Two shapes qualify: an `on_demand` row,
+    // whose rule deferred its route, and an embed-addressed row, which has no
+    // route to defer and publishes at its strong address.
     if !db.rows.iter().any(|p| {
         p.output.is_none() && (p.strong_url.is_some() || (p.on_demand && !p.url.is_empty()))
     }) {
         return Ok(0);
     }
-    let forced = forced_fields(db); // see `forced_fields`
+    let forced = forced_fields(db);
 
     let mut frontier: Vec<String> = cited.iter().flat_map(|(_, c)| c.iter().cloned()).collect();
 
@@ -285,16 +258,6 @@ pub(crate) fn materialize_referenced(
     while !frontier.is_empty() {
         let mut next: Vec<String> = Vec::new();
         for url in std::mem::take(&mut frontier) {
-            // The edge's far end: which INPUT does this citation name?
-            //
-            // TWO address indexes, because an output has two address slots
-            // `by_url` holds CANONICAL row URLs only, so a
-            // `/static/{hash}` citation resolves to nothing there, and review
-            // I-D named exactly that as the hole: the pull would never publish
-            // the bytes, and `join_citations` below would silently drop the
-            // asset edge out of the embedding page's `inputs`. `by_strong` is
-            // the other half, and it is a MULTI index because identical bytes
-            // legitimately share one address.
             for key in resolve_citation(db, &url) {
                 let Some(row) = db.rows.get(&key) else {
                     continue;
@@ -311,11 +274,10 @@ pub(crate) fn materialize_referenced(
                     None if row.on_demand => row.url.clone(),
                     None => continue, // lands eagerly, or never
                 };
-                // The twin: another input with the same bytes already
-                // published at this address, so there is one artifact and this
-                // row is its second input. Not a collision, dedupe, which is
-                // what a content address is for, so the edge joins the
-                // existing output instead of minting a second one over it.
+                // Another input with the same bytes already published at this
+                // address, so there is one artifact and this row is its second
+                // input. The edge joins the existing output rather than minting
+                // a second one over it.
                 let at_key = grackle_db::Key::new(&at);
                 if let Some(existing) = db.routes.get_mut(&at_key) {
                     existing.inputs.push(key.clone());
@@ -354,15 +316,11 @@ pub(crate) fn materialize_referenced(
                     inputs: vec![key.clone()],
                     ..Route::new(at.clone())
                 };
-                apply_forced(&mut route, &forced); // see `forced_fields`
-                                                   // The pull model made literal: a lazily-published
-                                                   // row's `output` is `None` for the whole of the build's
-                                                   // queryable life and becomes `Some` exactly here, the moment
-                                                   // a reference materialized it. "Bare `output` is truthy iff
-                                                   // the row lands anywhere" is then true at every instant rather
-                                                   // than true of a plan; what it costs is that a filter, which
-                                                   // runs upstream of this pass, always sees the unreferenced
-                                                   // answer.
+                apply_forced(&mut route, &forced);
+                // A lazily-published row's `output` is `None` for the whole of
+                // the build's queryable life and becomes `Some` here, the
+                // moment a reference materialized it. A filter runs upstream of
+                // this pass, so it always sees the unreferenced answer.
                 if let Some(row) = db.rows.get_mut(&key) {
                     row.output = Some(route.id.clone());
                 }
@@ -376,26 +334,20 @@ pub(crate) fn materialize_referenced(
     Ok(made)
 }
 
-/// Internal URLs a document cites, via `href`, `src` or CSS `url(...)`,
-/// resolved against the URL the document was published at.
+/// Internal URLs a document cites, excluding a listing's spliced `{% view %}`
+/// arrangement, resolved against the URL the document was published at.
 ///
-/// One scanner for both consumers, the backlink graph and on-demand
-/// publishing, because they ask the same question. Relative citations are
-/// the common case.
-/// Citations only, the forward links a human wrote, excluding a listing's
-/// spliced `{% view %}` arrangement. The two relation
-/// consumers (backlinks and `links_to`) read this; on-demand publishing reads
-/// `cited_urls` directly, because an image referenced only by an arrangement
-/// still has to be published.
+/// The relation consumers (backlinks and `links_to`) read this. On-demand
+/// publishing reads `cited_urls` directly, because an image referenced only by
+/// an arrangement still has to be published.
 pub(crate) fn cited_urls_cited(text: &str, base_url: &str, site_url: &str) -> Vec<String> {
     cited_urls(&strip_spliced_views(text), base_url, site_url)
 }
 
 /// Blank out the innards of every spliced `{% view %}` region so a listing's
-/// arrangement links do not read as citations
-/// The splice is fenced by HTML comment markers the view splicer
-/// emits; everything between a matched pair is replaced by spaces (offsets
-/// preserved, so nothing else shifts).
+/// arrangement links do not read as citations. The view splicer emits HTML
+/// comment markers around each region, and everything between a matched pair
+/// becomes spaces, so offsets are preserved.
 pub(crate) fn strip_spliced_views(text: &str) -> String {
     const OPEN: &str = "<!--grackle:view-->";
     const CLOSE: &str = "<!--/grackle:view-->";
@@ -427,6 +379,8 @@ pub(crate) fn strip_spliced_views(text: &str) -> String {
     out
 }
 
+/// Internal URLs a document cites, via `href`, `src` or CSS `url(...)`,
+/// resolved against the URL the document was published at.
 pub(crate) fn cited_urls(text: &str, base_url: &str, site_url: &str) -> Vec<String> {
     let dir = match base_url.rfind('/') {
         Some(i) => &base_url[..=i],
@@ -436,7 +390,7 @@ pub(crate) fn cited_urls(text: &str, base_url: &str, site_url: &str) -> Vec<Stri
     let mut push = |u: &str| {
         let u = u.split('#').next().unwrap_or(u);
         let u = u.split('?').next().unwrap_or(u);
-        // Our own absolute form is internal; anyone else's is not.
+        // Our own absolute form is internal. Anyone else's is external.
         let u = u.strip_prefix(site_url).unwrap_or(u);
         if u.is_empty() || u.starts_with("//") || u.contains("://") || u.starts_with("data:") {
             return;
@@ -488,7 +442,6 @@ pub(crate) fn cited_urls(text: &str, base_url: &str, site_url: &str) -> Vec<Stri
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Search index and CSS compilation.
 /// Compile every theme's stylesheet and resolve the URL each is linked at, per
 /// `[assets] addressing`. Runs ahead of `emit`: in `hashed` mode a sheet's URL
 /// is a function of its compiled bytes, so the pages that link it must render
@@ -563,10 +516,9 @@ pub(crate) fn citations(
 mod cited_url_tests {
     use super::{cited_urls, cited_urls_cited};
 
-    /// Problem 2: an arrangement's links are not citations. The two
-    /// clients of one scanner diverge, the backlink/relations view skips a
-    /// spliced `{% view %}` region, on-demand publishing keeps it, so an image
-    /// only an arrangement references still gets published.
+    /// An arrangement's links are not citations. The backlink view skips a
+    /// spliced `{% view %}` region while on-demand publishing keeps it, so an
+    /// image only an arrangement references still gets published.
     #[test]
     fn a_spliced_view_is_not_a_citation_but_still_publishes() {
         let html = r#"<a href="/blog/real/">real</a>
@@ -583,10 +535,8 @@ mod cited_url_tests {
         assert!(all.contains(&"/hero.png".to_string()), "{all:?}");
     }
 
-    /// The bug this exists to stop, made twice in one session: a scanner that
-    /// only accepts root-relative hrefs misses most of a corpus organised as
-    /// page bundles. Measured when it happened: 572 of 838 assets went
-    /// unpublished, and the URL-parity check is what caught it.
+    /// A scanner that only accepts root-relative hrefs misses most of a corpus
+    /// organised as page bundles: 572 of 838 assets went unpublished.
     #[test]
     fn a_relative_citation_resolves_against_the_citing_url() {
         let refs = cited_urls(
@@ -604,8 +554,8 @@ mod cited_url_tests {
         );
     }
 
-    /// Our own absolute form is internal, anyone else's is not, and a
-    /// fragment or query is not part of the target.
+    /// Our own absolute form is internal, anyone else's is external, and a
+    /// fragment or query is dropped from the target.
     #[test]
     fn site_absolute_is_internal_and_foreign_absolute_is_not() {
         let mut got = cited_urls(

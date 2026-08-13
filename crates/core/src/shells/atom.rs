@@ -54,7 +54,7 @@ fn cdata_escape(s: &str) -> String {
 
 /// The Atom feed. `updated` is the build timestamp already in xmlschema form;
 /// entries are `(post, rendered_body)`, newest first. `self_path` is the feed
-/// route's own URL
+/// route's own URL.
 pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]) -> String {
     let mut s = String::with_capacity(64 * 1024);
     s.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
@@ -70,9 +70,9 @@ pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]
         site.absolute(self_path)
     );
     let _ = writeln!(s, "\t<link href=\"{u}/\"/>", u = site.base());
-    // Icon and logo take the site icon absolutely. Empty means absent,
-    // same rule as the head. The icon is a *published* URL, baseurl
-    // already on it, so the bare origin is the right prefix here.
+    // Icon and logo take the site icon absolutely. Empty means absent, the
+    // same rule as the head. The icon is a published URL with baseurl already
+    // on it, so the bare origin is the right prefix here.
     if !site.icon.is_empty() {
         let _ = writeln!(s, "\t<icon>{u}{i}</icon>", u = site.url, i = site.icon);
         let _ = writeln!(s, "\t<logo>{u}{i}</logo>", u = site.url, i = site.icon);
@@ -116,10 +116,9 @@ pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]
 
 /// Emit every `shell = "atom"` fold into `out_map`.
 ///
-/// A serialization, not a themed page, it bypasses themes entirely
-/// The route already
-/// carries its members (newest-first); we render each body and apply the
-/// feed's content transforms.
+/// A serialization that bypasses themes. The route already carries its
+/// members, newest first; this renders each body and applies the feed's
+/// content transforms.
 pub(crate) fn emit(
     cfg: &Config,
     db: &SiteDb,
@@ -134,7 +133,6 @@ pub(crate) fn emit(
         let Some(v) = cfg.views.get(view) else {
             continue;
         };
-        // Declared, not inferred from a template filename.
         if v.shell.as_deref() != Some("atom") {
             continue;
         }
@@ -154,9 +152,8 @@ pub(crate) fn emit(
             })
             .collect();
         // The feed's <updated> is the newest entry it carries, a pure function
-        // of the posts. A feed with no dated entry falls back to build time so
-        // the required element stays valid. Posts are dated, so a real feed
-        // never does.
+        // of the posts. A feed with no dated entry falls back to build time,
+        // so the required element stays valid.
         let updated = super::modified::latest(entries.iter().map(|(p, _)| *p))
             .map(render::xmlschema)
             .unwrap_or_else(build_time);

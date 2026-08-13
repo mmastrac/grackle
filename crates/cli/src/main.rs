@@ -136,8 +136,8 @@ fn main() -> Result<()> {
         .profile
         .clone()
         .or_else(|| matches!(cli.cmd, Cmd::Serve { .. }).then(|| "dev".to_string()));
-    // Before the load, deliberately: `--effective` answers about a config the
-    // engine has rejected, which is when it is most wanted.
+    // Runs before the load: `--effective` must answer for a config the engine
+    // rejects.
     if let Cmd::Config { .. } = cli.cmd {
         print!(
             "{}",
@@ -199,8 +199,8 @@ fn main() -> Result<()> {
             exempt,
         } => {
             let mut prefixes = exempt;
-            // our own derived output is exempt by construction. The
-            // prefix is thumbs.rs's constant.
+            // Our own derived output is exempt. The prefix is thumbs.rs's
+            // constant.
             prefixes.push("/static/".to_string());
             let (out_map, _) = build::render_site(&cfg, &mut db)?;
             let ours = urls::parity_set(out_map.keys().cloned(), &prefixes);
@@ -227,15 +227,15 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// A node in the route trie.
 #[derive(Default)]
 struct Node {
     kids: BTreeMap<String, Node>,
     /// Set when a route terminates here: the view that minted it (if any)
     /// and its member count.
     leaf: Option<(Option<String>, Option<usize>)>,
-    /// The route ends in `/`, it is served as a directory. Tracked separately
-    /// because a childless node would otherwise render without its slash.
+    /// The route ends in `/`, so it is served as a directory. Tracked
+    /// separately because a childless node would otherwise render without
+    /// its slash.
     dir_url: bool,
 }
 
@@ -252,9 +252,9 @@ fn count(n: &Node) -> usize {
     n.leaf.is_some() as usize + n.kids.values().map(count).sum::<usize>()
 }
 
-/// The `[view …]` annotation `grackle routes` hangs off a trie node. Row
-/// routes carry none: the URL and its source say what an output is; a route
-/// has no kind to print.
+/// The `[view ...]` annotation `grackle routes` hangs off a trie node.
+/// Returns `None` for a row route, whose URL and source already say what the
+/// output is.
 fn tag(view: &Option<String>, rows: Option<usize>) -> Option<String> {
     let v = view.as_deref()?;
     Some(match rows {
@@ -318,7 +318,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             let shared: Vec<_> = db.by_slug.iter().filter(|(_, v)| v.len() > 1).collect();
             println!("rows            {}", db.rows.len());
             println!("  dated         {}", dated);
-            // One line per declared bool/list the site actually uses.
+            // One line per declared bool/list field the site uses.
             for (name, ty) in &db.declared {
                 let n = match ty {
                     filter::Type::Bool => db.rows.iter().filter(|r| r.flag(name)).count(),
@@ -363,10 +363,9 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                 "markers         {}  files found ({:.1}ms scan)",
                 db.stats.markers, db.stats.markers_ms
             );
-            // Beside the marker census and for its reason: a
-            // declaration family whose whole effect lands on other files
-            // leaves no trace in a build's file list, so the count is the only
-            // way to ask "is this mechanism in use here".
+            // A sidecar's whole effect lands on another file, so it leaves no
+            // trace in a build's file list. This count is the only way to see
+            // whether the mechanism is in use here.
             println!(
                 "sidecars        {}  files found (on the declaration walk)",
                 db.stats.sidecars
@@ -426,8 +425,8 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             }
         }
         Query::Search { query, limit } => {
-            // The CLI runs no render pass, so the raw markdown stands in for
-            // the rendered body, a smoke query over the same projection.
+            // The CLI runs no render pass, so raw markdown stands in for the
+            // rendered body.
             let docs =
                 build::search_docs(cfg, db, |p| store::read_body(&p.path).unwrap_or_default());
             let (index, _) = grackle_search_core::build_index(&docs);
@@ -440,9 +439,9 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
         }
         Query::Similar { url, limit } => {
             let loaded = embed::fresh(db, cfg, &cfg.root().join("_cache/embeddings"))?;
-            // The raw embedding order (no recency shaping), the diagnostic
-            // that shows what `embedding_similarity` sees before a relation's
-            // `where`/`rank` narrows it.
+            // Raw embedding order with no recency shaping: what
+            // `embedding_similarity` sees before a relation's `where`/`rank`
+            // narrows it.
             let policy = embed::RankPolicy {
                 limit,
                 ..Default::default()
@@ -549,10 +548,9 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                 };
                 println!("newer       {}", url_of(newer));
                 println!("older       {}", url_of(older));
-                // The other two input-side join fields. `alternates` is
-                // this row's other forms; `viewed_by` is the
-                // outputs that ARRANGE it, which is why a citation of this
-                // row appears in neither (that is `linked_from`).
+                // The other two input-side join fields. `alternates` is this
+                // row's other forms, `viewed_by` the outputs that arrange it.
+                // A citation of this row shows up under `linked_from`.
                 print!("{}", debug::join_list("alternates", &r.alternates));
                 print!("{}", debug::join_list("viewed_by", &r.viewed_by));
                 return Ok(());
@@ -573,18 +571,15 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             if let Some(k) = &r.key {
                 println!("key         {k}");
             }
-            // The join, from the output side. This branch answers
-            // for the routes NO row claims, a listing, an archive, a fold,
-            // which is exactly where "what fed this" has no other answer.
-            // Planning edges only: the citation half is added by the render
-            // pass, and `explain` runs none.
+            // The join from the output side, for routes no row claims: a
+            // listing, an archive, a fold. Planning edges only, since the
+            // render pass adds the citation half and `explain` runs none.
             print!("{}", debug::join_list("inputs", &r.inputs));
         }
-        // The graph, from the standpoint of one output. `explain`
-        // answers "what is this"; this answers "what does it stand on, and in
-        // what order would a pull do the work". Planning edges only, for
-        // `explain`'s reason, the citation half is added by the render pass,
-        // and the CLI runs none.
+        // The graph from the standpoint of one output. `explain` answers what
+        // an output is. This answers what it stands on and in what order a
+        // pull would do the work. Planning edges only, since the render pass
+        // adds the citation half and the CLI runs none.
         Query::Pull { url } => {
             let Some(r) = db.routes.iter().find(|r| r.url == url) else {
                 anyhow::bail!("no output at {url} — `grackle query urls` lists them");

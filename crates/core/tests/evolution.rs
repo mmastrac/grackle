@@ -1,16 +1,14 @@
-//! Evolution map: trace one site through a sequence of edits, asserting the
-//! DELTA each makes to the built output, which URLs appear, change, or vanish,
-//! or that the build errors. A behaviour test that pins what a change *does*,
-//! not the exact bytes or internal shape, so it survives an internal redesign
-//! the byte oracle would flag as churn. Each step's expected delta is also the
-//! blast radius of that edit, and the chain reads top-to-bottom as a spec.
+//! Trace one site through a sequence of edits, asserting the delta each makes
+//! to the built output: which URLs appear, change or vanish, or that the build
+//! errors. Each step pins what a change does rather than the exact bytes, so an
+//! internal redesign does not churn the expectations. The chain reads
+//! top-to-bottom as a spec.
 //!
-//! Deltas are asserted EXACTLY, because the surprising entries are the point:
-//! step 2 of `posts_evolution` re-renders an *existing* post (prev/next nav
-//! couples neighbours), and step 3 proves a page touches nothing in the blog.
-//! When a real behaviour change moves a step's delta, re-record it with
-//! [`Evo::observe`] (prints the delta instead of asserting) and update the
-//! `step`, the map is meant to be edited, not treated as a frozen golden.
+//! Deltas are asserted exactly, because the surprising entries are the point.
+//! Step 2 of `posts_evolution` re-renders an existing post, since prev/next
+//! navigation couples neighbours. When a behaviour change moves a step's delta,
+//! re-record it with [`Evo::observe`], which prints the delta instead of
+//! asserting it, then update the `step`.
 
 mod support;
 
@@ -58,12 +56,11 @@ struct Want {
     added: Vec<&'static str>,
     removed: Vec<&'static str>,
     modified: Vec<&'static str>,
-    /// Content-addressed additions: pin the count and `/static/*.css` shape,
-    /// not the hash-derived names, which change with the bytes.
+    /// Content-addressed additions: pin the count and the `/static/*.css`
+    /// shape, since the names are hash-derived and change with the bytes.
     added_static: Option<usize>,
 }
 
-/// The empty delta, a build that changed nothing.
 fn nothing() -> Want {
     Want::default()
 }
@@ -113,7 +110,6 @@ impl Evo {
         Evo { dir, prev, n: 0 }
     }
 
-    /// Apply an edit, rebuild, and assert the delta it made to the output.
     fn step(&mut self, label: &str, edit: impl FnOnce(&Path), want: Want) {
         self.n += 1;
         edit(&self.dir);
@@ -149,9 +145,8 @@ impl Evo {
         self.prev = out;
     }
 
-    /// Apply an edit to a COPY of the current site, assert the build fails with
-    /// `needle`, and discard the copy, the main chain is left untouched. For
-    /// the "poke here and you get an error" arm of the map.
+    /// Apply an edit to a copy of the current site, assert the build fails with
+    /// `needle`, and discard the copy. The main chain is left untouched.
     fn probe_error(&self, label: &str, edit: impl FnOnce(&Path), needle: &str) {
         let probe = self.dir.with_extension("probe");
         copy_tree(&self.dir, &probe);
@@ -167,8 +162,8 @@ impl Evo {
         let _ = std::fs::remove_dir_all(&probe);
     }
 
-    /// DEV recorder: apply an edit and print its delta without asserting. Use
-    /// it to re-record a step whose behaviour legitimately changed.
+    /// Apply an edit and print its delta without asserting, to re-record a step
+    /// whose behaviour changed.
     #[allow(dead_code)]
     fn observe(&mut self, label: &str, edit: impl FnOnce(&Path)) {
         self.n += 1;
@@ -216,16 +211,13 @@ fn copy_tree(src: &Path, dst: &Path) {
 
 // ---- chains -----------------------------------------------------------------
 
-/// From an empty config, watch the blog machinery light up, and watch what
-/// each addition does NOT touch.
+/// From an empty config, add a post, a second post, then a page.
 #[test]
 fn posts_evolution() {
-    // Empty config over an empty tree: the base's blog routes stand down with
-    // nothing to show, so only the sitemap exists.
+    // Empty config over an empty tree: the base's blog routes have nothing to
+    // show, so only the sitemap exists.
     let mut ev = Evo::seed("posts", &[("grackle.toml", "")]);
 
-    // The first post lights up the homepage listing, the feed, and the blog
-    // index all at once; the sitemap gains its URL.
     ev.step(
         "add the first post",
         write("_posts/2026-01-01-hello.md", post("Hello")),
@@ -234,9 +226,8 @@ fn posts_evolution() {
             .edit(&["/sitemap.xml"]),
     );
 
-    // A second post adds its own page, and re-renders the first post, because
-    // prev/next navigation couples adjacent posts. The listings and feed
-    // refresh too. This coupling is the kind of thing the map exists to show.
+    // The second post re-renders the first, because prev/next navigation
+    // couples adjacent posts.
     ev.step(
         "add a second post",
         write("_posts/2026-02-01-world.md", post("World")),
@@ -249,16 +240,14 @@ fn posts_evolution() {
         ]),
     );
 
-    // A page is isolated: it touches nothing in the blog machinery, not the
-    // homepage, not the feed, not the other posts, only itself and the sitemap.
+    // A page touches only itself and the sitemap.
     ev.step(
         "add a page",
         write("about.md", post("About")),
         nothing().add(&["/about/"]).edit(&["/sitemap.xml"]),
     );
 
-    // Poke: a post that links a route nothing serves fails the build (strict
-    // links), rather than shipping a 404. Checked on a copy; the chain stands.
+    // Strict links: a post linking a route nothing serves fails the build.
     ev.probe_error(
         "a broken internal link fails the build",
         write(
@@ -271,9 +260,8 @@ fn posts_evolution() {
 
 const A_POST: &str = "---\ntitle: P\n---\n\nA body.\n";
 
-/// The blast radius, made testable: switching `[assets] addressing` to
-/// `hashed` moves the stylesheet under `/static` and rewrites the `<link>` in
-/// every page that carries it. The delta IS the blast radius.
+/// Switching `[assets] addressing` to `hashed` moves the stylesheet under
+/// `/static` and rewrites the `<link>` in every page that carries it.
 #[test]
 fn assets_evolution() {
     let mut ev = Evo::seed(
@@ -284,10 +272,8 @@ fn assets_evolution() {
             ("_posts/2026-02-01-world.md", A_POST),
         ],
     );
-    // The stylesheet moves under /static, and every page that links it is
-    // rewritten, but NOT the feed or sitemap, which carry no `<link>`. The
-    // modified set is exactly "pages with the stylesheet": the firebreak, seen.
-    // The added /static/{hash}.css name is content-derived, so pin its shape.
+    // The feed and sitemap carry no `<link>`, so they stay out of the modified
+    // set.
     ev.step(
         "addressing = hashed",
         write("grackle.toml", "[assets]\naddressing = \"hashed\"\n"),
@@ -302,8 +288,7 @@ fn assets_evolution() {
 
 const TOKENS: &str = ":root { --accent: hotpink; }\n";
 
-/// Themes: add one, opt a single post in, switch the site default. Each step
-/// shows exactly which pages a theme decision touches, and which it doesn't.
+/// Themes: add one, opt a single post in, then switch the site default.
 #[test]
 fn themes_evolution() {
     let mut ev = Evo::seed(
@@ -315,15 +300,14 @@ fn themes_evolution() {
         ],
     );
 
-    // A theme's stylesheet is emitted the moment the theme exists, before any
-    // page links it. Adding `dark` ships /css/dark.css and touches nothing else.
+    // A theme's stylesheet is emitted as soon as the theme exists, before any
+    // page links it.
     ev.step(
         "add a theme 'dark'",
         write("themes/dark/_tokens.scss", TOKENS),
         nothing().add(&["/css/dark.css"]),
     );
 
-    // A per-post theme is isolated: only that page's <link> swaps to dark.
     ev.step(
         "one post opts into dark",
         write(
@@ -333,16 +317,14 @@ fn themes_evolution() {
         nothing().edit(&["/blog/2026/01/01/hello/"]),
     );
 
-    // Switching the site default re-renders every page STILL on the default,
-    // homepage, blog index, the second post, but NOT hello, which already
-    // opted into dark. The delta is exactly "the pages that hadn't overridden".
+    // Switching the site default re-renders every page still on the default.
+    // hello already opted into dark, so it stays put.
     ev.step(
         "site-wide theme = dark",
         write("grackle.toml", "[site]\ntheme = \"dark\"\n"),
         nothing().edit(&["/", "/blog/", "/blog/2026/02/01/world/"]),
     );
 
-    // Poke: a post naming a theme that does not exist fails the build.
     ev.probe_error(
         "an unknown post theme fails the build",
         write(
@@ -362,9 +344,8 @@ fn append(rel: &'static str, text: &'static str) -> impl FnOnce(&Path) {
     }
 }
 
-/// Config knobs, poked one at a time: a computed field no theme part consumes,
-/// a per-post fact that propagates to every reference, a global head tag, and
-/// a filter over a name that does not exist.
+/// Config knobs, one at a time: a computed field, a per-post fact, a global
+/// head tag, and a filter over an undeclared field.
 #[test]
 fn config_evolution() {
     let mut ev = Evo::seed(
@@ -376,9 +357,8 @@ fn config_evolution() {
         ],
     );
 
-    // A computed [schema.fields] column with no theme part to render it is a
-    // no-op: config declares the field, a theme decides whether to show it, and
-    // the default theme shows no `lede`, so the output does not move.
+    // Config declares a field and a theme decides whether to show it. The
+    // default theme shows no `lede`, so the output does not move.
     ev.step(
         "declare a computed `lede` field",
         write(
@@ -388,9 +368,8 @@ fn config_evolution() {
         nothing(),
     );
 
-    // `noindex` on one post propagates a `data-noindex` FACT to every reference
-    // to it: its own page, its card in each listing, and the neighbour link
-    // that points at it. A per-row fact surfaces wherever the row appears.
+    // `noindex` on one post reaches every reference to it: its own page, its
+    // card in each listing, and the neighbour link that points at it.
     ev.step(
         "one post goes noindex",
         write(
@@ -405,8 +384,8 @@ fn config_evolution() {
         ]),
     );
 
-    // A global `[html.head.meta]` tag lands in every HTML page's <head>, and
-    // only those: the feed and sitemap carry no <head>, so they stand aside.
+    // A global `[html.head.meta]` tag lands in every HTML page's <head>. The
+    // feed and sitemap carry no <head>, so it misses them.
     ev.step(
         "add a global head meta",
         append(
@@ -421,8 +400,7 @@ fn config_evolution() {
         ]),
     );
 
-    // Poke: a set filtering on a field the schema never declared is a load
-    // error naming the unknown field, not a silent match-nothing.
+    // A set filtering on a field the schema never declared fails to load.
     ev.probe_error(
         "a filter over an unknown field fails to load",
         append(

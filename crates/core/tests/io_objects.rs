@@ -1,16 +1,12 @@
-//! Extension selection is rules.
+//! Extension selection is rules: an objects scope claims what its rules claim
+//! (`match = "**/*.{png,jpg}"`), so the mechanism that says where a row lands
+//! also says whether the row is an object. `is_obj` is a glob test.
 //!
-//! `[[collections]] extensions = [...]` is gone. What an objects scope claims
-//! is what its RULES claim — `match = "**/*.{png,jpg}"` — so the one mechanism
-//! that already says where a row lands now also says whether the row is an
-//! object at all. `is_obj`'s pre-rule extension scan is a glob test.
-//!
-//! Sites rather than unit tests, and BUILT rather than only loaded, because
-//! the subject is what falls out of membership rather than membership itself:
-//! an object gets a header read, an index entry and its scope's routing; the
-//! same file as a tree row gets a byte copy at an eager URL. A test that asked
-//! the loader "is this an object" would pass against an engine that then
-//! published the file anyway.
+//! These build sites rather than loading them, because the subject is what
+//! falls out of membership: an object gets a header read, an index entry and
+//! its scope's routing, while the same file as a tree row gets a byte copy at
+//! an eager URL. A test that asked the loader "is this an object" would pass
+//! against an engine that then published the file anyway.
 
 use grackle_core::model::{Row, SiteDb};
 use std::path::{Path, PathBuf};
@@ -18,8 +14,8 @@ use std::path::{Path, PathBuf};
 mod support;
 use support::{load, render};
 
-/// A 2×3 PNG — real bytes, because half of what an object gets over a byte
-/// copy is the header read that fills `width`/`height`.
+/// A 2x3 PNG. The bytes are real because an object gets a header read that
+/// fills `width` and `height`.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
@@ -33,7 +29,7 @@ fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-objects", who, files)
 }
 
-/// Every URL the build publishes — the set `grackle urls` prints.
+/// Every URL the build publishes, the set `grackle urls` prints.
 fn published(dir: &Path) -> Vec<String> {
     let mut urls: Vec<String> = render(dir).keys().cloned().collect();
     urls.sort();
@@ -45,7 +41,7 @@ fn members(dir: &Path, route: &str) -> Vec<String> {
     let out = render(dir);
     let page = String::from_utf8(
         out.get(route)
-            .unwrap_or_else(|| panic!("no listing at {route} — routes: {:?}", out.keys()))
+            .unwrap_or_else(|| panic!("no listing at {route} (routes: {:?})", out.keys()))
             .clone(),
     )
     .expect("the listing is utf-8");
@@ -65,10 +61,10 @@ fn row<'a>(db: &'a SiteDb, rel: &str) -> &'a Row {
         .unwrap_or_else(|| panic!("no row at {rel}"))
 }
 
-/// grack.com's shape, minimised: an objects scope claiming images ON DEMAND,
+/// grack.com's shape, minimised: an objects scope claiming images on demand,
 /// and a tree catch-all publishing everything else verbatim at its literal
-/// path. The two rules overlap on every image, which is the point — precedence
-/// decides, and precedence now reads the objects rule's glob.
+/// path. The two rules overlap on every image, so precedence decides, reading
+/// the objects rule's glob.
 fn case_config(glob: &str) -> String {
     format!(
         "extends = \"none\"\n\
@@ -80,27 +76,24 @@ fn case_config(glob: &str) -> String {
     )
 }
 
-/// **The .PNG pin.** `assets/2004/06/after-theme-hack.PNG` is the one row in
-/// the whole corpus that can tell a case-sensitive glob from a
-/// case-insensitive one, and it is an image on a published page of a live
-/// site.
+/// `assets/2004/06/after-theme-hack.PNG` is the one corpus row that can tell a
+/// case-sensitive glob from a case-insensitive one, and it sits on a published
+/// page of a live site.
 ///
-/// Previously, membership lowercased the extension before comparing, so case
-/// never reached the decision. Moving the decision into a glob hands it to
-/// globset, which is case-SENSITIVE by default — so rule globs compile
-/// `case_insensitive(true)`, and this is what that buys.
+/// Membership once lowercased the extension before comparing, so case never
+/// reached the decision. A glob hands the decision to globset, which is
+/// case-sensitive by default, so rule globs compile `case_insensitive(true)`.
 ///
 /// Both halves are asserted because losing either is a different bug: the
-/// upper-cased file must be an OBJECT (the header read, the objects index, its
-/// scope's on-demand routing), and its literal path must therefore NOT be
-/// published, since the eager tree catch-all is what claims it otherwise.
+/// upper-cased file must be an object (header read, objects index, its scope's
+/// on-demand routing), so its literal path must stay unpublished, since the
+/// eager tree catch-all would otherwise claim it.
 ///
-/// Mutation: drop `.case_insensitive(true)` in `compile_rules` and this fails
-/// on both — `UPPER.PNG` is claimed by the tree, arrives with no dimensions,
-/// and `/assets/UPPER.PNG` joins the published set. Measured on a real build of
-/// grack.com too, which is where it matters: the same mutation drops that one
-/// file out of the object set (838 → 837) and mints
-/// `/assets/2004/06/after-theme-hack.PNG` as an eager URL that no rule asked
+/// Mutation: drop `.case_insensitive(true)` in `compile_rules` and both halves
+/// fail. The tree claims `UPPER.PNG`, it arrives with no dimensions, and
+/// `/assets/UPPER.PNG` joins the published set. On a real build of grack.com
+/// the same mutation drops that file out of the object set (838 to 837) and
+/// mints `/assets/2004/06/after-theme-hack.PNG` as an eager URL no rule asked
 /// for.
 #[test]
 fn an_upper_cased_extension_is_claimed_by_the_same_glob() {
@@ -142,14 +135,12 @@ fn an_upper_cased_extension_is_claimed_by_the_same_glob() {
     }
 }
 
-/// The control for the pin, in the direction a widening mistake hides in: an
-/// extension the glob does NOT name is still not an object, whatever its case.
-/// A case-insensitive glob has to be indifferent to the shift key and to
-/// nothing else — a refusal that is too wide is the mistake available here,
-/// and only a control catches it.
+/// The control: an extension the glob does not name is still not an object,
+/// whatever its case. A case-insensitive glob is indifferent to case and to
+/// nothing else.
 ///
-/// Mutation: widen the objects rule to `**/*` and this fails — `notes.TXT`
-/// joins the object set and stops being published at its own path.
+/// Mutation: widen the objects rule to `**/*` and `notes.TXT` joins the object
+/// set and stops being published at its own path.
 #[test]
 fn case_insensitivity_widens_nothing_but_the_case() {
     let dir = site(
@@ -166,17 +157,15 @@ fn case_insensitivity_widens_nothing_but_the_case() {
     assert!(published(&dir).contains(&"/notes.TXT".to_string()));
 }
 
-/// **One extension leaving a glob empties a gallery.** grack.com's
-/// `demos/mindstorms/` is a hundred `.jpg` files claimed by an objects rule and
-/// listed by a view over that scope; this is that shape, minimised.
+/// One extension leaving a glob empties a gallery. grack.com's
+/// `demos/mindstorms/` is a hundred `.jpg` files claimed by an objects rule
+/// and listed by a view over that scope, minimised here.
 ///
-/// The mutation is this item's own edit run backwards — delete `jpg` from the
-/// rule's glob — and what makes it worth a test is how QUIET it is: the files
-/// are still published, at the same URLs, with the same bytes, by the tree's
-/// catch-all. Only membership moves, so only a query over the scope can see
-/// it. That is the whole argument for asserting the listing's members rather
-/// than the build's file list — and the second half of the test asserts the
-/// silence too, so a reader knows the byte set is not the guard.
+/// Deleting `jpg` from the rule's glob is quiet: the tree's catch-all still
+/// publishes the files, at the same URLs, with the same bytes. Only membership
+/// moves, so only a query over the scope sees it, which is why this asserts
+/// the listing's members. The second half asserts the byte set stays put, so a
+/// reader knows the byte set is no guard.
 #[test]
 fn one_extension_leaving_the_glob_empties_the_gallery() {
     let cfg = |exts: &str| {
@@ -221,8 +210,8 @@ fn one_extension_leaving_the_glob_empties_the_gallery() {
         Vec::<String>::new(),
         "the gallery is empty"
     );
-    // The quiet half: both files still ship, at the same URLs, as ordinary
-    // byte copies. Nothing in the output says the gallery lost its members.
+    // Both files still ship at the same URLs as byte copies, so nothing in the
+    // output says the gallery lost its members.
     let urls = published(&dir);
     for u in ["/gallery/one.jpg", "/gallery/two.jpg"] {
         assert!(urls.contains(&u.to_string()), "{u} still ships: {urls:?}");

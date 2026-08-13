@@ -3,8 +3,8 @@
 use super::*;
 use anyhow::Result;
 
-/// Join output half: `output` and `alternates` from routes.
-/// At planning, before `build_views`; recomputed when retracts routes.
+/// Join output half: `output` and `alternates` from routes. Runs at planning,
+/// before `build_views`, and again whenever routes are retracted.
 pub(crate) fn join_outputs(db: &mut SiteDb) {
     let mut by_row: HashMap<grackle_db::Key, (Option<grackle_db::Key>, Vec<grackle_db::Key>)> =
         HashMap::new();
@@ -19,7 +19,8 @@ pub(crate) fn join_outputs(db: &mut SiteDb) {
     }
     for row in db.rows.iter_mut() {
         let (canonical, mut alternates) = by_row.remove(&row.key).unwrap_or_default();
-        // Mint order is axis-product; sort so the field does not depend on when the pass ran.
+        // Mint order follows the axis product. Sort so the field does not
+        // depend on when the pass ran.
         alternates.sort();
         row.output = canonical;
         row.alternates = alternates;
@@ -55,7 +56,8 @@ pub(crate) fn join_arrangement(cfg: &Config, db: &mut SiteDb) {
             (!crate::config::is_templated(c)).then(|| c.to_string())
         });
         if let Some(logical) = claimed {
-            // Landing route is per pairing-axis member; so is the claimed row.
+            // The landing route and the claimed row are both per
+            // pairing-axis member.
             for k in db.by_logical.get(&logical).into_iter().flatten() {
                 let matches = db.rows.get(k).is_some_and(|row| match cfg.pairing_axis() {
                     Some((n, _)) => cfg.same_on(row, r, n),
@@ -83,9 +85,10 @@ pub(crate) fn join_arrangement(cfg: &Config, db: &mut SiteDb) {
     }
 }
 
-/// The graph tripwire: no output's content may depend on its own.
-/// Content edges are input->output today (no cycle); facts half can loop legally.
-/// Label `route_members` as `Demand::Content` in `graph::Graph::of` to arm it.
+/// Rejects a cycle where an output's content depends on its own. Content edges
+/// run input to output, so nothing cycles yet, while the facts half may loop
+/// legally. Labelling `route_members` as `Demand::Content` in
+/// `graph::Graph::of` arms this check.
 pub(crate) fn check_graph(db: &SiteDb) -> Result<()> {
     if let Err(cycle) = grackle_model::graph::Graph::of(db).check_acyclic() {
         bail!(

@@ -59,7 +59,7 @@ pub struct Page<'a> {
     pub chrome: super::theme::ChromeInput,
 }
 
-/// Wrap already-rendered inner HTML in theme chrome + root_shell.
+/// Wrap already-rendered inner HTML in theme chrome and the root shell.
 pub fn wrap(page: Page<'_>, inner: String) -> Result<String> {
     page.theme.page(
         page.head_html,
@@ -126,12 +126,12 @@ pub fn light_page(
     )
 }
 
-/// `layout = "tree"`: the members render as one recursive
-/// `outline_entry` stream — the walk's shape — entries concatenated the
-/// way member faces are (the arrangement's content element wraps;
-/// entries carry their kind for the stylesheet). The protocol keys
-/// override edges per member; an edge to a URL outside the member set is
-/// the walk escaping the query, refused naming the row.
+/// `layout = "tree"`: the members render as one recursive `outline_entry`
+/// stream in the walk's shape, entries concatenated the way member faces are
+/// (the arrangement's content element wraps; entries carry their kind for the
+/// stylesheet). The protocol keys override edges per member. An edge to a URL
+/// outside the member set escapes the query, so this returns an error naming
+/// the row.
 pub fn tree_faces(
     view: &str,
     first_child: Option<&str>,
@@ -159,9 +159,9 @@ pub fn tree_faces(
                     parent[k] = Some(p);
                 }
             }
-            // The env's lists come off the BUILT-IN shape: the default
-            // expressions reproduce it exactly, and an override reads the
-            // same ground truth it perturbs.
+            // The env's lists come off the built-in shape, so the default
+            // expressions reproduce it exactly and an override reads the
+            // same edges it changes.
             let chain_of = |i: usize| -> Vec<String> {
                 let list = match parent[i] {
                     Some(p) => &base.children[p],
@@ -206,11 +206,10 @@ pub fn tree_faces(
             crate::walk::forest_from_edges(view, rows, &fc, &ns)?
         }
     };
-    // The walk continues below the page level: a member that opted into
-    // its heading outline (`toc:` — the same flag its own page honours)
-    // grafts it under its node, anchors made page-absolute since the
-    // tree renders elsewhere. The two hierarchies were always one
-    // recursive kind; this is the recursion not stopping.
+    // The walk continues below the page level: a member with `toc` set (the
+    // same flag its own page honours) grafts its heading outline under its
+    // node, with anchors made page-absolute because the tree renders
+    // elsewhere.
     let descend = |row: &Row| -> Vec<crate::outline::Node> {
         if grackle_db::filter::Row::field(row, "toc") != grackle_db::Value::Bool(true) {
             return Vec::new();
@@ -221,8 +220,8 @@ pub fn tree_faces(
             .collect()
     };
     let mut nodes = tree_nodes(&forest, rows, &forest.roots, &descend);
-    // `depth` is production policy: levels beyond it are not emitted at
-    // all (never ship levels a stylesheet hides). 1 = roots alone.
+    // Levels beyond `depth` are dropped rather than hidden by a stylesheet.
+    // A depth of 1 keeps the roots alone.
     if let Some(d) = depth {
         prune(&mut nodes, d.max(1));
     }
@@ -279,9 +278,9 @@ fn anchored(mut n: crate::outline::Node, page: &str) -> crate::outline::Node {
     n
 }
 
-/// The protocol expressions' env: one member row, its URL as `self`, and
-/// the walk-scoped lists. `siblings` INCLUDES self — position arithmetic
-/// needs your own place in the chain — unlike the relation env.
+/// The protocol expressions' env: one member row, its URL as `self`, and the
+/// walk-scoped lists. `siblings` includes self, unlike the relation env,
+/// because position arithmetic needs the row's own place in the chain.
 struct WalkBind<'a> {
     row: &'a Row,
     children: Vec<String>,
@@ -302,7 +301,7 @@ impl grackle_db::filter::Row for WalkBind<'_> {
     }
 }
 
-/// Resolve `layout`/`variant` to a theme face and concatenate member rows
+/// Resolve `layout`/`variant` to a theme face and concatenate member rows.
 /// Callers attach view context on the error.
 pub fn member_faces(
     theme: &Theme,

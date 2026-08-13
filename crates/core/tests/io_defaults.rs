@@ -1,17 +1,16 @@
-//! Schema-field defaults: the floor of the value ladder.
+//! Schema-field defaults.
 //!
-//! A declared default fills a row's field only where every nearer writer,
-//! front matter, markers, rules, left it unset. Proven end to end, through
-//! the loader and into the rendered `<head>`: a unit test on
-//! `apply_schema_defaults` cannot catch a `walk.rs` that never calls it, and
-//! the whole point of a default is a value that arrives without the author.
+//! A declared default fills a row's field only where front matter, markers and
+//! rules all left it unset. Asserted through the loader and into the rendered
+//! `<head>`, because a unit test on `apply_schema_defaults` cannot catch a
+//! `walk.rs` that never calls it.
 
 use std::path::{Path, PathBuf};
 
 mod support;
 
-// A `description` with a default, surfaced in the head so the rendered bytes
-// witness which value won. `shell` is declared because a rule defaults it.
+// `description` has a default and reaches the head, so the rendered bytes show
+// which value won. `shell` is declared because a rule defaults it.
 const HEAD: &str = "extends = \"none\"\n\
      [site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
      [schema]\n\
@@ -36,8 +35,6 @@ fn build(dir: &Path) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
-/// A row that never mentions `description` takes the declared default, and it
-/// reaches the head like any other value.
 #[test]
 fn a_default_fills_a_silent_row() {
     let dir = site(
@@ -52,8 +49,6 @@ fn a_default_fills_a_silent_row() {
     );
 }
 
-/// Front matter is nearer than the declaration, so it wins the key and the
-/// default never fires.
 #[test]
 fn front_matter_beats_the_default() {
     let dir = site(

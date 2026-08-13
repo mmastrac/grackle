@@ -1,4 +1,4 @@
-//! FsStore: hydrate stat/version and front matter only.
+//! Filesystem store: stat/version hydration and front-matter splitting.
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -16,14 +16,13 @@ pub struct FrontMatter {
     /// Which theme renders this row.
     /// Cascades from rules, so a subtree changes look with one rule.
     pub theme: Option<String>,
-    /// Which shell wraps this row: `none` emits the body with
-    /// no skeleton at all, so an imported artifact can carry front matter
-    /// without being nested inside a second document. Cascades like
-    /// `theme`.
+    /// Which shell wraps this row: `raw` emits the body with no skeleton, so
+    /// an imported artifact can carry front matter without nesting inside a
+    /// second document. Cascades like `theme`.
     pub shell: Option<String>,
-    /// Everything else: captured for schema validation. `draft`,
-    /// `hidden`, `noindex`, `toc`, `tags`, `description`, and `date` arrive
-    /// here, declared fields the base config ships, not names this struct knows.
+    /// Everything else, captured for schema validation. `draft`, `hidden`,
+    /// `noindex`, `toc`, `tags`, `description` and `date` arrive here as
+    /// declared fields from the base config.
     #[serde(flatten)]
     pub extra: std::collections::BTreeMap<String, serde_yaml_ng::Value>,
 }
@@ -67,7 +66,7 @@ pub fn split_front_matter(text: &str) -> (Option<FmFmt>, &str, &str) {
     (None, "", text)
 }
 
-/// mtime xor length; shared with sidecar scan.
+/// mtime xor length. Shared with the sidecar scan.
 pub(crate) fn version_of(meta: &std::fs::Metadata) -> u64 {
     let mtime = meta
         .modified()
@@ -148,7 +147,7 @@ impl NotContent {
     }
 
     /// Compile a not-content layer from `exclude`/`include` glob strings.
-    /// The construction `Config::not_content` and cross-crate walk tests share.
+    /// Shared by `Config::not_content` and cross-crate walk tests.
     pub fn from_globs(exclude: &[&str], include: &[&str]) -> Result<NotContent> {
         fn set(pats: &[&str]) -> Result<globset::GlobSet> {
             let mut b = globset::GlobSetBuilder::new();
@@ -167,7 +166,8 @@ impl NotContent {
         self.include.is_match(rel)
     }
 
-    /// Directory twin of `included`; subtree patterns match contents, not the dir.
+    /// Directory twin of `included`, since a subtree pattern matches the
+    /// contents rather than the directory.
     pub fn included_dir(&self, rel: &Path) -> bool {
         self.include.is_match(rel) || self.include.is_match(rel.join(""))
     }
@@ -177,7 +177,8 @@ impl NotContent {
         rel.as_os_str().is_empty() || self.include.is_match(rel) || !self.exclude.is_match(rel)
     }
 
-    /// Pruning walks need the directory question: `embedded/**` matches `embedded/x`, not `embedded`.
+    /// Pruning walks need the directory question: `embedded/**` matches
+    /// `embedded/x` while leaving `embedded` alone.
     pub fn keeps_dir(&self, rel: &Path) -> bool {
         let below = rel.join("");
         rel.as_os_str().is_empty()
@@ -187,7 +188,8 @@ impl NotContent {
     }
 }
 
-/// Declaration walk: markers, `.schema.toml`, sidecars. No dot/underscore skip; exclude prunes directories only.
+/// Declaration walk: markers, `.schema.toml`, sidecars. No dot/underscore
+/// skip, and `exclude` prunes directories only.
 pub fn walker_declarations(root: &Path, not: &NotContent, gitignore: bool) -> ignore::WalkBuilder {
     let root_owned = root.to_path_buf();
     let not = not.clone();
@@ -215,7 +217,7 @@ fn punches_through(rel: &Path, sources: &[PathBuf]) -> bool {
         .any(|s| rel.starts_with(s) || s.starts_with(rel))
 }
 
-/// Content tree walk. Rules decide tables; the walk has no opinion.
+/// Content tree walk. Rules decide tables, and the walk has no opinion.
 pub fn walk_tree(
     root: &Path,
     not: &NotContent,
@@ -280,8 +282,8 @@ mod tests {
 
     #[test]
     fn an_excluded_subtree_is_pruned_at_its_own_root() {
-        // `embedded/**` matches the contents, not the directory, so `keeps`
-        // says yes to `embedded` itself and a pruning walk steps one level in
+        // `embedded/**` matches the contents, so `keeps` says yes to
+        // `embedded` itself and a pruning walk steps one level in.
         // `keeps_dir` is the one that closes it.
         let not = not_content(&["embedded/**"], &[]);
         assert!(not.keeps(Path::new("embedded")));
@@ -314,7 +316,7 @@ mod tests {
         assert!(not.keeps_dir(Path::new("vendor/keep")));
     }
 
-    /// The positional layer's hatch asks the DIRECTORY question.
+    /// The positional layer's hatch asks the directory question.
     ///
     /// `included` is the file question the content filter asks, and it is
     /// the wrong one for a pruning walk: the declaration walks prune `themes`
@@ -335,7 +337,7 @@ mod tests {
         assert!(!not.included_dir(Path::new("themes")));
     }
 
-    /// The punch-through compares whole COMPONENTS, both ways.
+    /// The punch-through compares whole components, both ways.
     ///
     /// grack.com is the site that makes each half matter: it has `_drafts` and
     /// `_drafts_temp` side by side, so a string prefix would walk the second

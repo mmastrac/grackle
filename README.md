@@ -1,10 +1,10 @@
-# Grackle: The ultimate static site generator
+# Grackle: the ultimate static site generator
 
-Grackle is currently a WIP.
+Grackle is a work in progress.
 
 Grackle is the static site generator that powers [grack.com](https://grack.com).
 
-## Getting Started
+## Getting started
 
 Install the latest git version directly:
 
@@ -16,7 +16,7 @@ cargo install --git https://github.com/mmastrac/grackle/ grackle
 
 Grackle is configured using a `grackle.toml` file. See examples in the `examples` directory.
 
-An empty `grackle.toml` file will get you started. Run `grackle serve` to start a development server, drop some posts in the `_posts` folder.
+An empty `grackle.toml` file will get you started. Drop some posts in the `_posts` folder and run `grackle serve` to start a development server.
 
 Manual coming soon.
 
@@ -24,7 +24,7 @@ Manual coming soon.
 
 Your site's files form a database. Grackle turns those rows into a site when you define routes. A file gets published to a row (or rolled up in a view with other files).
 
-You can define schema for rows at the site-level, or futher down the tree. The schema ends up filling slots in your theme, and that makes a page.
+You can define schema for rows at the site level, or further down the tree. The schema ends up filling slots in your theme, and that makes a page.
 
 Grackle is built on modern web technologies and works best with modern CSS features.
 

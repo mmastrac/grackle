@@ -1,4 +1,4 @@
-//! One walk of the site; rows, routes, and `SiteDb::insert_rows`.
+//! One walk of the site: rows, routes, and `SiteDb::insert_rows`.
 
 mod join;
 mod walk;
@@ -49,7 +49,8 @@ fn compile_rules<'a>(
         .filter(|r| r.active(profile))
         .map(|r| {
             Ok(CompiledRule {
-                // Case-insensitive: a glob names a kind of file; shift key is not part of kind.
+                // Case-insensitive: a glob names a kind of file, and case is
+                // no part of kind.
                 matcher: GlobBuilder::new(&r.pattern)
                     .case_insensitive(true)
                     .build()
@@ -82,7 +83,8 @@ fn compile_formats(
         .collect()
 }
 
-/// Dead rule warning: site-written rules only; skip inherited and `found == 0`.
+/// Dead rule warning for site-written rules. Skips inherited rules, and skips
+/// a collection whose `found == 0`.
 fn dead_rules(collection: &str, rules: &[CompiledRule], found: usize) -> Vec<String> {
     if found == 0 {
         return Vec::new();
@@ -155,7 +157,7 @@ struct Routing<'a> {
     defaults: BTreeMap<&'a str, &'a toml::Value>,
 }
 
-/// First non-partial rule wins membership; first-writer-wins per default key.
+/// First non-partial rule wins membership. First writer wins per default key.
 fn apply_rules<'a>(
     rules: &'a [CompiledRule<'a>],
     collection_formats: &'a [filename::FilePattern],
@@ -169,7 +171,8 @@ fn apply_rules<'a>(
     let mut pattern: &str = "";
     let mut formats: Option<&[filename::FilePattern]> = None;
     let mut embed = false;
-    // Embed supplies no template; track `addressed` separately from route winner.
+    // Embed supplies no template, so `addressed` is tracked apart from the
+    // route winner.
     let mut addressed = false;
     let mut on_demand = false;
     let mut on_demand_cover: Vec<&str> = Vec::new();
@@ -181,7 +184,7 @@ fn apply_rules<'a>(
                 continue;
             }
         }
-        // Authored-fact selectors; an absent field matches no value.
+        // Authored-fact selectors: an absent field matches no value.
         if !rule.fields.iter().all(|(k, v)| facts.get(k) == Some(v)) {
             continue;
         }
@@ -198,7 +201,7 @@ fn apply_rules<'a>(
         if !rule.matcher.is_match(&match_rel) {
             continue;
         }
-        // Shadowed rules still govern; keeps them out of `dead_rules`.
+        // Set on a shadowed rule too, which keeps it out of `dead_rules`.
         rule.governed.set(true);
         if !rule.partial {
             claimed.get_or_insert(rule.pattern);
@@ -335,9 +338,9 @@ fn cascade(fields: &schema::Fields, whose: &Path) -> Result<Cascaded> {
     })
 }
 
-/// `media_type` is a derived route column: a directory URL is an HTML page;
-/// a file URL answers by extension through `[media_types]` (`html`/`htm`
-/// built in). Unknown extensions stay unanswered (Null).
+/// `media_type` is a derived route column: a directory URL is an HTML page,
+/// and a file URL answers by extension through `[media_types]` (`html`/`htm`
+/// built in). An unknown extension leaves the column Null.
 fn stamp_media_types(cfg: &Config, db: &mut SiteDb) {
     for r in db.routes.iter_mut() {
         let mt = if r.url.ends_with('/') {
@@ -356,8 +359,9 @@ fn stamp_media_types(cfg: &Config, db: &mut SiteDb) {
     }
 }
 
-/// Profile forced fields on every route; view routes have no row.
-/// After all routes exist, before `resolve_pool_folds` filters them.
+/// Profile forced fields on every route, view routes included, which have no
+/// row. Runs after every route exists and before `resolve_pool_folds` filters
+/// them.
 fn force_route_fields(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Result<()> {
     if cfg.forced.is_empty() {
         return Ok(());
@@ -379,7 +383,8 @@ fn force_route_fields(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Resul
     Ok(())
 }
 
-/// Axes a rule's templates spend; file-pattern axes are row coordinates, not product dims.
+/// Axes a rule's templates spend. A file-pattern axis is a row coordinate and
+/// drops out of the product.
 fn row_axes(
     cfg: &Config,
     templates: &[String],
@@ -395,7 +400,7 @@ fn row_axes(
         .collect()
 }
 
-/// `{name}` or `{axis:name}`: the one spend test every reader must share.
+/// True when `tmpl` spends `axis`, spelled `{name}` or `{axis:name}`.
 pub fn spends(tmpl: &str, axis: &str) -> bool {
     tmpl.contains(&format!("{{{axis}}}")) || tmpl.contains(&format!("{{axis:{axis}}}"))
 }
@@ -446,9 +451,9 @@ fn build_globset<S: AsRef<str>>(pats: &[S]) -> Result<GlobSet> {
 }
 
 impl Config {
-    /// The declared not-content layer: `[files]`. Every walk prunes through
-    /// this one value — content, declarations, the `.slots/` scan, the serve
-    /// watcher — so a site's `exclude` governs them alike.
+    /// The declared not-content layer: `[files]`. Content, declarations, the
+    /// `.slots/` scan and the serve watcher all prune through this one value,
+    /// so a site's `exclude` reaches every walk.
     pub fn not_content(&self) -> Result<store::NotContent> {
         self.files.check()?;
         Ok(store::NotContent::new(
@@ -510,7 +515,7 @@ impl RouteTokens<'_> {
             k if self.extracted.is_some_and(|m| m.captures.contains_key(k)) => {
                 self.extracted.and_then(|m| m.captures.get(k).cloned())
             }
-            // Axis placeholders spent per member, not here.
+            // Axis placeholders are spent per member, so pass them through.
             k => {
                 let (_, bare) = template::classify(k);
                 self.cfg.axes.contains_key(bare).then(|| format!("{{{k}}}"))
@@ -705,7 +710,7 @@ fn with_logical(physical: &Path, logical: &str) -> PathBuf {
     out
 }
 
-/// Root-relative path inside site `themes/` (not the directory node itself).
+/// True for a root-relative path strictly inside the site's `themes/`.
 fn under_themes(rel: &Path) -> bool {
     let mut parts = rel.components();
     parts.next().is_some_and(|c| c.as_os_str() == store::THEMES) && parts.next().is_some()
@@ -761,11 +766,10 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
     }
     // Sidecars on declaration walk: `exclude` is dirs-only, so `*.toml` cannot silence them.
     let mut sidecars = Sidecars::default();
-    // `[files] dirs` compiled once for both walks: schema scopes register
-    // at LOGICAL directory positions because content resolves them by
-    // logical parent (the i18n prefix selector's promise, extended to
-    // directory renaming). Sections, markers, styles and sidecars key
-    // physical paths on both sides and need no mapping.
+    // `[files] dirs` compiled once for both walks: schema scopes register at
+    // logical directory positions because content resolves them by logical
+    // parent. Sections, markers, styles and sidecars key physical paths on
+    // both sides and need no mapping.
     let dir_patterns = filename::compile_dirs(&cfg.files.dirs)?;
     let b = store::walker_declarations(&root, &not_content, cfg.files.gitignore());
     for entry in b.build().filter_map(|e| e.ok()) {
@@ -1207,9 +1211,8 @@ mod cascade_tests {
         serde_yaml_ng::from_str(yaml).unwrap()
     }
 
-    /// The engine's cascade keys plus `toc` (flag family). Tests that typed
-    /// the cascade list by hand would be asserting their own copy; this reads
-    /// the one list the loader reads (`schema::CASCADE`).
+    /// The engine's cascade keys plus `toc`. Reads `schema::CASCADE`, the
+    /// same list the loader reads, so the test cannot assert its own copy.
     fn governed() -> BTreeMap<&'static str, schema::FieldType> {
         let mut m: BTreeMap<_, _> = schema::CASCADE
             .iter()
@@ -1220,10 +1223,9 @@ mod cascade_tests {
     }
 
     /// The whole row-side cascade, in the order `load` runs it: validated
-    /// extra (nearest declared fields), cascade_front for named engine keys,
-    /// then markers and rules. Driving all three is the point, the type
-    /// checking lives in the middle call, and a test that only
-    /// called `cascade` could not see it.
+    /// extra (nearest declared fields), `cascade_front` for named engine
+    /// keys, then markers and rules. The type checking lives in the middle
+    /// call, so all three have to run.
     fn worn(
         schema: &BTreeMap<&str, schema::FieldType>,
         yaml: &str,
@@ -1272,13 +1274,12 @@ mod cascade_tests {
         assert!(!fields.values.contains_key("toc"));
     }
 
-    /// A shell outside the vocabulary must fail loudly, unchecked, a typo
+    /// A shell outside the vocabulary is a load error: unchecked, a typo
     /// renders the wrong tier in silence.
     ///
-    /// The controls are the whole MAP family, and the two
-    /// retired spellings sit in the reject list beside the typo: they are hard
-    /// cutoffs, so `none` and `light` get the same error a
-    /// misspelling gets and no teaching sentence of their own.
+    /// The controls are the whole `MAP` family. The two retired spellings sit
+    /// in the reject list beside the typo, so `none` and `light` get the same
+    /// error a misspelling gets.
     ///
     /// Mutation check: delete the `check_row` call in `cascade` and this fails
     /// on every rejected value at once.
@@ -1296,10 +1297,9 @@ mod cascade_tests {
         }
     }
 
-    /// The family check, on the row side: a fold shell eats a
-    /// COLLECTION, so a row wearing one is an arity error that says what atom
-    /// eats rather than "unknown word", the row is one output and there is
-    /// nothing for the fold to fold.
+    /// The family check on the row side: a fold shell eats a collection, so a
+    /// row wearing one is an arity error. The message says what the shell
+    /// eats, because a row is one output and a fold has nothing to fold.
     ///
     /// Mutation check: drop the `is_fold` arm from `shell::check_row` and this
     /// fails on the message (the value is still rejected, but by the wrong
@@ -1314,15 +1314,14 @@ mod cascade_tests {
             assert!(e.contains("belongs on a view"), "{fold}: {e}");
             assert!(e.contains("raw, html, light_html"), "{fold}: {e}");
         }
-        // The one the design document names, spelled out: `shell = atom` on a
-        // row says what atom eats.
+        // `shell = atom` on a row: the message says what atom eats.
         let e = worn(&governed(), "shell: atom\n", &[])
             .unwrap_err()
             .to_string();
         assert!(e.contains("a feed's worth of entries"), "{e}");
     }
 
-    /// An inherited shell is checked too, a rule can typo it as easily as
+    /// An inherited shell is checked too: a rule can typo it as easily as
     /// front matter can.
     #[test]
     fn an_inherited_shell_is_checked() {
@@ -1333,12 +1332,11 @@ mod cascade_tests {
         assert!(e.to_string().contains("is not a shell"), "{e}");
     }
 
-    /// A rule or marker default for a declared field is type-checked.
-    /// A string `"true"` for a bool field must fail naming the type, not
-    /// read back as `None`/`false` and silently drop the outline.
+    /// A rule or marker default for a declared field is type-checked. A
+    /// string `"true"` for a bool field fails and names the type.
     ///
     /// Mutation check: exempt declared keys in `apply_defaults` again and this
-    /// returns `Ok` with no `toc`, the silence, restored.
+    /// returns `Ok` with no `toc`.
     #[test]
     fn a_mistyped_default_is_a_load_error_naming_the_type() {
         let d = [("toc", text("true"))];
@@ -1346,17 +1344,16 @@ mod cascade_tests {
         assert!(e.contains("p.md"), "it names the file: {e}");
         assert!(e.contains("declared bool"), "and the type: {e}");
 
-        // The same failure the other way round: a string field set to a number
-        // must fail naming the type, not vanish via `as_str()` on an integer.
+        // The same failure the other way round: a string field set to a
+        // number fails and names the type.
         let d = [("theme", toml::Value::Integer(1))];
         let e = worn(&governed(), "{}", &d).unwrap_err().to_string();
         assert!(e.contains("p.md"), "it names the file: {e}");
         assert!(e.contains("declared string"), "and the type: {e}");
     }
 
-    /// The cascade keys are governed like any other name
-    /// A site that declared none of them and a row that wears one
-    /// is a load error, not a value only the engine can see.
+    /// The cascade keys are declared like any other name. A row wearing one
+    /// that no schema declares is a load error.
     #[test]
     fn an_undeclared_cascade_key_is_a_load_error() {
         let empty = BTreeMap::new();
@@ -1386,10 +1383,10 @@ mod cascade_tests {
         );
     }
 
-    /// And the marker's value reaches the ROW, the half `a_marker_beats_a_rule`
-    /// cannot see, because the merge is only the first of the three steps.
-    /// A marker sets a cascade key or a declared flag exactly as it sets any
-    /// other field, front matter still nearer than both.
+    /// The marker's value reaches the row, the half `a_marker_beats_a_rule`
+    /// cannot see, because the merge is only the first of three steps. A
+    /// marker sets a cascade key or a declared flag as it sets any other
+    /// field, and front matter stays nearer than both.
     #[test]
     fn a_marker_sets_what_the_engine_reads() {
         let markers: Defaults = [
@@ -1449,19 +1446,17 @@ mod cascade_tests {
     }
 }
 
-/// What the load says and does not fail over, driven through the real `load`
-/// on a real (tiny) site, promised dead-rule warning.
+/// Warnings the load emits, driven through the real `load` on a tiny site.
 ///
-/// A dead rule's subject is a corpus answering a glob and nothing smaller than
-/// a tree can be that, which is why these tests write sites rather than build
-/// a `Config`.
+/// A dead rule's subject is a corpus answering a glob, and only a tree can be
+/// that, which is why these tests write sites rather than build a `Config`.
 #[cfg(test)]
 mod load_warning_tests {
     use super::*;
 
-    /// Write a site under the system temp dir. `who` names the caller,
-    /// unit tests run in parallel threads, and a shared scratch directory
-    /// means one test loads another's content (`slots.rs`'s precedent).
+    /// Write a site under the system temp dir. `who` names the caller: tests
+    /// run in parallel threads, and a shared scratch directory would let one
+    /// test load another's content.
     fn site(who: &str, files: &[(&str, &str)]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("grackle-load-warning-{who}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1550,10 +1545,10 @@ source = "."
     }
 
     /// A collection with no rows at all reports nothing, whoever wrote the
-    /// rules: a rule is dead relative to a CORPUS, and an absent source is a
+    /// rules: a rule is dead relative to a corpus, and an absent source is a
     /// statement about the source. `extends = "none"` so every rule below is
-    /// the site's own, under the `!inherited` test alone, all three would be
-    /// reported for the one missing directory.
+    /// the site's own, and under the `!inherited` test alone all three would
+    /// be reported for the one missing directory.
     ///
     /// Mutation check: delete the `found == 0` early return and this site
     /// reports its three object rules.
@@ -1601,7 +1596,7 @@ source = "."
         assert_eq!(warnings(&dir), Vec::<String>::new());
     }
 
-    /// A rule the cascade never lets WIN is still live: `apply_rules` walks
+    /// A rule the cascade never lets win is still live: `apply_rules` walks
     /// every eligible rule for its defaults, and only the first with a route
     /// decides the URL. Reporting a shadowed rule would be reporting the
     /// engine's own precedence as an error.
@@ -1641,10 +1636,10 @@ source = "."
     }
 
     /// A posts scope over a populated source, with one glob and a typo in it
-    /// (`markdwn`). Nothing claims the posts; a scope owns its source, so they
-    /// leave the walk silently; `dead_rules` sees `found == 0` and would stay
-    /// quiet without the empty-source warning, leaving an empty blog and no
-    /// diagnosis.
+    /// (`markdwn`). Nothing claims the posts, and a scope owns its source, so
+    /// they leave the walk silently. `dead_rules` sees `found == 0` and would
+    /// stay quiet without the empty-source warning, leaving an empty blog and
+    /// no diagnosis.
     ///
     /// The control is in the same site: the tree scope claims `about.md`, so
     /// its `**/*` is neither dead nor empty and only one line is printed.
@@ -1679,9 +1674,9 @@ source = "."
         );
     }
 
-    /// The first suppression, and it is documented behavior: a site with
-    /// no `_posts/` pays nothing for inheriting a rule about one. Zero offered,
-    /// so the scope's silence is the source's, not a glob's.
+    /// The first suppression: a site with no `_posts/` pays nothing for
+    /// inheriting a rule about one. Zero offered, so the scope's silence
+    /// comes from the source.
     ///
     /// Same config as the probe above, typo and all, which is the point: the
     /// glob is exactly as wrong here, and there is nothing to say about it.
@@ -1694,25 +1689,24 @@ source = "."
         assert_eq!(warnings(&dir), Vec::<String>::new());
     }
 
-    /// The second suppression: a source that EXISTS and holds nothing, a
-    /// directory waiting for its first post. Offered zero, so it reads exactly
-    /// like the absent one, which is why neither needs an exception.
+    /// The second suppression: a source that exists and holds nothing, a
+    /// directory waiting for its first post. Offered zero, so it reads like
+    /// the absent one, which is why neither needs an exception.
     #[test]
     fn an_empty_present_source_stays_silent() {
         let dir = site(
             "empty-dir-source",
             &[("grackle.toml", TYPO_CONFIG), ("about.md", PAGE)],
         );
-        // `site` writes files; an empty directory has to be made by hand, and
-        // it is the whole of what this test varies from the one above.
+        // `site` writes files, so an empty directory is made by hand. It is
+        // the only thing this test varies from the one above.
         std::fs::create_dir_all(dir.join("_posts")).unwrap();
         assert_eq!(warnings(&dir), Vec::<String>::new());
     }
 
     /// grack.com's shape, at fixture scale: `_drafts/caret/` is a post beside
     /// a bundle of images, an `.rtf` and an `.xcf` that no rule claims. The
-    /// scope claimed something, so the unclaimed remainder is the ownership law
-    /// working as designed and not a word is said about it, which is what
+    /// scope claimed something, so the unclaimed remainder is silent, which
     /// keeps stderr parity on all six corpus builds.
     ///
     /// Mutation check: key the warning on `found < offered` instead of
@@ -1785,9 +1779,9 @@ source = "."
 "#;
 }
 
-/// A profile's `where` is accepted exactly where the `where` it replaces is
-/// Which can only be shown on a real tree, because the
-/// half `Config` alone cannot see is the positional `.schema.toml` vocabulary.
+/// A profile's `where` is accepted exactly where the `where` it replaces is.
+/// Only a real tree shows this, because `Config` alone cannot see the
+/// positional `.schema.toml` vocabulary.
 #[cfg(test)]
 mod profile_filter_tests {
     use super::*;
@@ -1803,12 +1797,11 @@ mod profile_filter_tests {
         dir
     }
 
-    /// A site whose vocabulary is declared POSITIONALLY, with one set and a
+    /// A site whose vocabulary is declared positionally, with one set and a
     /// profile that restates it. `{filter}` is the profile's `where`.
     ///
-    /// The restatement is the overlay law: a view is a
-    /// definition, so the profile's entry replaces the site's whole, `from`
-    /// and all.
+    /// The restatement is the overlay law: a view is a definition, so the
+    /// profile's entry replaces the site's whole entry, `from` and all.
     fn files(filter: &str) -> Vec<(String, String)> {
         vec![
             (
@@ -1860,11 +1853,12 @@ where = "{filter}"
         Ok(())
     }
 
-    /// The bug, at its own scale: `cover` is declared by a `.schema.toml`, so
-    /// a VIEW's `where` may name it, and a profile patching that view could
+    /// The bug, at its own scale: a `.schema.toml` declares `cover`, so
+    /// a view's `where` may name it, while a profile patching that view could
     /// not, because `apply_profile` runs before the tree walk and refused
     /// every name it had not read yet. The site's own `where` and the
-    /// profile's replacement are the same words; only one of them was legal.
+    /// profile's replacement are the same words, and only one of them was
+    /// legal.
     ///
     /// Mutation check: restore the `?` on the two-shot parse in
     /// `apply_profile` and this site fails to load with `unknown field
@@ -1875,16 +1869,14 @@ where = "{filter}"
             .expect("`cover` is declared by notes/.schema.toml");
     }
 
-    /// The other direction: deferring is not accepting. A name nothing
-    /// declares still fails the load, at the pass that evaluates the filter,
-    /// which is where a view's own typo has always failed, and the message
-    /// names the profile, because the text in it is not in any `[sets]` entry
-    /// the reader can go and look at.
+    /// The other direction: a name nothing declares still fails the load, at
+    /// the pass that evaluates the filter, which is where a view's own typo
+    /// fails. The message names the profile, because the filter text appears
+    /// in no `[sets]` entry the reader can look at.
     ///
     /// Mutation check: delete the `q.patched` note in `declared_filter` and the
-    /// error becomes `view published: filter "!cvoer"`, true, and no help at
-    /// all to someone reading a `[views.published]` that says nothing of the
-    /// kind.
+    /// error becomes `view published: filter "!cvoer"`, true but no help to
+    /// someone reading a `[views.published]` that says nothing of the kind.
     #[test]
     fn a_profile_where_naming_nothing_still_fails_the_load() {
         let e = load_with_profile("typo", "!cvoer").expect_err("`cvoer` is nobody's field");

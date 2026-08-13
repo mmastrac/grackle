@@ -1,9 +1,8 @@
 //! Part maps: typed holes a theme's fragments place.
 //!
-//! Part vocabulary is derived from field schemas + theme fragments, not a
-//! handwritten table. Schema order is first-seen fragment order. `set` stores
-//! at that position, not call order. Producers never see `Site`, URLs stay
-//! root-relative.
+//! Field schemas and theme fragments derive the part vocabulary. Schema order
+//! is first-seen fragment order, and `set` stores at that position whatever
+//! the call order. Producers never see `Site`, and URLs stay root-relative.
 
 use crate::model::Row;
 use anyhow::Context;
@@ -15,7 +14,7 @@ pub enum Part {
     Text(String),
     /// A trusted, already-rendered HTML fragment (a row's body).
     Html(String),
-    /// Child maps, mapped over a fragment by whoever arranges them.
+    /// Child maps; the arranger maps them over a fragment.
     Stream(Vec<PartMap>),
     /// A single nested component (pagination on a listing).
     Map(PartMap),
@@ -28,10 +27,10 @@ pub enum Part {
 pub struct PartMap {
     pub kind: &'static str,
     parts: Vec<(&'static str, Part)>,
-    /// A specific fragment this map asks to render through, by full name,
-    /// the row-variant idea one level down. Set by the engine when a
-    /// positional `.slots/chrome.html` override resolves for the page;
-    /// wins over the hole's `data-fragment`, falls through when absent.
+    /// A specific fragment this map asks to render through, by full name.
+    /// The engine sets it when a positional `.slots/chrome.html` override
+    /// resolves for the page. It wins over the hole's `data-fragment`, and
+    /// falls through when absent.
     face: Option<String>,
     /// The row's scope chain (`"code code/legacy"`), stamped `data-scope` on
     /// the rendered root so positional `.style.scss` rules reach it. Empty
@@ -92,7 +91,7 @@ impl PartMap {
             self.kind
         );
         self.parts.push((name, part));
-        // Schema order, not call order, null theme reading order.
+        // Sort into schema order, which is the null theme's reading order.
         if let Some(sch) = schema(self.kind) {
             self.parts
                 .sort_by_key(|(n, _)| sch.iter().position(|(sn, _)| sn == n).unwrap_or(usize::MAX));
@@ -367,9 +366,9 @@ fn seed_furniture(kinds: &mut Vec<(String, Vec<(&'static str, PartType)>)>) {
         }
     }
     // Chrome parts are engine vocabulary on `root` and `chrome` whether or
-    // not a given root places them: placement is the theme's option
-    // (directly, or through the cluster), presence is the fact's, and the
-    // fill code sets whichever level the resolved root reads.
+    // not a given root places them. The theme chooses placement, directly or
+    // through the cluster, and the fill code sets whichever level the
+    // resolved root reads.
     let widgets: &[(&'static str, PartType)] = &[
         ("axes", PartType::Stream("axis")),
         ("search", PartType::Map("search_button")),
@@ -616,11 +615,10 @@ fn crumb(label: String, url: Option<String>) -> PartMap {
     c
 }
 
-/// Crumb trails arrive as `(label, url?)` pairs, a crumb with no url is the
-/// trail's inert tail. The *derivation* lives with the caller: post and
-/// listing trails are provenance walks over the view chain, which
-/// needs the config; tree trails are the ancestor axis. Producers here just
-/// give the data its shape.
+/// Crumb trails arrive as `(label, url?)` pairs; a crumb with no url is the
+/// trail's inert tail. The caller derives them: post and listing trails are
+/// provenance walks over the view chain, which needs the config, and tree
+/// trails are the ancestor axis.
 pub fn crumb_stream(trail: Vec<(String, Option<String>)>) -> Part {
     Part::Stream(trail.into_iter().map(|(l, u)| crumb(l, u)).collect())
 }
@@ -688,11 +686,10 @@ fn neighbor_from_row(
     )
 }
 
-/// One relations group: a named, labelled list of neighbours. The name
-/// is the theme contract, themes key CSS on `[data-relation="…"]` (renamed
-/// from `data-axis` at the axis/relation split), and the `relation`
-/// fragment renders names it has never heard of. An empty list contributes
-/// no group (hole-algebra rule 2).
+/// One relations group: a named, labelled list of neighbours. The name is the
+/// theme contract, since themes key CSS on `[data-relation="..."]`, and the
+/// `relation` fragment renders names it has never heard of. An empty list
+/// contributes no group (hole-algebra rule 2).
 fn relation_group(name: &str, label: &str, items: Vec<PartMap>) -> Option<PartMap> {
     if items.is_empty() {
         return None;
@@ -730,11 +727,11 @@ pub fn relation_groups(
     Ok(out)
 }
 
-/// One axis group for the axis slot: a named, labelled set of
-/// members, each a link with the current one flagged. Fewer than two members is
-/// no switcher, so it contributes nothing (hole-algebra rule 2). This is what
-/// superseded the `translations` relation, the locale switcher is one of these,
-/// beside a theme switcher or any declared axis, for rows AND listing views.
+/// One axis group for the axis slot: a named, labelled set of members, each a
+/// link with the current one flagged. Fewer than two members is no switcher,
+/// so this returns `None` (hole-algebra rule 2). A locale switcher, a theme
+/// switcher and any declared axis are all this shape, for rows and for
+/// listing views.
 pub fn axis_group(
     name: &str,
     label: &str,
@@ -743,8 +740,8 @@ pub fn axis_group(
     if members.len() < 2 {
         return None;
     }
-    // The current member's label heads the dropdown (its summary): "ledger",
-    // "Français", what you are viewing, with the rest as the menu.
+    // The current member's label heads the dropdown as its summary, with the
+    // rest as the menu.
     let current_label = members
         .iter()
         .find(|(_, _, c)| *c)
@@ -771,9 +768,9 @@ pub fn axis_group(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// One row's part map. Callers differ in what they supply,
-/// crumbs, relations, not in kind. List-field pills (`tags`, …) and
-/// computed Str fields (`hero`) are filled later by [`fill_from_fields`].
+/// One row's part map. Callers differ in what they supply, such as crumbs and
+/// relations. [`fill_from_fields`] fills list-field pills (`tags`) and
+/// computed Str fields (`hero`) later.
 pub fn row(
     title: String,
     url: String,
@@ -956,9 +953,9 @@ pub fn from_row(
     Ok(m)
 }
 
-/// One presence-driven kind; faces select variants. Fill undeclared parts from
-/// the row when types line up, schema fields plus row columns (`title`,
-/// `url`, …), then computed Str fields (`hero`). `date_pretty` is the formatted
+/// One presence-driven kind; faces select variants. Fills undeclared parts
+/// from the row when types line up: schema fields plus row columns (`title`,
+/// `url`), then computed Str fields (`hero`). `date_pretty` is the formatted
 /// twin of a date-typed `date` field. List fields whose child kind is
 /// `(Text, Url)` become archive pills.
 pub fn fill_from_fields(
@@ -1078,7 +1075,7 @@ fn set_url_with_dims(
     }
 }
 
-/// Eval computed Str fields (`fields.hero`, …) into empty Url/Text parts.
+/// Eval computed Str fields (`fields.hero`) into empty Url/Text parts.
 fn fill_computed_str_fields(
     cfg: &crate::config::Config,
     m: &mut PartMap,
@@ -1158,7 +1155,7 @@ fn db_outline_to_node(n: grackle_db::OutlineNode) -> crate::outline::Node {
     }
 }
 
-/// Eval computed Content fields (`fields.lede`, …) into empty Html parts.
+/// Eval computed Content fields (`fields.lede`) into empty Html parts.
 fn fill_computed_content_fields(
     cfg: &crate::config::Config,
     m: &mut PartMap,
@@ -1212,7 +1209,7 @@ fn computed_field_exprs<'a>(
     let schema = cfg.field_expr_schema();
     named
         .into_iter()
-        // `queryable` is engine-consumed at load (a predicate, not a part).
+        // `queryable` is a load-time predicate the engine consumes.
         .filter(|(n, _)| *n != "queryable")
         .filter_map(|(n, f)| Some((n, f.as_expr()?)))
         .filter_map(|(n, src)| {
@@ -1247,9 +1244,9 @@ pub fn page_row(
     m
 }
 
-/// Face for a view's members: prefer `variant` when the theme ships it,
-/// else `layout`. A missing variant is a partial theme (design.md), not
-/// an error; a missing layout face bails.
+/// Face for a view's members: prefer `variant` when the theme ships it, else
+/// `layout`. A missing variant means a partial theme, so it falls through to
+/// `layout`. A missing layout face is an error.
 pub fn member_face<'a>(
     fragments: &crate::assemble::binder::Fragments,
     layout: &'a str,
@@ -1263,7 +1260,8 @@ pub fn member_face<'a>(
     require_face(fragments, layout)
 }
 
-/// Bail unless the theme ships `row--{face}`.
+/// Returns `face` when the theme ships `row--{face}`, else an error listing
+/// the faces it has.
 pub fn require_face<'a>(
     fragments: &crate::assemble::binder::Fragments,
     face: &'a str,
@@ -1278,12 +1276,11 @@ pub fn require_face<'a>(
     )
 }
 
-/// one genuine component, as data: prev/next (absent at the ends) and
-/// the page range (a page with no `url` is the current one). `None` when there
-/// is a single page.
+/// Pagination as data: prev/next (absent at the ends) and the page range (a
+/// page with no `url` is the current one). Returns `None` for a single page.
 ///
-/// `urls[i]` is page i+1's link target, rendered by build from the owning
-/// view's route templates, this producer knows nothing about blogs.
+/// `urls[i]` is page i+1's link target. Build renders those from the owning
+/// view's route templates, so this producer knows nothing about blogs.
 pub fn pagination(current: usize, urls: &[String]) -> Option<PartMap> {
     let total = urls.len();
     if total <= 1 {
@@ -1313,8 +1310,8 @@ pub fn pagination(current: usize, urls: &[String]) -> Option<PartMap> {
     Some(m)
 }
 
-/// The row's content *is* `main`, the null theme wraps it, real themes
-/// pass it through.
+/// The row's content is the whole of `main`. The null theme wraps it; real
+/// themes pass it through.
 pub fn raw(content: &str) -> PartMap {
     let mut m = PartMap::new("raw");
     m.set("content", Part::Html(content.to_string()));

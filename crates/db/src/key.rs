@@ -1,26 +1,24 @@
 //! A stable identity for a row.
 //!
-//! A key is what a row IS rather than where it sits. A position is only
-//! meaningful inside one load, sort the table and every one is wrong, which
-//! cost two bugs before this existed. A key is cheap to clone (one `Arc`
-//! bump), cheap to compare, and, the point, the same value after a rebuild,
-//! so a set resolved against one load still names the same rows in the next.
+//! A position is only meaningful inside one load: sort the table and every
+//! one is wrong. A key is cheap to clone (one `Arc` bump), cheap to compare,
+//! and the same value after a rebuild, so a set resolved against one load
+//! still names the same rows in the next.
 
 use std::fmt;
 use std::sync::Arc;
 
-/// What a row is identified by: a short, stable, caller-chosen string.
+/// A short, stable, caller-chosen string that identifies a row.
 ///
-/// The caller picks the vocabulary, a row's source path, a route's URL,
-/// and only has to guarantee it is unique within its table and stable across
-/// loads. `Arc<str>` rather than `String` because keys are cloned into every
-/// index that mentions the row, and rather than `Arc<String>` because that
-/// would be two pointer hops to reach the bytes.
+/// The caller picks the vocabulary (a row's source path, a route's URL) and
+/// must guarantee it is unique within its table and stable across loads.
+/// `Arc<str>` rather than `String` because keys are cloned into every index
+/// that mentions the row, and rather than `Arc<String>` because that would be
+/// two pointer hops to reach the bytes.
 ///
-/// Compared and hashed BY VALUE, not by pointer. Interning would make both
-/// O(1), and is the obvious optimisation if these ever get hot, but a key
+/// Compared and hashed by value. Interning would make both O(1), but a key
 /// from a previous load would then only match while the intern table outlived
-/// it, which is the one property this type exists to have.
+/// it, and surviving a rebuild is the one property this type exists to have.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Key(Arc<str>);
 
@@ -96,10 +94,7 @@ mod tests {
         let k = Key::new("recipes/carbonara.md");
         let c = k.clone();
         assert_eq!(k, c);
-        assert!(
-            Arc::ptr_eq(&k.0, &c.0),
-            "a clone should be a refcount bump, not an allocation"
-        );
+        assert!(Arc::ptr_eq(&k.0, &c.0), "a clone should be a refcount bump");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Shell axis: map shells wrap one output; fold shells serialize a query.
+//! Shell axis: a map shell wraps one output, a fold shell serializes a query.
 
 use anyhow::{bail, Result};
 use std::path::Path;
@@ -12,7 +12,7 @@ pub const FOLD: &[&str] = &["atom", "sitemap", "search"];
 /// Default when a view omits `shell =`.
 pub const VIEW_DEFAULT: &str = "html";
 
-/// Map shells that wrap HTML documents. Named set so future shells must opt in explicitly.
+/// Map shells that wrap HTML documents. A new map shell has to opt in here.
 pub const DOCUMENT: &[&str] = &["html", "light_html"];
 
 pub fn is_map(name: &str) -> bool {
@@ -23,8 +23,8 @@ pub fn is_document(name: &str) -> bool {
     DOCUMENT.contains(&name)
 }
 
-/// Row renders iff it has a front-matter block or a document shell.
-/// Takes the block, not identity: sidecars grant identity without a block.
+/// True when the row has a front-matter block or a document shell. Reads the
+/// block itself, because a sidecar grants identity without one.
 pub fn renders(has_block: bool, shell: Option<&str>) -> bool {
     has_block || shell.is_some_and(is_document)
 }
@@ -93,7 +93,7 @@ pub fn check_axis_value(name: &str, axis: &str) -> Result<()> {
     );
 }
 
-/// The check a VIEW's `shell =` takes. `registered` is `[shells.*]`.
+/// The check a view's `shell =` takes. `registered` is `[shells.*]`.
 pub fn check_view(name: &str, view: &str, registered: &[&str]) -> Result<()> {
     if is_fold(name) || registered.contains(&name) {
         return Ok(());
@@ -117,7 +117,8 @@ pub fn check_view(name: &str, view: &str, registered: &[&str]) -> Result<()> {
     bail!("view {view}: unknown shell {name:?} — a view takes a {folds}");
 }
 
-/// View with no `from`. Only engine fold shells may omit `from`; script shells need a pool.
+/// View with no `from`. Only an engine fold shell may omit it, and a script
+/// shell needs a pool.
 pub fn check_absent_from(shell: Option<&str>, view: &str, registered: &[&str]) -> Result<()> {
     if shell.is_some_and(is_fold) {
         return Ok(());
@@ -175,9 +176,8 @@ mod tests {
     }
 
     /// The document family is the html half of [`MAP`]: `raw` wraps nothing,
-    /// and a fold shell is not a row's to wear at all. Spelled as a
-    /// partition so that adding a map shell (the future `md`) has to decide
-    /// which side it falls on rather than defaulting to one.
+    /// and a fold shell belongs to a view. Spelled as a partition so a new
+    /// map shell has to pick a side.
     #[test]
     fn the_document_family_is_the_non_raw_map_shells() {
         for name in DOCUMENT {
@@ -189,11 +189,10 @@ mod tests {
         }
     }
 
-    /// **The law**, in all four corners. The two that are not simply
-    /// "identity decides" are the ones the corpus writes: a front-mattered
-    /// `raw` row renders (field-notes' `demos/pane.html`), and an
-    /// identity-less `html` row renders as the degenerate case (grack.com's
-    /// caret draft).
+    /// All four corners. The two that identity alone does not decide are the
+    /// ones the corpus writes: a front-mattered `raw` row renders
+    /// (field-notes' `demos/pane.html`), and an identity-less `html` row
+    /// renders as the degenerate case (grack.com's caret draft).
     #[test]
     fn a_row_renders_iff_it_has_identity_or_a_document_shell() {
         assert!(renders(true, None));

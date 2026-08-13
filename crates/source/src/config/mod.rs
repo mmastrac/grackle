@@ -237,7 +237,6 @@ impl Config {
         cfg.check_rule_address()?;
         if let Some(name) = profile {
             cfg.forced = forced.into_iter().collect();
-            // Attribute profile-written filters.
             for vname in &patched {
                 if let Some(v) = cfg.views.get_mut(vname) {
                     v.filter_profile = Some(name.to_string());
@@ -359,7 +358,8 @@ impl Config {
         }
     }
 
-    /// Rendered non-tree row: body lives in the in-memory store, not the tree re-read.
+    /// Rendered non-tree row: its body lives in the in-memory store. A tree
+    /// collection's row is re-read from the tree.
     pub fn body_held(&self, p: &grackle_model::Row) -> bool {
         p.rendered
             && !self
@@ -477,8 +477,8 @@ impl Config {
         }
     }
 
-    /// Every collection names itself: the name is its identity in the
-    /// `from` namespace, and storage does not imply it.
+    /// Every collection names itself: the name is its identity in the `from`
+    /// namespace, and the source directory is only storage.
     fn table_name(c: &Collection) -> Result<String> {
         if let Some(n) = &c.name {
             return Ok(n.clone());
@@ -515,8 +515,8 @@ impl Config {
     }
 
     /// Fold `[views]` into the load-time namespace shared with collections.
-    /// Whether a view lands is its `path`, recorded here before
-    /// `resolve_default_content` can stand a path down.
+    /// `declared_query_only` is recorded here, before `resolve_default_content`
+    /// can stand a declared path down.
     fn merge_queries(&mut self) -> Result<()> {
         let declared = std::mem::take(&mut self.declared_views);
         for (name, v) in &declared {
@@ -562,10 +562,9 @@ impl Config {
     }
 
     /// Schema for computed-field expressions: `content`, the built-in row
-    /// columns (`title`, `url`, `path`, …), and the `[schema]`-declared
-    /// fields. The built-ins are here because an embedding field reads
-    /// `title` like the old embed template did; evaluation always answered
-    /// them (the bind falls through to the row), only the checker gated.
+    /// columns (`title`, `url`, `path`, ...), and the `[schema]`-declared
+    /// fields. The built-ins are here because evaluation always answered them
+    /// (the bind falls through to the row) while only the checker gated.
     pub fn field_expr_schema(&self) -> grackle_db::filter::Schema {
         let mut s = grackle_model::row_schema();
         for (k, t) in grackle_db::field_schema() {
@@ -578,9 +577,9 @@ impl Config {
     }
 
     /// The full row vocabulary a widget's expression argument may name: the
-    /// built-in columns plus the `[schema]`-declared fields. (Per-subtree
-    /// `.schema.toml` fields live in the loader's schemas, not the config, so
-    /// they are out of scope here.)
+    /// built-in columns plus the `[schema]`-declared fields. Per-subtree
+    /// `.schema.toml` fields live in the loader's schemas, so they are out of
+    /// scope here.
     pub fn row_expr_schema(&self) -> grackle_db::filter::Schema {
         let mut s = grackle_model::row_schema();
         for (k, t) in self.config_declared_schema() {
@@ -690,8 +689,8 @@ impl Config {
         }
     }
 
-    /// Terminated `from`: collection or same-kind union. `*` is invalid
-    ///; see [`whose_from`] for carrier vs asked.
+    /// Terminated `from`: a collection or a same-kind union. `*` is invalid.
+    /// See [`whose_from`] for carrier vs asked.
     fn check_base(&self, carrier: &str, asked: &str, from: &From) -> Result<()> {
         if matches!(from, From::One(s) if s == "*") {
             anyhow::bail!(
@@ -760,7 +759,7 @@ impl Config {
         note
     }
 
-    /// `from` chain, nearest first (acyclic; validated by `query`).
+    /// `from` chain, nearest first. `query` validates that it is acyclic.
     pub fn chain<'a: 'b, 'b>(&'a self, name: &'b str) -> Vec<(&'b str, &'a View)> {
         let mut out = Vec::new();
         let mut cur = name;
@@ -900,11 +899,11 @@ impl Config {
         crate::load::select_path(&rendered, &coords).ok()
     }
 
-    /// The site's embedding declaration: the one `[schema.fields]` entry
-    /// whose expression is embedding-typed, compiled. `None` when the site
-    /// declares no embedding, and nothing embeds. Validation holds the count
-    /// to at most one — `embedding_similarity` reads *the* site embedding,
-    /// so a second field would be silently dead.
+    /// The site's embedding declaration: the one `[schema.fields]` entry whose
+    /// expression is embedding-typed, compiled. Returns `None` when the site
+    /// declares no embedding. Validation holds the count to at most one, since
+    /// `embedding_similarity` reads the site embedding and a second field
+    /// would be silently dead.
     pub fn embedding_field(&self) -> Option<(String, grackle_db::FieldExpr)> {
         let schema = self.field_expr_schema();
         self.schema.fields.iter().find_map(|(name, f)| {
@@ -916,7 +915,7 @@ impl Config {
     /// The text a row embeds as: the embedding field evaluated with
     /// `content` bound to the raw body as markdown. Empty when the site
     /// declares no embedding field or the expression says nothing for this
-    /// row; either way the row simply has no vector.
+    /// row; either way the row has no vector.
     pub fn embedding_text(&self, p: &grackle_model::Row, body: &str) -> Result<String> {
         let Some((_, expr)) = self.embedding_field() else {
             return Ok(String::new());
@@ -943,8 +942,8 @@ impl Config {
         }
     }
 
-    /// The search doc's shape, compiled: one parse per pass, not per row.
-    /// Validation ran these at load, so a loaded config cannot fail here.
+    /// The search doc's shape, compiled once per pass rather than once per
+    /// row. Validation ran these at load, so a loaded config cannot fail here.
     pub fn search_exprs(&self) -> SearchExprs {
         let schema = self.field_expr_schema();
         SearchExprs {

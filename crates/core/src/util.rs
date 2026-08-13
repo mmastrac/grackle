@@ -1,7 +1,7 @@
 //! Small shared helpers.
 
-/// A comma-joined list, or `"(none)"` when empty — the shape the "known X"
-/// diagnostics across the crate share.
+/// Joins `items` with commas, or returns `"(none)"` when empty. The "known X"
+/// diagnostics across the crate share this shape.
 pub(crate) fn join_or_none<S: AsRef<str>>(items: &[S]) -> String {
     if items.is_empty() {
         "(none)".to_string()

@@ -1,18 +1,17 @@
 //! A compact syntax highlighter for the four token classes the theme colours
-//! (`_rouge.scss`): keyword `k`, string `s`, comment `c1`, name `n`. Everything
-//! else, numbers, operators, punctuation, whitespace, is emitted plain and
-//! renders in the default colour, so this classifies into those four buckets and
-//! no further.
+//! (`_rouge.scss`): keyword `k`, string `s`, comment `c1`, name `n`. Numbers,
+//! operators, punctuation and whitespace are emitted plain and render in the
+//! default colour.
 //!
-//! It is deliberately not a grammar. For a four-colour palette, comment / string
-//! / word lexing is the whole job, and a full highlighter (syntect and its
-//! bundled Sublime grammars) would be a heavy dependency, and one that doesn't
-//! even ship the nasm grammar this corpus needs, for a handful of posts. A
-//! language is a comment style, a set of string quotes, and a keyword list.
+//! This is a lexer rather than a grammar. For a four-colour palette, lexing
+//! comments, strings and words is the whole job, and a full highlighter
+//! (syntect and its bundled Sublime grammars) is a heavy dependency for a
+//! handful of posts, one that lacks the nasm grammar this corpus needs. A
+//! language here is a comment style, a set of string quotes, and a keyword
+//! list.
 //!
-//! Escaping matches `markdown::escape_code`: `&`, `<`, `>` only, never
-//! quotes, so a highlighted block escapes the same bytes an unhighlighted one
-//! does.
+//! Escaping matches `markdown::escape_code`: `&`, `<` and `>` only, so a
+//! highlighted block escapes the same bytes an unhighlighted one does.
 
 use std::fmt::Write as _;
 
@@ -21,18 +20,18 @@ struct Lang {
     line: &'static [&'static str],
     /// Block-comment `(open, close)`, if any.
     block: Option<(&'static str, &'static str)>,
-    /// String quote characters; `\` escapes the next byte.
+    /// String quote characters. `\` escapes the next byte.
     strings: &'static [char],
     keywords: &'static [&'static str],
 }
 
-/// The languages this corpus actually fences (`grep '^```'`): rust, c, nasm,
-/// bash, java, yaml, json. `text` and anything unknown fall through to plain.
+/// The languages this corpus fences: rust, c, nasm, bash, java, yaml, json.
+/// `text` and anything unknown return `None` and render plain.
 fn lang(name: &str) -> Option<Lang> {
     let l = match name {
         "rust" => Lang {
             // Char literals share `'` with lifetimes (`'a`), which a byte lexer
-            // can't tell apart, so rust strings are `"` only, a mis-coloured
+            // can't tell apart, so rust strings are `"` only. A mis-coloured
             // lifetime is worse than an uncoloured char literal.
             line: &["//"],
             block: Some(("/*", "*/")),
@@ -154,8 +153,8 @@ fn lang(name: &str) -> Option<Lang> {
     Some(l)
 }
 
-/// Highlight `code` in `name`, or plain-escape it if the language is unknown.
-/// The result is the inner HTML of `<code>…</code>`, the caller owns the
+/// Highlights `code` in `name`, or plain-escapes it if the language is unknown.
+/// The result is the inner HTML of a `<code>` element. The caller owns the
 /// Rouge wrappers.
 pub fn render(name: &str, code: &str) -> String {
     let Some(l) = lang(name) else {
@@ -257,9 +256,9 @@ fn escape_into(out: &mut String, s: &str) {
     }
 }
 
-/// HTML-escape `&`/`<`/`>` only (not quotes), the escaping code blocks and
-/// inline `<code>` share. Using comrak's escaper instead yields `&quot;` and a
-/// diff on every code span containing a double quote.
+/// HTML-escapes `&`, `<` and `>`, the escaping that code blocks and inline
+/// `<code>` share. Quotes pass through: comrak's escaper yields `&quot;` and a
+/// diff on every code span holding a double quote.
 pub(crate) fn escape_plain(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     escape_into(&mut o, s);
@@ -285,8 +284,8 @@ mod tests {
         assert_eq!(render("brainfuck", "x>y"), "x&gt;y");
     }
 
-    /// Rouge escapes `&<>` but not quotes; a highlighted block must match, so a
-    /// string's own quotes survive verbatim inside the span.
+    /// Rouge leaves quotes unescaped, so a highlighted block keeps a string's
+    /// own quotes verbatim inside the span.
     #[test]
     fn quotes_are_not_escaped_inside_strings() {
         let out = render("c", "char* s = \"a\";");
@@ -294,7 +293,6 @@ mod tests {
         assert!(!out.contains("&quot;"), "{out}");
     }
 
-    /// An escaped quote inside a string must not end it early.
     #[test]
     fn a_backslash_escape_does_not_close_a_string() {
         let out = render("c", r#"printf("a\"b");"#);

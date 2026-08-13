@@ -1,18 +1,18 @@
 //! The browser side of search: `grackle-search-core` compiled to
-//! WebAssembly behind a deliberately tiny raw ABI, no wasm-bindgen, no
-//! generated glue. `search.js` is the ~60-line loader that talks to this.
+//! WebAssembly behind a hand-written raw ABI. `search.js` is the ~60-line
+//! loader that talks to it.
 //!
 //! Protocol (all pointers are offsets into the module's linear memory):
 //!
-//!  alloc(len) -> ptr caller-owned scratch to write into
-//!  init(ptr, len) -> 0 | -1 parse /search.bin (postcard) into state
-//!  search(ptr, len) -> u64 query in; (ptr << 32 | len) of a JSON
-//!  array of [url, title, date] out
-//!  (title/date read from the store map)
+//!   alloc(len) -> ptr          caller-owned scratch to write into
+//!   init(ptr, len) -> 0 | -1   parse /search.bin (postcard) into state
+//!   search(ptr, len) -> u64    query in, (ptr << 32 | len) out, pointing at
+//!                              a JSON array of [url, title, date] read from
+//!                              the store map
 //!
-//! Each search result buffer is leaked and reclaimed on the *next* call,
-//! single-threaded, one query in flight, so the previous buffer is dead the
-//! moment a new keystroke queries again.
+//! Each search result buffer is leaked, then reclaimed on the next call.
+//! One query is in flight at a time on a single thread, so the previous
+//! buffer is dead once a new query arrives.
 
 use grackle_search_core::Index;
 use std::sync::Mutex;
@@ -64,7 +64,6 @@ pub unsafe extern "C" fn search(ptr: *const u8, len: usize) -> u64 {
         if i > 0 {
             json.push(',');
         }
-        // Overlay still hardcodes date + title from the store bag.
         let title = store.get("title").map(String::as_str).unwrap_or("");
         let date = store.get("date").map(String::as_str).unwrap_or("");
         json.push('[');

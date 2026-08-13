@@ -1,7 +1,7 @@
 //! Site data model: rows, routes, indexes, and the fields filters may name.
 //!
-//! Domain types live here. Filter machinery is `grackle-db`; loading is
-//! `grackle-source`. Structs are one file each; enums stay in this module.
+//! Domain types live here. Filter machinery is `grackle-db` and loading is
+//! `grackle-source`. Structs get one file each, enums stay in this module.
 
 use grackle_db::filter;
 
@@ -45,20 +45,20 @@ use std::collections::BTreeMap;
 /// How a citation points at a resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cite {
-    /// Bookmarkable address (`[text](…)`, `<a href>`).
+    /// Bookmarkable address (`[text](...)`, `<a href>`).
     Link,
-    /// Inlined bytes (`![…](…)`, `<img>`, `<iframe>`).
+    /// Inlined bytes (`![...](...)`, `<img>`, `<iframe>`).
     Embed,
 }
 
 /// HTML head element kind for a declared meta binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tag {
-    /// `<meta name=… content=…>`
+    /// `<meta name=... content=...>`
     Meta,
-    /// `<meta property=… content=…>`
+    /// `<meta property=... content=...>`
     Property,
-    /// `<link rel=… href=…>`
+    /// `<link rel=... href=...>`
     Link,
 }
 
@@ -88,7 +88,7 @@ impl Node {
 /// What a dependent needs from a dependency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Demand {
-    /// Needs the dependency's bytes (orders work; can form cycles).
+    /// Needs the dependency's bytes (orders work, can form cycles).
     Content,
     /// Needs planning facts only (url, shell, fields). Does not order work.
     Facts,
@@ -101,7 +101,7 @@ pub enum Pool {
     Set(String),
     /// A collection's rows.
     Collection(String),
-    /// A built-in name (`linked_from`, `ancestors`, …), computed per row.
+    /// A built-in name (`linked_from`, `ancestors`, ...), computed per row.
     Derived(String),
 }
 
@@ -149,8 +149,7 @@ pub fn neighbors_in(seq: &[Key], of: &Key) -> (Option<Key>, Option<Key>) {
     )
 }
 
-/// False only when the engine-read `queryable` column says so; rows and
-/// routes alike.
+/// True unless the `queryable` column holds false. Rows and routes alike.
 pub fn queryable(fields: &std::collections::BTreeMap<String, filter::Value>) -> bool {
     fields.get("queryable") != Some(&filter::Value::Bool(false))
 }
@@ -168,9 +167,9 @@ pub fn route_schema(declared: &filter::Schema) -> filter::Schema {
     s.insert("url", Str);
     s.insert("ext", Str);
     s.insert("dir", Bool);
-    // Every route knows its serialization; stamped at mint, engine-owned.
+    // The engine stamps `shell` at mint, so every route has one.
     s.insert("shell", Str);
-    // Derived from the URL through [media_types]; directories are HTML.
+    // Derived from the URL through [media_types]. Directories are HTML.
     s.insert("media_type", Str);
     for (k, t) in declared {
         s.insert(k, *t);
@@ -193,13 +192,14 @@ pub const DERIVED_RELATIONS: &[&str] = &[
     "descendants",
 ];
 
-/// The walk family: adjacency and tree edges over an ORDERED view, resolved
-/// against the view the relation's `from` names (which is why a relation
-/// that reads one must say `from = "<set>"`). A flat view is the degenerate
-/// forest — no URL nests under another, every member is a root, and
-/// `next`/`prev` are list adjacency; a nested view walks depth-first in
-/// view order. Each name is a 0..1 list, so `candidate in next` is the
-/// idiom. Derived-only: a site relation may not take one of these names.
+/// Adjacency and tree edges over an ordered view, resolved against the view
+/// the relation's `from` names, so a relation that reads one must set
+/// `from = "<set>"`.
+///
+/// In a flat view every member is a root and `next`/`prev` are list
+/// adjacency. A nested view walks depth-first in view order. Each name is a
+/// 0..1 list, so `candidate in next` is the idiom. These names are reserved
+/// for derived relations, so a site relation cannot declare one.
 pub const WALK_RELATIONS: &[&str] = &[
     "next",
     "prev",
@@ -211,10 +211,11 @@ pub const WALK_RELATIONS: &[&str] = &[
 
 /// Schema for a tree view's protocol expressions (`first_child` /
 /// `next_sibling`): the member row's own fields, `self` as its URL, and
-/// the walk-scoped lists. `siblings` here INCLUDES self — position
-/// arithmetic (`siblings[index_of(siblings, self) + 1]`) needs your own
-/// place in the chain — unlike the relation env, where self is never a
-/// candidate.
+/// the walk-scoped lists.
+///
+/// `siblings` includes self here, because position arithmetic
+/// (`siblings[index_of(siblings, self) + 1]`) needs the row's own place in
+/// the chain. The relation environment excludes self.
 pub fn walk_env_schema(base: &filter::Schema) -> filter::Schema {
     let mut s = filter::Schema::new();
     for (name, ty) in base {
@@ -249,7 +250,7 @@ pub fn two_row_schema(base: &filter::Schema, relation_names: &[String]) -> filte
     s
 }
 
-/// Intern a computed schema key (`self.date`, …) so reloads stay bounded.
+/// Intern a computed schema key (`self.date`, ...) so reloads stay bounded.
 pub fn intern(s: String) -> &'static str {
     use std::collections::HashSet;
     use std::sync::{Mutex, OnceLock};
@@ -285,9 +286,8 @@ pub fn row_schema() -> filter::Schema {
     s.insert("name", Str);
     s.insert("ext", Str);
     // Metadata namespaces: `.file.*` (filesystem), `.image.*` (decoded image
-    // header, absent off images), `.git.*` (last commit, absent unless
-    // `metadata = ["git"]`). Each is a provider over the row, `Null` where it
-    // has nothing to say.
+    // header, `Null` off images), `.git.*` (last commit, `Null` unless
+    // `metadata = ["git"]`).
     s.insert("file.size", Int);
     s.insert("image.width", Int);
     s.insert("image.height", Int);
@@ -385,11 +385,9 @@ mod row_column_tests {
         assert_eq!(img.field("file.size"), V::Int(42));
         assert_eq!(img.field("image.width"), V::Int(800));
         assert_eq!(img.field("image.height"), V::Int(600));
-        // The flat names moved under their namespace.
         assert_eq!(img.field("size"), V::Null);
         assert_eq!(img.field("width"), V::Null);
         assert_eq!(img.field("height"), V::Null);
-        // `.image.*` is Null off an image.
         let doc = Row {
             size: 10,
             ..Default::default()

@@ -1,25 +1,24 @@
 //! The embed policy and strong URLs.
 //!
-//! What this file holds is one sentence with five consequences: **an output
-//! has two address slots, and which one a citation takes is decided by the
-//! citation's form.**
+//! An output has two address slots, and the citation's form decides which one a
+//! citation takes. Five consequences:
 //!
 //!  1. a rule may decline to route (`embed = true`), and the policy then gives
-//!     its rows a content address under `/static/`, which publishes when
-//!     something embeds it and never otherwise;
+//!     its rows a content address under `/static/`, which publishes only when
+//!     something embeds it;
 //!  2. an authored link to such a row is a load error with the fix spelled,
 //!     because a hash address is not a link's to make;
 //!  3. `[embeds]` off, or narrowed past a row, turns the decline into a
 //!     config with no answer, a load error naming the asset;
-//!  4. the address is the input bytes plus the transform parameters and
-//!     nothing else, so untransformed twins share one address, one store entry
-//!     and one output with two inputs;
+//!  4. the address is the input bytes plus the transform parameters, so
+//!     untransformed twins share one address, one store entry and one output
+//!     with two inputs;
 //!  5. a `/static/` citation resolves back to its input, so the pull publishes
 //!     it and the embedding page's `inputs` holds the edge.
 //!
-//! Built sites throughout: every claim above is about what the finished output
-//! contains or about a fact the render pass writes, and the two the load
-//! alone can answer say so where they are asserted.
+//! These tests build sites throughout: every claim above is about what the
+//! finished output contains or about a fact the render pass writes, and the two
+//! the load alone can answer say so where they are asserted.
 
 use grackle_core::model::graph::Graph;
 use grackle_core::model::{Key, SiteDb};
@@ -29,7 +28,7 @@ use std::path::{Path, PathBuf};
 mod support;
 use support::{build_err, built, load};
 
-/// A 2×3 PNG, real bytes, so an image row is an image row.
+/// A 2x3 PNG, real bytes.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
@@ -38,28 +37,27 @@ const PNG: &[u8] = &[
     0x8b, 0x8f, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// The same picture with one byte of comment after `IEND`, a DIFFERENT byte
-/// string, and so a different address, while still a decodable PNG. The
-/// twin tests need "same bytes" and "different bytes" to be separable facts.
+/// The same picture with one byte appended after `IEND`: a decodable PNG with a
+/// different byte string, and so a different address. The twin tests need "same
+/// bytes" and "different bytes" to be separable facts.
 fn png_variant(tag: u8) -> Vec<u8> {
     let mut v = PNG.to_vec();
     v.push(tag);
     v
 }
 
-/// The addresses this file predicts, computed the way the engine does.
+/// The address the engine computes for these bytes.
 fn addr(bytes: &[u8]) -> String {
     strong::address(bytes, strong::IDENTITY, "png")
 }
 
 /// One site with every address shape beside each other.
 ///
-/// `extends = "none"`, so the two objects rules below are the whole policy
-/// this site has: the first ROUTES (`pics/**`, the bookmarkable assets, what
-/// grack.com's own config does for its whole corpus), the second DECLINES
-/// (`**/*.png`, what the base config ships). The address question
-/// is answered once, by the first rule that answers it, which is why a
-/// `pics/` image never reaches the second rule.
+/// `extends = "none"`, so the two objects rules below are this site's whole
+/// policy: the first routes (`pics/**`, the bookmarkable assets), the second
+/// declines (`**/*.png`, what the base config ships). The first rule to answer
+/// the address question answers it, so a `pics/` image never reaches the second
+/// rule.
 const SITE: &str = r#"
 extends = "none"
 [site]
@@ -114,9 +112,9 @@ fn files() -> Vec<(String, Vec<u8>)> {
               And a download: [the plate](pics/plate.png)\n"
                 .to_vec(),
         ),
-        // The raw-HTML twin of `a.md`: a row whose source IS
-        // HTML never meets comrak, so its embeds resolve through the lol_html
-        // seam instead, and must resolve identically.
+        // The raw-HTML twin of `a.md`: an HTML source never meets comrak, so
+        // its embeds resolve through the lol_html seam and must resolve
+        // identically.
         (
             "d.html".into(),
             b"---\ntitle: Dee\n---\n<p><img src=\"/assets/kite.png\" alt=\"\">\
@@ -187,25 +185,22 @@ fn text(out: &grackle_core::build::SiteOutput, url: &str) -> String {
 
 // ---------------------------------------------------------------------------
 
-/// **The policy is the default, and the pull is still the garbage collector.**
-///
 /// A rule declined to route `assets/kite.png`, so the row has no canonical URL
-/// and one strong one; the page that embeds it resolves to that address, and
-/// the bytes land there. `assets/unseen.png` was declined by the same rule and
-/// nothing embeds it, so it publishes nowhere, which is sentence about
-/// an image nothing cites, now true of an image no rule routes either.
+/// and one strong one. The page that embeds it resolves to that address and the
+/// bytes land there. The same rule declined `assets/unseen.png`, and nothing
+/// embeds it, so it publishes nowhere.
 ///
-/// The three facts are asserted together on purpose: an address with no bytes
-/// under it is a 404 with extra steps, and bytes at an address nothing points
-/// to are a file nobody can reach.
+/// The three facts are asserted together: an address with no bytes under it is
+/// a 404, and bytes at an address nothing points to are a file nobody can
+/// reach.
 ///
 /// Mutations, each red and each restored:
 ///
-/// - delete the `strong_url` arm from `materialize_referenced`'s `at` match ->
+/// - delete the `strong_url` arm from `materialize_referenced`'s `at` match:
 ///   the address resolves and the bytes never publish (the 404);
-/// - make `links::resolve`'s embed branch return `Ok(None)` always -> the page
+/// - make `links::resolve`'s embed branch return `Ok(None)` always: the page
 ///   ships `src="/assets/kite.png"`, which no route answers;
-/// - drop `strong_url` from `by_strong` (index nothing) -> both of the above at
+/// - drop `strong_url` from `by_strong` (index nothing): both of the above at
 ///   once, since the citation resolves to no input at all.
 #[test]
 fn the_policy_addresses_an_embedded_asset_no_rule_routed() {
@@ -223,9 +218,9 @@ fn the_policy_addresses_an_embedded_asset_no_rule_routed() {
         "and the embed points at it: {}",
         text(&out, "/a/")
     );
-    // stage B: the same embed in a raw-HTML row resolves the same way,
-    // and `<iframe>` is in the embed set beside `<img>`. Both spellings of the
-    // path, root-relative and relative to the embedding file, reach it.
+    // The same embed in a raw-HTML row resolves the same way, and `<iframe>` is
+    // in the embed set beside `<img>`. Both spellings of the path,
+    // root-relative and relative to the embedding file, reach it.
     let d = text(&out, "/d/");
     assert_eq!(
         d.matches(&format!("src=\"{kite}\"")).count(),
@@ -234,8 +229,8 @@ fn the_policy_addresses_an_embedded_asset_no_rule_routed() {
     );
     assert!(
         !out.contains_key(&addr(&png_variant(2))),
-        "an asset no rule routes and nothing embeds ships nowhere — the pull \
-         is the garbage collector"
+        "an asset no rule routes and nothing embeds ships nowhere. The pull is \
+         the garbage collector"
     );
 
     // The row side of the same three facts.
@@ -252,24 +247,20 @@ fn the_policy_addresses_an_embedded_asset_no_rule_routed() {
     );
 }
 
-/// **The address is computable at planning**, the hashing law, which
-/// is what keeps "facts at planning; content at materialization" true of
-/// an output whose whole address is a hash.
+/// The address is computable at planning, which keeps "facts at planning,
+/// content at materialization" true of an output whose whole address is a hash.
 ///
-/// Asserted on a LOADED site, before any shell has run and before a single
-/// output byte exists: the address is already on the row, and it is exactly
-/// what `strong::address` says the INPUT bytes and the identity transform's
-/// parameters produce. An address derived from output bytes could not exist at
-/// this point, which is the whole argument in one assertion.
+/// Asserted on a loaded site, before any shell has run and before an output
+/// byte exists: the address is already on the row, and it is what
+/// `strong::address` produces from the input bytes and the identity transform's
+/// parameters. An address derived from output bytes could not exist yet.
 ///
-/// The extension travels with the URL and nothing else about the path does:
-/// two files at two paths holding one byte string get one address (the twin
-/// test below builds on this), so the address cannot be a function of the
-/// name.
+/// The extension travels with the URL and nothing else about the path does. Two
+/// files at two paths holding one byte string get one address, so the address
+/// cannot be a function of the name.
 ///
-/// Mutation: hash `f.rel` beside the bytes in `load::embed_address`, the
-/// twins below stop sharing an address and this equality goes red, which is
-/// the same defect seen from two sides.
+/// Mutation: hash `f.rel` beside the bytes in `load::embed_address`, and the
+/// twins below stop sharing an address while this equality goes red.
 #[test]
 fn the_address_is_the_inputs_and_the_parameters() {
     let db = load(&site("law"));
@@ -286,30 +277,26 @@ fn the_address_is_the_inputs_and_the_parameters() {
     assert_ne!(
         row(&db, "assets/kite.png").strong_url,
         row(&db, "assets/twin.png").strong_url,
-        "and different bytes are simply a different key"
+        "and different bytes are a different key"
     );
 }
 
-/// **The untransformed-twin rule**, live.
-///
-/// Three files hold one byte string. One is ROUTED, so its citations take its
+/// Three files hold one byte string. One is routed, so its citations take its
 /// canonical address and its bytes ship there. The other two are
 /// embed-addressed, and because the address is a pure function of the bytes
-/// they land at one `/static/` entry, which is also, by construction, what
-/// the routed one's strong URL would be if anything asked for it. That is the
-/// design's sentence "an untransformed embed of a routed output shares bytes,
-/// so its hash address IS that output's strong URL", and it is arithmetic
-/// rather than machinery: nothing in the engine compares the two.
+/// they land at one `/static/` entry, which is also what the routed one's
+/// strong URL would be if anything asked for it. Nothing in the engine compares
+/// the two, so that equality is arithmetic rather than machinery.
 ///
-/// The dedupe has a shape in the database too, and it is the interesting one:
-/// **one output, two inputs.** The second twin does not mint a second route
-/// over the first; it joins the existing one's `inputs`, which is what makes
-/// the fanout of EITHER file reach the page that embeds the other, correct,
-/// because editing either one changes which bytes that address stands for.
+/// The dedupe has a shape in the database too: one output, two inputs. The
+/// second twin joins the existing route's `inputs` rather than minting a second
+/// route over the first, so the fanout of either file reaches the page that
+/// embeds the other. That is correct, because editing either one changes which
+/// bytes the address stands for.
 ///
 /// Mutation: delete the `db.routes.get_mut(&at_key)` twin branch in
-/// `materialize_referenced` -> the second twin pushes a duplicate route at one
-/// URL, and the `inputs` assertion goes red with it.
+/// `materialize_referenced`, and the second twin pushes a duplicate route at
+/// one URL while the `inputs` assertion goes red with it.
 #[test]
 fn untransformed_twins_share_one_address_and_one_entry() {
     let dir = site("twins");
@@ -339,7 +326,7 @@ fn untransformed_twins_share_one_address_and_one_entry() {
         text(&out, "/a/")
     );
 
-    // One output, two inputs, the dedupe as the graph sees it.
+    // One output, two inputs: the dedupe as the graph sees it.
     let o = db
         .routes
         .get(&Key::new(&shared))
@@ -358,20 +345,15 @@ fn untransformed_twins_share_one_address_and_one_entry() {
     );
 }
 
-/// **A strong citation is an `inputs` edge** — the reason citation resolution
-/// had to change at all.
-///
 /// `db.by_url` holds canonical row URLs only, so a `/static/{hash}` citation
-/// resolves to NOTHING there: the embedding page's `inputs` would silently
-/// lose the asset, the graph would lose the edge, and an incremental rebuild
-/// would ship `/a/` unchanged after the picture in it was replaced. The second
-/// index is what closes it, and the fanout is where the closure is visible,
-/// editing the asset must reach the page.
+/// resolves to nothing there. Without the second index the embedding page's
+/// `inputs` loses the asset, the graph loses the edge, and an incremental
+/// rebuild ships `/a/` unchanged after the picture in it was replaced. The
+/// fanout is where that closure is visible: editing the asset must reach the
+/// page.
 ///
-/// Mutation: make `build::resolve_citation` consult `by_url` alone -> the edge
-/// vanishes from `inputs`, `/a/` leaves the asset's fanout, and
-/// `io_graph.rs`'s consistency guard is the shape that would have caught it on
-/// a routed asset.
+/// Mutation: make `build::resolve_citation` consult `by_url` alone, and the
+/// edge vanishes from `inputs` while `/a/` leaves the asset's fanout.
 #[test]
 fn a_strong_citation_produces_the_inputs_edge() {
     let dir = site("edge");
@@ -400,26 +382,23 @@ fn a_strong_citation_produces_the_inputs_edge() {
     );
 }
 
-/// **An authored link demands a route**, with the
-/// fix spelled where the author is standing.
+/// An authored link demands a route, and the error spells the fix.
 ///
-/// The target is a known row, the resolver found it, and the config declined
-/// to give it a canonical address. Answering with the strong one would be
+/// The target is a known row, the resolver found it, and the config declined to
+/// give it a canonical address. Answering with the strong address would be
 /// worse than failing: a content address changes the day the bytes do, and a
 /// link is a promise that it will not.
 ///
-/// The control is in the same fixture and is the half that could rot silently:
-/// a link to a ROUTED asset still resolves, so this refusal is about the
-/// address the config declared and not about linking assets.
+/// The control is in the same fixture: a link to a routed asset still resolves,
+/// so this refusal is about the address the config declared.
 ///
 /// Mutations, each red and each restored:
 ///
 /// - delete the `source_to_strong` branch from `links::resolve`'s candidate
-///   loop -> the link falls through to strict mode's generic "matches no source
-///   file or route", which names the file and not the decision;
-/// - answer it with the strong address instead of failing -> the site builds
-///   and ships a hash URL in prose, which is the outcome the refusal exists to
-///   prevent.
+///   loop: the link falls through to strict mode's generic "matches no source
+///   file or route", which names the file rather than the decision;
+/// - answer it with the strong address instead of failing: the site builds and
+///   ships a hash URL in prose, the outcome the refusal exists to prevent.
 #[test]
 fn an_authored_link_to_an_unrouted_asset_is_refused() {
     let dir = site("link");
@@ -437,7 +416,7 @@ fn an_authored_link_to_an_unrouted_asset_is_refused() {
         "and both fixes: {e}"
     );
 
-    // The control: the routed asset's link is fine, and was in the same file.
+    // The control: the routed asset's link resolves, from the same file.
     let dir = site("link-control");
     std::fs::write(
         dir.join("a.md"),
@@ -448,21 +427,18 @@ fn an_authored_link_to_an_unrouted_asset_is_refused() {
     assert!(text(&out, "/a/").contains("href=\"/pics/plate.png\""));
 }
 
-/// **`[embeds]` off, and `[embeds]` narrowed**, the policy's two config
-/// answers, both landing as a load error that names the asset.
+/// `[embeds]` off and `[embeds]` narrowed are the policy's two config answers,
+/// and both land as a load error naming the asset.
 ///
-/// With the policy off, `embed = true` is a rule that names no address at all:
-/// the row can be reached by nothing, which is the config forgetting rather
-/// than the config deciding. Asked at LOAD rather than at the citation, which
-/// is stricter than letter and deliberately so, the question is about
-/// the config's shape, so it needs no citation to be answerable, and the
-/// message can name a path instead of a URL that does not exist.
+/// With the policy off, `embed = true` is a rule that names no address at all,
+/// so nothing can reach the row. That is the config forgetting rather than the
+/// config deciding. The question is about the config's shape, so it is asked at
+/// load rather than at the citation, and the message can name a path instead of
+/// a URL that does not exist.
 ///
-/// The subset case is the same error one clause over, and it carries the globs
-/// so a reader can see what would have to widen.
-///
-/// The control is the third assertion: a subset that ADMITS the asset loads,
-/// so the refusal is about the filter and not about the key being present.
+/// The subset case is the same error one clause over, carrying the globs so a
+/// reader can see what would have to widen. The third assertion is the control:
+/// a subset that admits the asset loads, so the refusal is about the filter.
 ///
 /// Mutations, each red and each restored: delete the `enabled` guard (the site
 /// loads and publishes a hash address the config asked it not to); delete the
@@ -496,18 +472,15 @@ fn the_policy_off_or_narrowed_is_a_load_error_naming_the_asset() {
     assert!(out.contains_key(&addr(&png_variant(1))));
 }
 
-/// **A rule decides an address once**, the config-time refusal, in both
-/// directions.
+/// A rule decides an address once, refused at config time in both directions.
 ///
-/// `route` and `embed` are two answers to one question and they are not
-/// layers: a routed output wins, so a fallback beneath it can never be
-/// reached, and a reader cannot tell which of the two lines is the mistake.
-/// `on_demand` beside `embed` is a dead-key family, it defers a route
-/// this rule does not mint.
+/// `route` and `embed` are two answers to one question. A routed output wins,
+/// so a fallback beneath it is unreachable and a reader cannot tell which of
+/// the two lines is the mistake. `on_demand` beside `embed` is a dead key: it
+/// defers a route this rule never mints.
 ///
-/// Both are asked in `Config::from_toml`, so no walk and no file can change
-/// the answer and every declared profile is projected through the same
-/// deserializer.
+/// `Config::from_toml` asks both, so no walk and no file can change the answer,
+/// and every declared profile goes through the same deserializer.
 ///
 /// Mutations, each red and each restored: delete either bail (the config loads
 /// and the rule's second key configures nothing); narrow the check to
@@ -533,28 +506,23 @@ fn a_rule_may_not_declare_two_addresses() {
     assert!(e.contains("configures nothing"), "the dead key: {e}");
 }
 
-/// **The `{hash}` route token**: a site that wants
-/// hashed CANONICAL addresses says so in a route template, and gets the same
-/// string the policy would have minted.
+/// A site that wants hashed canonical addresses says so in a route template,
+/// and gets the same string the policy would have minted.
 ///
-/// That equality is the point rather than a coincidence, one hash function,
-/// one address per byte string, whichever mechanism asked, and it is what
-/// makes the two mechanisms describable as two spellings of one idea instead
-/// of two schemes that happen to rhyme. Since the rule ROUTES, the row's
-/// address is canonical: an authored link to it resolves, which is the
-/// difference a site buys by spelling it this way.
+/// One hash function gives one address per byte string, whichever mechanism
+/// asked, which is what makes the two mechanisms two spellings of one idea.
+/// Since the rule routes, the row's address is canonical, so an authored link
+/// to it resolves.
 ///
-/// The rule is narrowed to one file on purpose, and the reason is worth
-/// recording: routing the TWINS by `{hash}` is a **route collision**, refused
-/// by the pre-existing unique-URL check naming both files. That is right, a
-/// canonical address belongs to one row, which is law and not this item's
-/// to bend, and it is the sharpest statement of how the two mechanisms
-/// differ. The policy's address is a place in the content store, so sharing it
-/// is dedupe; a route is a row's own address, so sharing it is a collision.
+/// The rule is narrowed to one file on purpose: routing the twins by `{hash}`
+/// is a route collision, refused by the unique-URL check naming both files. A
+/// canonical address belongs to one row, and that is the sharpest statement of
+/// how the two mechanisms differ. The policy's address is a place in the
+/// content store, so sharing it is dedupe. A route is a row's own address, so
+/// sharing it is a collision.
 ///
-/// Mutation: make the token hash something else (the path, a constant) -> the
-/// equality goes red while the site still builds, which is exactly the drift
-/// this pins.
+/// Mutation: make the token hash something else (the path, a constant), and the
+/// equality goes red while the site still builds.
 #[test]
 fn a_route_may_spend_the_content_hash() {
     let hashed = SITE.replace(
@@ -574,10 +542,10 @@ fn a_route_may_spend_the_content_hash() {
     );
     assert!(
         r.strong_url.is_none(),
-        "and this row is ROUTED — the canonical slot is filled, not the strong one"
+        "this row is routed, so the canonical slot is the one filled"
     );
 
-    // Routed, so an authored link to it resolves rather than being refused.
+    // Routed, so an authored link to it resolves.
     std::fs::write(
         dir.join("a.md"),
         b"---\ntitle: Ay\n---\n\nA link: [the kite](/assets/kite.png)\n",
@@ -591,18 +559,15 @@ fn a_route_may_spend_the_content_hash() {
     );
 }
 
-/// **A rule that says neither is still the error it always was**, the guard
-/// this item had to be careful not to delete.
+/// A rule that declares neither address is a load error.
 ///
-/// "No rule supplies a route" is what a claimed row with no address has meant
-/// since there was a walk, and the whole reason `embed = true` is a DECLARED
-/// key rather than the absence of `route` is to keep it: a rule that says
-/// neither has forgotten, a rule that says one has decided, and the engine can
-/// tell them apart because the author wrote which.
+/// `embed = true` is a declared key rather than the absence of `route` for this
+/// reason: a rule that says neither has forgotten, a rule that says one has
+/// decided, and the engine tells them apart because the author wrote which.
 ///
-/// Mutation: read "no route template" as "embed-addressed" in `walk_site`,
-/// this site loads, the `.md` beside it silently stops publishing, and the
-/// only refusal that catches a rules-gap goes with it.
+/// Mutation: read "no route template" as "embed-addressed" in `walk_site`, and
+/// this site loads while the `.md` beside it silently stops publishing, taking
+/// the only refusal that catches a rules-gap with it.
 #[test]
 fn a_rule_that_declares_no_address_at_all_still_fails() {
     let silent = SITE.replace(

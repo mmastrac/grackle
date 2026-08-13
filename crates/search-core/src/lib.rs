@@ -1,22 +1,21 @@
-//! The search core, one implementation of
-//! tokenizing, stemming, index building and ranking, used by both ends:
+//! One implementation of tokenizing, stemming, index building and ranking,
+//! used by both ends:
 //!
 //! - `grackle build` calls `build_index` and ships the result as
 //!   `/search.bin` (postcard);
 //! - the same code compiled to WebAssembly (`search-wasm`) loads those bytes
 //!   in the browser and answers queries as the user types.
 //!
-//! Symmetry by construction: the query goes through the exact `stem()` the
-//! index was built with, because it is not a port, it is the same compiled
-//! function. (This is also why the stemmer is free to stay simple: swapping
-//! in Snowball later is a one-crate change that cannot desynchronize.)
+//! A query goes through the same compiled `stem()` the index was built with,
+//! so the two ends cannot drift apart. Replacing the stemmer with Snowball
+//! stays a one-crate change for the same reason.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 /// Very common words that would dominate postings without informing them.
-/// Hand-set 10 to a line and alphabetical, so a word can be eyeballed as
-/// present or absent; rustfmt's packing loses that, hence the skip.
+/// Hand-set 10 to a line and alphabetical so a word can be checked by eye.
+/// rustfmt's packing loses that layout, hence the skip.
 #[rustfmt::skip]
 const STOPWORDS: &[&str] = &[
     "a", "about", "after", "all", "also", "an", "and", "any", "are", "as",
@@ -32,8 +31,8 @@ const STOPWORDS: &[&str] = &[
     "your",
 ];
 
-/// Light, guarded suffix stripping. Deliberately simple; see the module doc
-/// for why simplicity costs nothing here.
+/// Light, guarded suffix stripping. Returns `None` for a stopword or a word
+/// outside 2..=24 characters.
 pub fn stem(word: &str) -> Option<String> {
     let w = word.to_lowercase();
     if w.len() < 2 || w.len() > 24 || STOPWORDS.contains(&w.as_str()) {
@@ -76,10 +75,10 @@ pub fn tokenize(text: &str) -> Vec<String> {
 /// Visible text of an HTML fragment: characters outside tags, and outside
 /// the raw-text elements whose content is code rather than prose.
 ///
-/// Dropping only the tags is not enough: `<style>` and `<script>` hold text
-/// by the parser's reckoning, so a stylesheet's identifiers would land in
-/// the index as terms. Only the element content goes, prose that
-/// mentions `margin` stays findable by it.
+/// `<style>` and `<script>` hold text as far as the parser is concerned, so
+/// dropping the tags alone would index a stylesheet's identifiers as terms.
+/// Only the content of those two elements goes, so prose mentioning
+/// `margin` stays findable by it.
 pub fn strip_tags(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 2);
     let mut rest = html;
@@ -115,8 +114,8 @@ pub fn strip_tags(html: &str) -> String {
     out
 }
 
-/// The shipped index. `docs` are `(url, store map)`; `terms` maps a stem
-/// to postings `(doc index, quantised TF·IDF)`, strongest first.
+/// The shipped index. `docs` are `(url, store map)`. `terms` maps a stem
+/// to postings `(doc index, quantised TF-IDF)`, strongest first.
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct Index {
     /// `(url, stored display fields)`, keys come from `[schema.search].store`.
@@ -130,7 +129,7 @@ pub struct SearchDoc {
     /// Named fields from `[schema.search].store`, for hit display.
     pub store: BTreeMap<String, String>,
     /// Weighted plain-text streams from `[schema.search].index`, `(boost, text)`.
-    /// The caller decides which fields and weights; this crate only tokenizes.
+    /// The caller decides which fields and weights. This crate only tokenizes.
     pub streams: Vec<(u32, String)>,
 }
 
@@ -201,8 +200,8 @@ pub fn build_index(docs: &[SearchDoc]) -> (Index, IndexStats) {
     )
 }
 
-/// One ranked hit: `(url, store)`. Display still reads `title` / `date`
-/// from the store map.
+/// One ranked hit: `(url, store)`. Display reads `title` / `date` from the
+/// store map.
 pub type Hit = (String, BTreeMap<String, String>);
 
 impl Index {
@@ -215,10 +214,11 @@ impl Index {
     }
 
     /// Rank documents for a query. All tokens but the last match their stem
-    /// exactly; the **last token is a prefix** over the sorted term map, so
-    /// results appear as the user types ("bluet" finds bluetooth). Docs
-    /// matching more distinct tokens rank first, then by summed score; a
-    /// prefix contributes each doc's best expansion, not the sum of all.
+    /// exactly. The last token is a prefix over the sorted term map, so
+    /// results appear as the user types ("bluet" finds bluetooth).
+    ///
+    /// Docs matching more distinct tokens rank first, then by summed score.
+    /// A prefix contributes each doc's best expansion alone.
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
         let raw: Vec<&str> = query
             .split(|c: char| !c.is_alphanumeric() && c != '\'')
@@ -379,9 +379,8 @@ mod tests {
         assert!(idx.search("   ", 10).is_empty());
     }
 
-    /// `<style>`/`<script>` content is code, not prose: it must not become
-    /// searchable terms. Regression for the CSS that was in the shipped
-    /// index (rgba, px, margin, webkit).
+    /// CSS from `<style>` reached the shipped index as terms (rgba, px,
+    /// margin, webkit).
     #[test]
     fn raw_text_elements_are_not_indexable_prose() {
         let html = "<p>real prose</p><style>.a { color: rgba(0,0,0,.5); }</style>\
@@ -393,8 +392,8 @@ mod tests {
         for prose in ["real prose", "more", "end"] {
             assert!(text.contains(prose), "{prose:?} lost from {text:?}");
         }
-        // A `<` followed by a multi-byte char must not split it. (An
-        // unterminated `<` still drops the rest, as it always has.)
+        // A `<` followed by a multi-byte char must split on a char boundary.
+        // An unterminated `<` drops the rest of the input.
         assert_eq!(strip_tags("a < \u{2019}b\u{2019} c").trim(), "a");
         assert!(strip_tags("<p>\u{2019}quoted\u{2019}</p>").contains('\u{2019}'));
         // Uppercase and attribute-bearing forms close too.

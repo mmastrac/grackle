@@ -1,8 +1,8 @@
 //! URL-set parity against a reference build.
 //!
-//! The two answers are not symmetric. A **missing** URL breaks a link the
-//! reference site answered, so it exits non-zero; an **extra** URL is usually
-//! content published since the reference was built, so it is reported only.
+//! A missing URL breaks a link the reference site answered, so it exits
+//! non-zero. An extra URL is usually content published since the reference was
+//! built, so it is reported only.
 //!
 //! The reference is any directory of built output, `_site-prod`, or a tree
 //! rsynced from the server.
@@ -17,28 +17,27 @@ use std::path::Path;
 /// Map a built file to the URL a server would answer it at.
 ///
 /// `index.html` is the directory itself (`blog/2022/index.html` ->
-/// `/blog/2022/`). Everything else is its own path. `None` for files that
-/// are not addressable content.
+/// `/blog/2022/`). Everything else is its own path. Returns `None` for
+/// dotfiles and for paths under a dot directory.
 fn url_of(rel: &Path) -> Option<String> {
     let s = rel.to_str()?.replace('\\', "/");
     if s.starts_with('.') || s.contains("/.") {
         return None;
     }
     Some(match s.strip_suffix("index.html") {
-        // "index.html" at the root is "/", not "".
+        // The leading slash turns a root "index.html" into "/".
         Some(dir) => format!("/{dir}"),
         None => format!("/{s}"),
     })
 }
 
-/// Is this URL exempt from parity, a derived asset rather than a page?
+/// Whether `url` is a derived asset that parity skips.
 pub fn exempt(url: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|p| url.starts_with(p.as_str()))
 }
 
-/// Filter a URL set to the addressable, parity-bearing ones. Both sides go
-/// through this, so an exemption or a dotfile can never count as a difference
-/// on one side only.
+/// Filters a URL set to the addressable, parity-bearing ones. Both sides go
+/// through this, so an exemption or a dotfile counts the same on each.
 pub fn parity_set<I: IntoIterator<Item = String>>(
     urls: I,
     exempt_prefixes: &[String],
@@ -88,7 +87,7 @@ impl Parity {
         }
     }
 
-    /// Missing URLs are the failure; extras are news.
+    /// Returns true when nothing is missing. Extra URLs pass.
     pub fn ok(&self) -> bool {
         self.missing.is_empty()
     }
@@ -105,8 +104,8 @@ impl Parity {
     }
 }
 
-/// One capped, labelled list for the parity report, used for both missing and
-/// extra so the two cannot drift in format.
+/// One capped, labelled list for the parity report. Missing and extra share it
+/// so their formats cannot drift.
 fn print_capped(label: &str, note: &str, items: &[String], limit: usize) {
     println!("  {label:<9} {} ({note})", items.len());
     for u in items.iter().take(limit) {
@@ -139,16 +138,16 @@ mod tests {
         );
     }
 
-    /// Dotfiles are build residue, not addressable content, `.htaccess` and
-    /// friends would otherwise read as URLs that one side is always missing.
+    /// `.htaccess` and friends would otherwise read as URLs one side is always
+    /// missing.
     #[test]
     fn dotfiles_are_not_urls() {
         assert!(url_of(Path::new(".htaccess")).is_none());
         assert!(url_of(Path::new("_thumbs/.htaccess")).is_none());
     }
 
-    /// The thumbnail scheme changed on purpose, so neither side's
-    /// derived assets may count as a parity difference.
+    /// The thumbnail scheme differs between builds, so parity has to drop
+    /// derived assets from both sides.
     #[test]
     fn derived_assets_are_exempt_on_both_sides() {
         let ex = vec!["/static/".to_string(), "/_thumbs/".to_string()];
@@ -162,12 +161,11 @@ mod tests {
         assert_eq!(p.shared, 1);
     }
 
-    /// A dotfile on either side is build residue, not a URL.
     #[test]
     fn dotfiles_drop_from_both_sides() {
         let s = parity_set(["/.htaccess".to_string(), "/a/".to_string()], &[]);
-        // Naming the survivor: a count alone passes if the filter kept the
-        // dotfile and dropped the page.
+        // A count alone would pass if the filter kept the dotfile and dropped
+        // the page.
         assert_eq!(s, set(&["/a/"]));
     }
 
@@ -181,7 +179,7 @@ mod tests {
 
         let added = Parity::compare(&set(&["/a/", "/b/", "/c/"]), &reference);
         assert_eq!(added.extra, vec!["/c/"]);
-        assert!(added.ok(), "new content must not fail the check");
+        assert!(added.ok(), "new content must pass the check");
         assert_eq!(added.shared, 2);
     }
 }

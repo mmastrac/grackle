@@ -110,7 +110,8 @@ impl Graph {
 
     /// Materialization order for one output: dependencies first, target last.
     ///
-    /// Content edges recurse; facts edges are leaves (planning already has them).
+    /// Content edges recurse. Facts edges are leaves, since planning already
+    /// has them.
     pub fn pull(&self, target: &Node) -> Vec<Node> {
         if !self.has(target) {
             return Vec::new();

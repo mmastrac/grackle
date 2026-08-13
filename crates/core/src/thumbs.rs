@@ -1,34 +1,31 @@
-//! **Renditions**: the engine's one transform, its
-//! content-addressed cache, and the `/static/` addresses it publishes at.
-//! Replaces `thumbnail.rb`.
+//! Renditions: the engine's one image transform, its content-addressed cache,
+//! and the `/static/` addresses it publishes at.
 //!
-//! A rendition is another output of the same input, made to a **demand**: the
-//! citing edge (`{% image cover.png width=256 %}`) carries the ask, this pass
-//! runs the transform for each distinct ask, and an image's rendition set is
-//! the union of its consumers' asks. There is no rendition config surface,
-//! which is answered by what got built: no parameterized shell, no
-//! transform stage upstream of `raw`, the demand is edge-carried and the
-//! output carries what it was made with ([`Rendition`], on `Route.rendition`).
+//! A rendition is another output of the same input, made to an ask. The citing
+//! edge (`{% image cover.png width=256 %}`) carries the ask, this pass runs the
+//! transform once per distinct ask, and an image's rendition set is the union
+//! of its consumers' asks. There is no rendition config surface: the ask
+//! travels on the edge and the output records what it was made with
+//! ([`Rendition`], on `Route.rendition`).
 //!
-//! This splits the two jobs `thumbnail.rb` conflated:
+//! Caching and publication are separate:
 //!
-//!  * a **build cache**, `_cache/thumbs/{hash}.{ext}`, gitignored, never
-//!    shipped, keyed by content so it is self-invalidating and safe to delete;
-//!  * a **published location**, `/static/{hash}.{ext}`, where the extension
+//!  * the gitignored build cache, `_cache/thumbs/{hash}.{ext}`, kept out of
+//!    the shipped output and keyed by content, so it is self-invalidating and
+//!    safe to delete.
+//!  * the published location, `/static/{hash}.{ext}`, where the extension
 //!    travels with the URL (no sniffing, no `.htaccess`) and the content hash
 //!    makes `Cache-Control: immutable` correct by construction.
 //!
-//! **The hashing law, and where it is spent**. The address hashes
-//! the *input bytes plus the transform parameters, never the output bytes*, so
-//! it can be named at planning, before the transform runs, which is what lets
-//! a page embed a rendition's URL without waiting for its content. Digests
-//! go through `strong::digest`/`strong::at`, the same mint strong addresses
-//! use, so thumbnail addresses share that arithmetic.
+//! The address hashes the input bytes plus the transform parameters, so it can
+//! be named at planning time, before the transform runs. A page can therefore
+//! embed a rendition's URL without waiting for its content. Digests go through
+//! `strong::digest` and `strong::at`, so thumbnail addresses share the
+//! arithmetic strong addresses use.
 //!
-//! Derived assets are exempt from URL parity, so this scheme is free
-//! to diverge from `_thumbs/{md5}`. The *transform* still matches the plugin:
-//! strip metadata, fit within the ask's box (shrink only), ship the smallest of
-//! {original, PNG, JPEG}.
+//! Derived assets are exempt from URL parity, so this scheme is free to
+//! diverge from `_thumbs/{md5}`. The transform: strip metadata, fit within the
+//! ask's box (shrink only), ship the smallest of original, PNG and JPEG.
 
 use anyhow::{Context, Result};
 use grackle_model::Rendition;
@@ -45,9 +42,9 @@ pub type Renditions = HashMap<Ask, Thumb>;
 
 /// The engine's default rendition of one source, when this build made it.
 ///
-/// The lookup every affordance that places a picture *without writing an ask*
-/// goes through, heroes, cards, gallery members. `{% image %}` does not use
-/// it: a tag carries its own ask, which is the whole point.
+/// Heroes, cards and gallery members place a picture without writing an ask,
+/// so they look the default up here. An `{% image %}` tag carries its own ask
+/// and keys on that instead.
 pub fn default_of<'a>(r: &'a Renditions, src: &str) -> Option<&'a Thumb> {
     r.get(&Ask::thumb(src))
 }
@@ -57,27 +54,26 @@ pub fn default_of<'a>(r: &'a Renditions, src: &str) -> Option<&'a Thumb> {
 pub struct Thumb {
     /// Absolute path in the build cache (`_cache/thumbs/{hash}.{ext}`).
     pub cache_path: PathBuf,
-    /// The published address, `/static/{hash}.{ext}`, no baseurl. This is the
-    /// output's URL and the key it lands at, the same way `Row.url` carries no
-    /// baseurl either, by recorded decision.
+    /// The published address, `/static/{hash}.{ext}`, with no baseurl applied.
+    /// `Row.url` carries none either.
     pub address: String,
-    /// Published URL, baseurl applied, what a citation actually writes.
+    /// Published URL with the baseurl applied, what a citation writes.
     pub url: String,
-    /// Pixel dimensions of the published variant,
-    /// a header read, not a decode, so warm builds stay warm. None when the
-    /// bytes passed through undecodable.
+    /// Pixel dimensions of the published variant, from a header read rather
+    /// than a decode, so warm builds stay warm. `None` when the bytes were
+    /// undecodable and passed through.
     pub dims: Option<(u32, u32)>,
     /// The parameters this output was made with, the value that lands on
     /// `Route.rendition` and lets a pull reproduce it.
     pub rendition: Rendition,
 }
 
-/// Run (or reuse cached) every demanded rendition, in parallel.
+/// Runs, or reuses from cache, every demanded rendition, in parallel.
 ///
 /// `asks` are as written in the citing edge, a root-relative path and the
-/// rendition it asked for. The map is keyed by that same pair so the renderer
-/// can look its own ask up. Asks that agree on both halves collapse to one
-/// entry, and asks whose *bytes* and parameters agree collapse to one cache
+/// rendition it asked for. The map uses that same pair as its key, so the
+/// renderer can look its own ask up. Asks that agree on both halves collapse to one
+/// entry, and asks whose bytes and parameters agree collapse to one cache
 /// entry and one address, because the hash is over content and parameters
 /// rather than over paths.
 pub fn generate(
@@ -90,14 +86,13 @@ pub fn generate(
         .with_context(|| format!("creating thumb cache {}", cache_dir.display()))?;
 
     // Pre-list the cache once: `{hash}` -> `{hash}.{ext}`. A warm build then
-    // needs only to read + hash each source, never to decode or re-encode it.
+    // only reads and hashes each source, skipping decode and re-encode.
     let mut existing: HashMap<String, String> = HashMap::new();
     if let Ok(rd) = std::fs::read_dir(cache_dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            // An extensionless entry is its own hash: the contest's answer for
-            // an input with no extension to normalize, and the warm-cache key
-            // when there is no `.ext` to strip.
+            // An extensionless cache entry is its own hash, so the whole name
+            // is the key.
             let hash = name.split_once('.').map(|(h, _)| h).unwrap_or(&name);
             existing.insert(hash.to_string(), name.clone());
         }
@@ -131,9 +126,8 @@ fn one(
     let bytes = std::fs::read(&source_path)
         .with_context(|| format!("{{% image %}} source not found: {}", source_path.display()))?;
 
-    // Hash key: source bytes plus ask parameters, never the transform
-    // output. A changed image or ask is a different key, so the address is
-    // nameable before the recipe runs. Same mint as strong addresses.
+    // Hash key: source bytes plus ask parameters. A different image or ask is
+    // a different key, so the address is nameable before the transform runs.
     let variant = rendition.variant();
     let hash = grackle_source::strong::digest(&bytes, &variant);
 
@@ -148,10 +142,9 @@ fn one(
         }
     };
 
-    // Warm hit: the recipe already ran for these exact bytes and this exact
-    // ask. The cached filename carries the extension the contest picked, which
-    // is the one part of the address the law cannot supply (see the module
-    // doc), so it is read back rather than recomputed.
+    // Warm hit: the transform already ran for these bytes and this ask. The
+    // cached filename carries the extension the size contest picked, the one
+    // part of the address the hash cannot supply, so read it back.
     if let Some(fname) = existing.get(&hash) {
         let ext = fname.split_once('.').map(|(_, e)| e).unwrap_or_default();
         return Ok(make(ext, cache_dir.join(fname)));
@@ -176,23 +169,18 @@ fn one(
     Ok(make(&ext, cache_path))
 }
 
-/// **The transform**, as a pure function of its inputs and its parameters,
-/// which is the shape the hashing law needs it to have, and the shape that
-/// lets a pull reproduce a rendition from `Route.inputs` + `Route.rendition`
+/// The transform, a pure function of its input bytes and its parameters, so a
+/// pull can reproduce a rendition from `Route.inputs` and `Route.rendition`
 /// alone.
 ///
-/// The contest `thumbnail.rb` runs: the smallest of the original file, a
-/// resized PNG, and a resized JPEG.
+/// Returns the smallest of the original file, a resized PNG and a resized
+/// JPEG, with the extension that describes those bytes. That extension is the
+/// one part of a rendition's address the hash cannot supply.
 ///
-/// Two deliberate improvements over the plugin: GIFs are passed through
-/// verbatim (re-encoding a handful of tiny legacy files risks losing
-/// animation), and the JPEG variant is skipped for images with an alpha
-/// channel (a smaller-but-flattened JPEG must never win over a transparent
-/// PNG, a size-only contest would otherwise silently drop transparency).
-/// Anything that fails to decode is also passed through unchanged.
-///
-/// The returned extension is the contest's answer, and so the one part of a
-/// rendition's address that is a fact about the OUTPUT (module doc).
+/// GIFs pass through verbatim, since re-encoding risks losing animation. An
+/// image with an alpha channel skips the JPEG variant, since a smaller
+/// flattened JPEG would win on size and drop transparency. Bytes that fail to
+/// decode pass through unchanged.
 pub fn render(orig: &[u8], src_ext: &str, r: Rendition) -> Result<(Vec<u8>, String)> {
     if src_ext == "gif" {
         return Ok((orig.to_vec(), "gif".into()));
@@ -200,10 +188,9 @@ pub fn render(orig: &[u8], src_ext: &str, r: Rendition) -> Result<(Vec<u8>, Stri
     let Ok(img) = image::load_from_memory(orig) else {
         return Ok((orig.to_vec(), norm_ext(src_ext)));
     };
-    // Shrink-only fit (ImageMagick `640x600>`): resize preserves aspect and
-    // never upscales because we only call it when a dimension exceeds the box.
-    // A width-only ask leaves height unconstrained, so only the width term can
-    // trip.
+    // Shrink-only fit (ImageMagick `640x600>`): resize preserves aspect, and
+    // the call happens only when a dimension exceeds the box. A width-only ask
+    // leaves the height unconstrained, so only the width term can trip.
     let (max_w, max_h) = (r.max_w, r.max_h.unwrap_or(u32::MAX));
     let fitted = if img.width() > max_w || img.height() > max_h {
         img.resize(max_w, max_h, image::imageops::FilterType::Lanczos3)
@@ -225,7 +212,7 @@ pub fn render(orig: &[u8], src_ext: &str, r: Rendition) -> Result<(Vec<u8>, Stri
     Ok(best)
 }
 
-/// `jpeg` and `jpg` are the same format; publish one spelling.
+/// `jpeg` and `jpg` name one format. Publish one spelling.
 fn norm_ext(ext: &str) -> String {
     match ext {
         "jpeg" => "jpg".into(),
@@ -290,12 +277,11 @@ mod tests {
         assert_eq!((out, ext.as_str()), (b"not an image".to_vec(), "png"));
     }
 
-    /// **The ask reaches the transform**. A width-only ask fits the width and leaves the height to the
-    /// aspect ratio, which is what makes two asks two different outputs
-    /// rather than two names for one.
+    /// A width-only ask fits the width and leaves the height to the aspect
+    /// ratio, so two asks give two outputs.
     ///
-    /// Mutation, red and restored: ignore `r` in `render` and use
-    /// `Rendition::THUMB`'s box -> the 256 ask produces a 640-wide image.
+    /// Mutation check: ignore `r` in `render` and use `Rendition::THUMB`'s box,
+    /// and the 256 ask produces a 640-wide image.
     #[test]
     fn a_width_ask_fits_the_width_and_leaves_the_height() {
         let (out, _) = render(&png_bytes(800, 800), "png", Rendition::width(256)).unwrap();
@@ -303,9 +289,8 @@ mod tests {
         assert_eq!(img.width(), 256, "the ask decided the width");
         assert_eq!(img.height(), 256, "aspect preserved, height unconstrained");
 
-        // A tall image the default box would have shrunk to 600 high is left
-        // taller than that by a width-only ask: the height term is genuinely
-        // absent rather than defaulted.
+        // A width-only ask leaves a tall image taller than the default box's
+        // 600, so the height term is absent rather than defaulted.
         let (out, _) = render(&png_bytes(400, 1600), "png", Rendition::width(256)).unwrap();
         let img = image::load_from_memory(&out).unwrap();
         assert_eq!((img.width(), img.height()), (256, 1024));
@@ -322,8 +307,8 @@ mod tests {
             img.width(),
             img.height()
         );
-        // Accepting either extension cannot catch the bug that matters: an
-        // extension that does not describe the bytes it labels.
+        // Accepting either extension would miss an extension that does not
+        // describe the bytes it labels.
         let want = match ext.as_str() {
             "jpg" => image::ImageFormat::Jpeg,
             "png" => image::ImageFormat::Png,
@@ -339,28 +324,24 @@ mod tests {
         assert_eq!((img.width(), img.height()), (100, 80));
     }
 
-    /// **The hashing law, pinned at the mint**: a rendition's
-    /// address hashes the INPUT bytes plus the parameters, never the bytes the
-    /// transform produced, so it is nameable at planning, before the recipe
-    /// has run.
+    /// A rendition's address hashes the input bytes plus the parameters, so it
+    /// is nameable at planning time, before the transform has run.
     ///
-    /// Asserted the only way that is a measurement rather than a restatement:
-    /// compute the address from the input alone, then run the transform and
-    /// show that its output, different bytes, different length, did not
-    /// change the digest.
+    /// Computes the address from the input alone, then runs the transform and
+    /// shows that its output did not change the digest.
     ///
-    /// This states the law where the transform is; the mint that has to OBEY
-    /// it is `one`, and that is pinned one level up, mutation, red and
-    /// restored: hash the transform's output instead of `bytes` in `one` ->
+    /// `one` is the caller that has to obey this, pinned one level up.
+    /// Mutation check: hash the transform's output instead of `bytes` in `one`,
+    /// and
     /// `io_renditions::a_rendition_address_is_computable_before_the_transform_runs`
-    /// fails, from a fixture that never runs the transform at all.
+    /// fails, from a fixture that runs no transform at all.
     #[test]
     fn the_address_is_the_input_and_the_parameters_not_the_output() {
         use grackle_source::strong;
         let input = png_bytes(800, 800);
         let ask = Rendition::THUMB;
 
-        // Planning: the address, with no transform in sight.
+        // Planning: the address, with no transform run.
         let planned = strong::digest(&input, &ask.variant());
 
         // Materialization: the transform runs and produces different bytes.
@@ -369,7 +350,7 @@ mod tests {
         assert_ne!(
             strong::digest(&out_bytes, &ask.variant()),
             planned,
-            "…and hashing the output would have given a different address"
+            "hashing the output would have given a different address"
         );
 
         // The published address is the planned one, extension apart.
@@ -377,7 +358,7 @@ mod tests {
             strong::at(&planned, &ext),
             format!("/static/{planned}.{ext}")
         );
-        // And the ask is part of the key, so a second ask cannot land on it.
+        // The ask is part of the key, so a second ask cannot land on it.
         assert_ne!(
             strong::digest(&input, &Rendition::width(256).variant()),
             planned

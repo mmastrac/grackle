@@ -20,14 +20,15 @@ pub(crate) fn walk_site(
     let mut dir_spaces: std::collections::HashMap<PathBuf, PathBuf> =
         std::collections::HashMap::new();
     let root = cfg.root();
-    // `None` = no embed subset declared (not the same as empty).
+    // `None` means no embed subset declared. An empty subset admits nothing.
     let embed_subset = cfg.embeds.compiled()?;
     let sources: Vec<PathBuf> = scopes
         .iter()
         .filter_map(|s| s.owned())
         .map(|p| p.to_path_buf())
         .collect();
-    // `exclude` says not content; `source` says content: refuse the contradiction.
+    // `source` says content and `exclude` says otherwise: refuse the
+    // contradiction.
     for s in scopes {
         let Some(src) = s.owned() else { continue };
         if !not_content.keeps_dir(src) {
@@ -45,7 +46,7 @@ pub(crate) fn walk_site(
     }
     let files = store::walk_tree(&root, not_content, cfg.files.gitignore(), &sources)?;
 
-    // View templates are not independently routable; the view owns their routes.
+    // A view owns its template's routes, so the walk drops template files.
     let templates: Vec<PathBuf> = cfg
         .views
         .values()
@@ -56,7 +57,7 @@ pub(crate) fn walk_site(
         .into_iter()
         .filter(|f| !templates.contains(&f.rel))
         .filter(|f| !markers.is_marker(&f.path))
-        // Sidecar declares identity of the file beside it, not by `.toml` name alone.
+        // A sidecar declares the identity of an existing companion file.
         .filter(|f| !sidecars.is_sidecar(&f.rel))
         .filter(|f| {
             std::fs::canonicalize(&f.path)
@@ -89,7 +90,8 @@ pub(crate) fn walk_site(
     let mut pictures: Vec<PathBuf> = Vec::new();
 
     // `queryable` is engine-read: computed here, before any pool exists.
-    // The authored value wins; the `[schema.fields]` expression fills.
+    // The authored value wins, and the `[schema.fields]` expression fills
+    // the rest.
     let queryable_filter = match cfg.schema.fields.get("queryable").and_then(|f| f.as_expr()) {
         Some(src) => {
             let mut env = grackle_model::row_schema();
@@ -105,7 +107,7 @@ pub(crate) fn walk_site(
     };
 
     // Field selectors read authored facts, so front matter is read before
-    // rules run — only when some active rule selects on fields.
+    // rules run, and only when some active rule selects on fields.
     let any_selectors = scopes
         .iter()
         .any(|s| s.rules.iter().any(|r| !r.fields.is_empty()));
@@ -131,7 +133,7 @@ pub(crate) fn walk_site(
         let has_identity = f.has_front_matter || sidecar.is_some();
 
         // Authored facts for rule selectors: markers, then sidecar, then
-        // the file's own block — nearest writer wins.
+        // the file's own block. The nearest writer wins.
         let marker_defaults = markers.defaults_for(&f.rel);
         let early_fm = match any_selectors && f.has_front_matter {
             true => Some(read_front_matter(&f.path)?),
@@ -161,7 +163,8 @@ pub(crate) fn walk_site(
         };
 
         let mut claim: Option<(&Scope, Routing, PathBuf)> = None;
-        // Owning scope asked and passed: not content; only co-owners below may continue.
+        // The owning scope passed, so only co-owners of the same source
+        // may continue.
         let mut owner_passed: Option<&Path> = None;
         for s in scopes {
             if let Some(o) = owner_passed {
@@ -189,8 +192,8 @@ pub(crate) fn walk_site(
             bail!("no rule supplies a route for {}", f.path.display());
         };
         if !routing.published {
-            // Claimed, and the address answer is "nowhere": the row exists
-            // in no build product at all.
+            // Claimed, and the address answer is "nowhere": the row reaches
+            // no build product.
             scope.found.set(scope.found.get() + 1);
             continue;
         }
@@ -208,10 +211,9 @@ pub(crate) fn walk_site(
             }
             None => (scope_rel.clone(), pairing_default.clone()),
         };
-        // Directory components pass through `[files] dirs`: the logical
-        // name is what routes, pairing and schema scopes see; the
-        // physical prefix stays on disk, in section trees, and in the
-        // fundamental path order.
+        // Directory components pass through `[files] dirs`: routes, pairing
+        // and schema scopes see the logical name. The physical prefix stays
+        // on disk, in section trees, and in path order.
         let (logical_rel, dir_order) = match dirs.is_empty() {
             true => (logical_rel, None),
             false => {
@@ -316,12 +318,11 @@ pub(crate) fn walk_site(
         schema::force(&cfg.forced, &schema, &mut checked, &f.path)?;
         let worn = cascade(&checked, &f.rel)?;
 
-        // Reads the block, not identity: sidecar says nothing about the file's bytes.
-        // Front matter wins over the `{order}` capture — the same fact in
-        // two places, adjudicated like dates. The capture is int-compared
+        // Front matter wins over the `{order}` capture: the same fact in two
+        // places, adjudicated like dates. The capture is int-compared
         // downstream, so `2-` sorts before `10-` unpadded. An index row is
-        // its directory's identity, so with no order of its own it wears
-        // the directory's captured one.
+        // its directory's identity, so with no order of its own it wears the
+        // directory's captured one.
         let order = match fm.order {
             Some(o) => Some(o),
             None => {
@@ -346,7 +347,7 @@ pub(crate) fn walk_site(
         };
 
         let rendered = crate::shell::renders(f.has_front_matter, worn.shell.as_deref());
-        // Description page (html output from row fields, not bytes) is not built yet.
+        // A description page (HTML built from row fields) does not exist yet.
         if rendered && object_shaped {
             bail!(
                 "{}: shell = {:?} would render this file as a document, and its \
@@ -522,7 +523,7 @@ pub(crate) fn read_front_matter(path: &Path) -> Result<(store::FrontMatter, usiz
     Ok((fm, body.len()))
 }
 
-/// Image fields name rows; runs after `insert_rows`.
+/// Image fields name rows. Runs after `insert_rows`.
 pub(crate) fn resolve_image_fields(db: &SiteDb, schemas: &Schemas) -> Result<()> {
     for row in db.rows.iter() {
         let dir = row.rel.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -535,7 +536,7 @@ pub(crate) fn resolve_image_fields(db: &SiteDb, schemas: &Schemas) -> Result<()>
                 continue;
             };
             if target.contains("://") || target.starts_with("//") {
-                continue; // outside the site; no row to check it against
+                continue; // outside the site, so no row to check it against
             }
             if db
                 .rows
@@ -554,8 +555,8 @@ pub(crate) fn resolve_image_fields(db: &SiteDb, schemas: &Schemas) -> Result<()>
     Ok(())
 }
 
-/// YAML scalar -> TOML value for selector comparison; non-scalars never
-/// match a selector.
+/// YAML scalar to TOML value for selector comparison. Returns `None` for a
+/// non-scalar, which then matches no selector.
 fn yaml_scalar_to_toml(v: &serde_yaml_ng::Value) -> Option<toml::Value> {
     use serde_yaml_ng::Value as Y;
     match v {

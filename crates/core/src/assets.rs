@@ -1,14 +1,14 @@
 //! Engine asset URL addressing.
 //!
-//! One choke point turns an asset's bytes plus the site's `[assets] addressing`
-//! choice into the URL its referrer names. Today it governs the one stylesheet
-//! every page links: `stable` keeps the human path (`/css/main.css`); `hashed`
-//! mints a content address under `/static` for immutable caching, at the cost
-//! of rewriting every page's `<link>` when the bytes move.
+//! Turns an asset's bytes plus the site's `[assets] addressing` choice into the
+//! URL its referrer names. It applies to the one stylesheet every page links.
+//! `stable` keeps the human path (`/css/main.css`). `hashed` uses a content
+//! address under `/static` for immutable caching, at the cost of rewriting
+//! every page's `<link>` when the bytes move.
 //!
-//! Because a hashed URL is a function of the compiled bytes, the sheet is
-//! compiled ahead of the pages that link it: the sheets compile first, their
-//! URLs land in [`CssUrls`], and every `<head>` reads the resolved URL there.
+//! A hashed URL is a function of the compiled bytes, so the sheets compile
+//! before the pages that link them. Their URLs land in [`CssUrls`], and every
+//! `<head>` reads the resolved URL there.
 
 use anyhow::{bail, Result};
 use std::collections::HashMap;
@@ -24,12 +24,12 @@ pub enum Addressing {
 }
 
 /// Content-addressing variant tag for a compiled stylesheet: part of the hash
-/// key, so a rendition of the same bytes cannot collide with it (see `strong`).
+/// key, so a rendition of the same bytes cannot collide with it.
 const CSS_VARIANT: &str = "css-v1";
 
 impl Addressing {
-    /// Parse the raw config string; an unknown mode is a build error naming the
-    /// vocabulary.
+    /// Parses the raw config string. An unknown mode is a build error naming
+    /// the modes it accepts.
     pub fn parse(s: &str) -> Result<Self> {
         match s {
             "stable" => Ok(Addressing::Stable),
@@ -40,8 +40,8 @@ impl Addressing {
         }
     }
 
-    /// The URL a compiled stylesheet is emitted at and linked by, from the
-    /// theme's stable convention URL and its compiled bytes. `stable` returns
+    /// Returns the URL a compiled stylesheet is emitted at and linked by, from
+    /// the theme's stable convention URL and its compiled bytes. `stable` keeps
     /// the convention untouched. `hashed` replaces it with the content address,
     /// baseurl-prefixed like the convention.
     pub fn css_url(self, baseurl: &str, stable: &str, bytes: &[u8]) -> String {
@@ -80,8 +80,8 @@ impl CssUrls {
         self.map.insert(key(theme), url);
     }
 
-    /// The URL for a theme's sheet, falling back to the stable convention if a
-    /// theme never compiled one, so lookup stays total instead of panicking.
+    /// Returns the URL for a theme's sheet. A theme that never compiled one
+    /// falls back to the stable convention, so every lookup yields a URL.
     pub fn of(&self, baseurl: &str, theme: Option<&str>) -> String {
         self.map
             .get(&key(theme))
@@ -98,7 +98,6 @@ mod tests {
     fn stable_is_the_convention_untouched() {
         let a = Addressing::parse("stable").unwrap();
         assert_eq!(a.css_url("", "/css/main.css", b"body{}"), "/css/main.css");
-        // The bytes do not enter a stable URL, so an edit does not move it.
         assert_eq!(a.css_url("", "/css/main.css", b"other"), "/css/main.css");
     }
 
@@ -110,10 +109,8 @@ mod tests {
             one.starts_with("/static/") && one.ends_with(".css"),
             "{one}"
         );
-        // A one-byte change is a different URL: the churn hashed trades for
-        // immutable caching.
         assert_ne!(one, a.css_url("", "/css/main.css", b"body{ }"));
-        // Same bytes, same URL, regardless of the convention it replaces.
+        // Same bytes, same URL, whatever convention URL they replace.
         assert_eq!(one, a.css_url("", "/css/other.css", b"body{}"));
     }
 

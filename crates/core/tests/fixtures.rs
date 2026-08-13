@@ -1,18 +1,13 @@
 //! Fixture tests: a directory in, a directory out.
 //!
 //! Each fixture under `tests/fixtures/` is a whole site plus what it should
-//! render to. That shape exists because a great many tests in this codebase
-//! were testing *a site* while pretending to test a function: they built
-//! `Row` values by hand, wired up `by_name` themselves, faked the
-//! pagination stamp a route would have carried — reconstructing what the
-//! loader produces and therefore unable to catch a loader bug. A fixture
-//! cannot lie that way, because its input is the same bytes a user would
-//! write.
+//! render to. Its input is the same bytes a user would write, so it catches
+//! loader bugs that tests building `Row` values by hand cannot: those
+//! reconstruct what the loader produces and then assert the reconstruction.
 //!
-//! It does NOT replace unit tests. A test that isolates one rule — a hole in
-//! a fragment, an operator in the filter language — is clearer as a unit test
-//! and should stay one. The line: if the subject is *a site*, it belongs
-//! here; if the subject is *a function*, it does not.
+//! A test that isolates one rule, such as a hole in a fragment or an operator
+//! in the filter language, is clearer as a unit test. If the subject is a site,
+//! it belongs here; if the subject is a function, it does not.
 //!
 //! ```text
 //! tests/fixtures/<name>/site/            the input: grackle.toml + content
@@ -20,14 +15,14 @@
 //! tests/fixtures/<name>/expected-error   ...or the load error it must fail with
 //! ```
 //!
-//! A fixture has `out/` or `expected-error`, never both. Blessing new output:
+//! A fixture has either `out/` or `expected-error`. Blessing new output:
 //!
 //! ```bash
 //! UPDATE_EXPECT=1 cargo test --test fixtures
 //! ```
 //!
-//! Read what it wrote before committing it. A blessing tool that is trusted
-//! blindly is a test suite that asserts the code does what the code does.
+//! Read what it wrote before committing it. A blessing tool nobody checks
+//! turns the suite into an assertion that the code does what the code does.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,13 +37,12 @@ fn render(site: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         .map_err(|e| format!("{e:#}"))?;
     let mut db = grackle_source::load(&cfg).map_err(|e| format!("{e:#}"))?;
     let rendered = grackle_core::build::render_site(&cfg, &mut db).map_err(|e| format!("{e:#}"));
-    // Rendering creates `_cache/` beside the content (thumbnails, embedding
-    // vectors). A fixture's `site/` must stay exactly the bytes its author
-    // wrote, or `git status` goes dirty every time the suite runs and the
-    // next person cannot tell a real change from a test artifact.
+    // Rendering creates `_cache/` beside the content. A fixture's `site/` must
+    // stay the bytes its author wrote, or `git status` goes dirty on every run
+    // and the next person cannot tell a real change from a test artifact.
     let _ = std::fs::remove_dir_all(site.join("_cache"));
     let (out, _) = rendered?;
-    // A route URL is the path it lands at; `/blog/` is `blog/index.html` on
+    // A route URL is the path it lands at: `/blog/` is `blog/index.html` on
     // disk, which is what a fixture author sees in `out/`.
     Ok(out
         .into_iter()
@@ -101,8 +95,8 @@ fn write_tree(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
     }
 }
 
-/// Compare, returning every difference rather than the first — a fixture that
-/// moved three files should say so once.
+/// Returns every difference rather than the first, so a fixture that moved
+/// three files reports all three in one run.
 fn compare(
     expected: &BTreeMap<String, Vec<u8>>,
     actual: &BTreeMap<String, Vec<u8>>,
@@ -140,8 +134,7 @@ fn compare(
     problems
 }
 
-/// The first differing line, with its number — enough to see what happened
-/// without printing a whole page.
+/// The first differing line, with its number.
 fn first_line_diff(want: &str, got: &str) -> String {
     let (mut w, mut g) = (want.lines(), got.lines());
     let mut n = 0;
@@ -199,9 +192,8 @@ fn check(name: &str, dir: &Path, bless: bool) -> Vec<String> {
     }
 }
 
-/// One test over every fixture, collecting all failures before panicking — so
-/// a broken fixture cannot hide the ones after it, and one run tells you
-/// everything that moved.
+/// One test over every fixture, collecting all failures before panicking, so a
+/// broken fixture cannot hide the ones after it.
 #[test]
 fn fixtures() {
     let bless = std::env::var_os("UPDATE_EXPECT").is_some();
@@ -225,7 +217,7 @@ fn fixtures() {
             "{} fixture problem(s) across {} fixture(s):\n  {}\n\n\
              If the change is intentional, re-bless with:\n  \
              UPDATE_EXPECT=1 cargo test --test fixtures\n\
-             then READ the diff before committing it.",
+             then read the diff before committing it.",
             problems.len(),
             names.len(),
             problems.join("\n  ")

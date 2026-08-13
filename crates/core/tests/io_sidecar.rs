@@ -1,20 +1,18 @@
 //! Sidecars: identity for a file that cannot carry a block.
 //!
-//! Identity comes from "a literal block, or a sidecar file", and
-//! says what the second spelling buys: **sidecars split identity from
-//! parsing**. A `.png` with a sidecar is a governed row, declared fields,
-//! schema-validated, a title, a place in the link graph, whose bytes are never
-//! parsed. Which facts a file has and what the pipeline does with it are
-//! separate questions with separate answers, and this file is where the two
-//! answers are pinned apart.
+//! Identity comes from a literal block or a sidecar file, and the second
+//! spelling splits identity from parsing. A `.png` with a sidecar is a
+//! governed row with declared fields, schema validation, a title and a place
+//! in the link graph, whose bytes are never parsed. These tests pin the two
+//! answers apart.
 //!
-//! Built sites rather than loaded ones wherever the claim is about what the
-//! site PUBLISHES (the sidecar is not a row; the image still ships its bytes),
-//! and loaded ones where the claim is about a fact no output can show (the
-//! version fold, the warning that must not fire).
+//! They build a site where the claim is about what the site publishes (the
+//! sidecar is not a row, the image still ships its bytes), and load one where
+//! the claim is about a fact no output can show (the version fold, the warning
+//! that must not fire).
 //!
-//! No corpus site uses a sidecar, so parity is free and every guard here is the
-//! capability's only evidence.
+//! No corpus site uses a sidecar, so every guard here is the capability's only
+//! evidence.
 
 use grackle_core::model::SiteDb;
 use grackle_db::Value;
@@ -23,9 +21,9 @@ use std::path::PathBuf;
 mod support;
 use support::{load, load_err, render};
 
-/// A 2×3 PNG, real bytes, because a sidecar'd image is still an image: the
-/// header read runs on it and a test that fed the loader text named `.png`
-/// would not know if it stopped.
+/// A 2x3 PNG. The bytes are real because the header read runs on a sidecar'd
+/// image, and a test feeding the loader text named `.png` could not tell if
+/// that read stopped.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
@@ -36,11 +34,10 @@ const PNG: &[u8] = &[
 
 /// A site inheriting the base, so the objects rule, the tree rules and the
 /// front-matter gate are the real ones rather than a fixture's idea of them.
-/// The site routes its own images, because
-/// every claim below is about a governed image's own address, `/assets/
-/// kite.png`, the bytes it ships there, the picture refusal that advises a
-/// route, and an embed-addressed row has no address of its own to make those
-/// claims about.
+/// The site routes its own images, because every claim below is about a
+/// governed image's own address (`/assets/kite.png`, the bytes it ships there,
+/// the picture refusal that advises a route), and an embed-addressed row has
+/// no address of its own.
 const CONFIG: &str = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\
                       \n[schema]\nalt = { type = \"string\" }\ncover = { type = \"image\" }\n\
                       \n[[collections]]\nname = \"objects\"\n\
@@ -61,36 +58,30 @@ fn row<'a>(db: &'a SiteDb, rel: &str) -> &'a grackle_core::model::Row {
         .unwrap_or_else(|| panic!("no row for {rel}"))
 }
 
-/// **The headline**: a `.png` with a sidecar is a governed row whose
-/// bytes are never parsed.
+/// A `.png` with a sidecar is a governed row whose bytes are never parsed.
 ///
-/// Every clause of that sentence is a separate assertion, because they come
-/// apart in different directions:
+/// Each clause is a separate assertion, because they come apart in different
+/// directions:
 ///
-/// - **identity**, `front_mattered` true, from a file the image cannot hold;
-/// - **not parsed**, `rendered` false, `body_bytes` 0, and the published bytes
-///   are the PNG, byte for byte;
-/// - **governed**, a declared field validates and lands on the row, and the
-///   title the sidecar wrote is the row's title;
-/// - **still a picture**, the extension fact is untouched, so the header read
-///   still fills 2×3 and the objects index still holds it.
+/// - identity: `front_mattered` is true, from a file the image cannot hold;
+/// - unparsed: `rendered` is false, `body_bytes` is 0, and the published bytes
+///   are the PNG byte for byte;
+/// - governed: a declared field validates and lands on the row, and the title
+///   the sidecar wrote is the row's title;
+/// - still a picture: the extension fact is untouched, so the header read
+///   fills 2x3 and the objects index holds it.
 ///
-/// The two controls are in the same site: a sidecar-LESS image (identity false,
-/// same bytes at the same URL) and an ordinary block-identity page. Neither may
-/// move, and each fails a different wrong implementation, one that gave every
-/// image identity, and one that broke blocks while adding sidecars.
+/// Two controls sit in the same site: an image with no sidecar (identity
+/// false, same bytes at the same URL) and an ordinary block-identity page.
+/// Each catches a different wrong implementation, one giving every image
+/// identity and one breaking blocks while adding sidecars.
 ///
 /// Mutations, each red and each restored: drop the `sidecar.is_some()` term in
-/// `has_identity` (the row loses identity, its title and its `alt`); pass
-/// `has_identity` to `shell::renders` instead of the block, the split
-/// collapsing, and the load dies one line later on the **picture refusal**,
-/// which sits directly downstream of `rendered` and catches it first:
-/// `assets/kite.png: shell = "raw" would render this file as a document, and
-/// its bytes are a picture … Route it `raw``. The message advising a route the
-/// row already wears is the collapse showing through, and it is the failure
-/// mode to expect, not the UTF-8 error, which is what the *picture refusal's*
-/// own mutation produces (`io_sidecar.rs`'s deferred-description test), one
-/// rung further down.
+/// `has_identity` and the row loses identity, its title and its `alt`; pass
+/// `has_identity` to `shell::renders` instead of the block and the split
+/// collapses, so the load dies one line later on the picture refusal
+/// downstream of `rendered`, with a message advising a route the row already
+/// wears.
 #[test]
 fn a_sidecar_gives_an_image_identity_without_parsing_it() {
     let dir = site(
@@ -119,50 +110,47 @@ fn a_sidecar_gives_an_image_identity_without_parsing_it() {
     );
     assert!(
         !kite.rendered,
-        "identity from a sidecar says nothing about the file's bytes — the \
-         split that is the whole feature"
+        "identity from a sidecar says nothing about the file's bytes"
     );
     assert_eq!(kite.body_bytes, 0, "nothing read the image as a body");
     assert_eq!(kite.title.as_deref(), Some("A red kite"));
     assert_eq!(
         kite.fields.get("alt"),
         Some(&Value::Str("a red kite over a field".into())),
-        "a declared field validates and lands, exactly as it would from a block"
+        "a declared field validates and lands, as it would from a block"
     );
     assert_eq!(
         (kite.width, kite.height),
         (Some(2), Some(3)),
-        "the extension fact is untouched: it is still a picture"
+        "the extension fact is untouched, so the header read still runs"
     );
     assert!(
         db.by_name.values().any(|v| v.contains(&kite.key)),
         "and still a picture"
     );
 
-    // The control: the image beside it, with no sidecar, is what it was.
+    // The control: the image beside it, with no sidecar.
     let plain = row(&db, "assets/plain.png");
     assert!(!plain.front_mattered && !plain.sidecar && !plain.rendered);
     assert_eq!(plain.title, None);
-    // And the control on the other side: a block still means what it meant.
+    // The control on the other side: a block.
     let about = row(&db, "about.md");
     assert!(about.front_mattered && !about.sidecar && about.rendered);
     assert_eq!(about.title.as_deref(), Some("About"));
 
-    // What the site publishes: the PNG's own bytes at its own URL, unchanged
-    // by having gained a name.
+    // The site publishes the PNG's own bytes at its own URL, unchanged by
+    // having gained a name.
     let out = render(&dir);
     assert_eq!(
         out.get("/assets/kite.png").map(Vec::as_slice),
         Some(PNG),
-        "a governed image still ships its bytes — `raw` is the transparent shell"
+        "a governed image still ships its bytes through the `raw` shell"
     );
     assert_eq!(out.get("/assets/plain.png").map(Vec::as_slice), Some(PNG));
 
-    // The `explain` line: the fact carries its provenance, because
-    // `true` beside `rendered false` is unreadable without it. And the join's:
-    // a sidecar'd row's OUTPUT is its bytes, identity without content lands
-    // exactly where the file always did, which is the third pair the block
-    // teaches (`front_mattered true / rendered false / output <the file>`).
+    // `explain` carries the fact's provenance, because `true` beside
+    // `rendered false` is unreadable without it. A sidecar'd row's output is
+    // its bytes, so identity without content lands where the file always did.
     assert_eq!(
         grackle_core::debug::row_facts(kite),
         "collection  objects\nrule        **/*.{png,jpg,jpeg,gif,webp,svg}\n\
@@ -178,9 +166,8 @@ fn a_sidecar_gives_an_image_identity_without_parsing_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **A sidecar is governed like any block**: an undeclared key is a
-/// load error naming the knowns, and it names the SIDECAR, which is the file
-/// the author has to edit.
+/// A sidecar is governed like any block: an undeclared key is a load error
+/// naming the knowns and naming the sidecar, the file the author has to edit.
 ///
 /// Mutation: name `f.path` instead of `identity_path` in the `validate` call
 /// and the message sends its reader to the `.png`, a file with nothing in it
@@ -206,16 +193,13 @@ fn an_undeclared_key_in_a_sidecar_is_a_load_error_naming_the_knowns() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **Two sources of identity, no order between them**: a file carrying a block AND wearing a sidecar is a load error.
+/// A file carrying a block and wearing a sidecar is a load error, because
+/// there is no honest precedence rule to write: a sidecar exists for files
+/// that cannot carry a block, so a file doing both has said the same thing
+/// twice in two places that will drift.
 ///
-/// The alternative was a precedence rule, and the argument against it is that
-/// there is no honest one to write: a sidecar exists for files that CANNOT
-/// carry a block, so a file doing both has said the same thing twice in two
-/// places that will drift. It is the marker-collision shape, an unrankable
-/// disagreement, and it gets the marker answer.
-///
-/// Mutation: delete the `bail!` and the site loads with the BLOCK silently
-/// winning (the sidecar's title never appears), which is a precedence rule
+/// Mutation: delete the `bail!` and the site loads with the block silently
+/// winning, so the sidecar's title never appears under a precedence rule
 /// nobody declared.
 #[test]
 fn a_block_and_a_sidecar_on_one_file_is_a_load_error() {
@@ -234,17 +218,16 @@ fn a_block_and_a_sidecar_on_one_file_is_a_load_error() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **The sidecar is a declaration, not content**, no route, no bytes, not in
-/// the URL set.
+/// A sidecar is a declaration: no route, no bytes, absent from the URL set.
 ///
-/// The control is the whole reason the mechanism keys on the PAIR rather than
-/// on the name: `netlify.toml` at the site root names no file beside it, so it
-/// is an ordinary byte row and still ships. A rule spelled "a `.toml` is a
+/// The control shows why the mechanism keys on the pair rather than the name:
+/// `netlify.toml` at the site root names no file beside it, so it is an
+/// ordinary byte row and still ships. A rule spelled "a `.toml` is a
 /// declaration" would have swallowed it silently.
 ///
 /// Mutation: drop the `is_sidecar` filter in `walk_site` and
-/// `/assets/kite.png.toml` joins the published set, the row's own metadata
-/// served as a file.
+/// `/assets/kite.png.toml` joins the published set, serving the row's own
+/// metadata as a file.
 #[test]
 fn a_sidecar_is_not_a_row_and_a_lone_toml_still_is() {
     let dir = site(
@@ -261,14 +244,14 @@ fn a_sidecar_is_not_a_row_and_a_lone_toml_still_is() {
         db.rows
             .get(&grackle_db::Key::new("assets/kite.png.toml"))
             .is_none(),
-        "a sidecar declares a row; it is not one"
+        "a sidecar declares a row rather than being one"
     );
     assert!(
         !db.by_url.contains_key("/assets/kite.png.toml"),
         "and it has no URL to be fetched at"
     );
-    // The control: a `.toml` that speaks for no file is content like anything
-    // else, and the site publishes it.
+    // The control: a `.toml` speaking for no file is content, and the site
+    // publishes it.
     let out = render(&dir);
     assert!(out.contains_key("/netlify.toml"), "{:?}", out.keys());
     assert!(
@@ -279,9 +262,9 @@ fn a_sidecar_is_not_a_row_and_a_lone_toml_still_is() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A sidecar'd row has identity, so it is not degenerate: `renders` reads
-/// the block, the warning reads identity. Sidecar'd `.html` under
-/// `shell = "html"` renders without a warning; a blockless sibling warns.
+/// A sidecar'd row has identity, so it is not degenerate: `renders` reads the
+/// block and the warning reads identity. A sidecar'd `.html` under
+/// `shell = "html"` renders without a warning, and a blockless sibling warns.
 #[test]
 fn a_sidecard_row_earns_no_degeneracy_warning() {
     let dir = site(
@@ -302,23 +285,23 @@ fn a_sidecard_row_earns_no_degeneracy_warning() {
     assert_eq!(named.title.as_deref(), Some("An imported page"));
     assert!(
         named.body_bytes > 0,
-        "a sidecar'd TEXT file that renders is still all body — the sidecar \
-         says what it is, not what is in it"
+        "a sidecar'd text file that renders is still all body, because the \
+         sidecar says what it is rather than what is in it"
     );
-    // The control, in the same load: the file with no identity at all.
+    // The control, in the same load: the file with no identity.
     let unnamed = row(&db, "unnamed.html");
     assert!(!unnamed.front_mattered && !unnamed.rendered);
 
     assert_eq!(
         db.warnings.len(),
         0,
-        "nothing here is degenerate — the sidecar'd row has a name and the \
+        "nothing here is degenerate: the sidecar'd row has a name and the \
          other renders `raw`: {:?}",
         db.warnings
     );
 
-    // …and the shape that IS degenerate, so the assertion above is silence
-    // that means something rather than a warning path nothing reaches.
+    // The degenerate shape, so the silence above means something rather than
+    // naming a warning path nothing reaches.
     let dir2 = site(
         "degenerate-control",
         &[
@@ -344,12 +327,11 @@ fn a_sidecard_row_earns_no_degeneracy_warning() {
     let _ = std::fs::remove_dir_all(&dir2);
 }
 
-/// **A place in the link graph**: an image field is a foreign key to
-/// a row, and a sidecar'd image is that row, carrying the alt text the field's
-/// consumer will want.
+/// An image field is a foreign key to a row, and a sidecar'd image is that
+/// row, carrying the alt text the field's consumer wants.
 ///
-/// The negative half is what makes it a graph rather than a coincidence: point
-/// the field at a path no row loads and the load fails naming the field.
+/// The edge is checked: point the field at a path no row loads and the load
+/// fails naming the field.
 #[test]
 fn an_image_field_resolves_to_a_sidecard_row() {
     let dir = site(
@@ -381,8 +363,7 @@ fn an_image_field_resolves_to_a_sidecard_row() {
     assert_eq!(
         image.fields.get("alt"),
         Some(&Value::Str("a red kite over a field".into())),
-        "following the edge reaches the sidecar's fields — which is what \
-         governance is FOR"
+        "following the edge reaches the sidecar's fields"
     );
 
     // The edge is checked, and the sidecar does not exempt it.
@@ -404,12 +385,12 @@ fn an_image_field_resolves_to_a_sidecard_row() {
     let _ = std::fs::remove_dir_all(&broken);
 }
 
-/// **A row whose identity lives in a second file has to notice that file
-/// changing.** `version` is what the incremental machinery compares; without
-/// the fold, editing a sidecar changes a row's title and nothing knows.
+/// A row whose identity lives in a second file has to notice that file
+/// changing. The incremental machinery compares `version`, so without the fold
+/// editing a sidecar changes a row's title and nothing knows.
 ///
 /// Mutation: drop the `^ sc.version` fold and the two versions are equal while
-/// the titles differ, a rebuild that skips the row.
+/// the titles differ, so a rebuild skips the row.
 #[test]
 fn editing_a_sidecar_moves_the_rows_version() {
     let dir = site(
@@ -438,28 +419,23 @@ fn editing_a_sidecar_moves_the_rows_version() {
     assert_ne!(before.1, after.1, "the title moved");
     assert_ne!(
         before.0, after.0,
-        "so the version must have: the image's own bytes are unchanged, and \
-         they are not the whole of what this row is"
+        "so the version moved too, though the image's own bytes did not"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **The description page is refused, not deferred**.
+/// A picture wearing a document shell is refused where the author wrote it,
+/// for both spellings of identity. The model allows an image an html output,
+/// the object's description page, but that needs an output whose content is
+/// something other than the row's bytes, which the engine does not have.
 ///
-/// An image with a sidecar CAN wear an html output in the model, that is the
-/// object's description page, and it needs an output whose content is not the
-/// row's bytes, which the engine does not have. So the shape is refused where
-/// the author wrote it, for both spellings of identity.
-///
-/// This was once marked as "one line to delete" once renditions landed.
-/// They landed and neither built it (strong addressing gave an input a
-/// second ADDRESS, the transform derived BYTES; a description page is an
-/// output rendered from a row's FIELDS), and a later pass corrected the
-/// pointer rather than inheriting it. The refusal is not an interim.
+/// Renditions did not build it either: strong addressing gives an input a
+/// second address and the transform derives bytes, while a description page is
+/// an output rendered from a row's fields.
 ///
 /// Mutation: delete the check and the load dies on `stream did not contain
-/// valid UTF-8`, the render path reading the PNG as a document body, naming a
-/// file and no reason.
+/// valid UTF-8`, with the render path reading the PNG as a document body and
+/// naming a file with no reason.
 #[test]
 fn a_picture_may_not_wear_a_document_shell() {
     let config = format!(
@@ -480,8 +456,8 @@ fn a_picture_may_not_wear_a_document_shell() {
     assert!(e.contains("not built yet"), "{e}");
     assert!(e.contains("raw"), "the fix is named: {e}");
 
-    // The same refusal without a sidecar, the law is about the file's bytes,
-    // not about where identity came from, so a degenerate image is refused too.
+    // The same refusal without a sidecar: the rule reads the file's bytes, so
+    // a degenerate image is refused too.
     let bare = site(
         "described-bare",
         &[
@@ -496,14 +472,13 @@ fn a_picture_may_not_wear_a_document_shell() {
     let _ = std::fs::remove_dir_all(&bare);
 }
 
-/// **A sidecar is read on the DECLARATION walk**, and this is what that buys:
-/// a file-shaped `exclude` pattern is a statement about *content*, grack.com's
-/// `exclude` lists `*.toml`, and it must not silently unspeak an identity
-/// declaration. The markers' narrowing again, one declaration family newer.
+/// A sidecar is read on the declaration walk, so a file-shaped `exclude`
+/// pattern, a statement about content, cannot unspeak an identity
+/// declaration. grack.com's `exclude` lists `*.toml`.
 ///
-/// Mutation: read sidecars on the content walk instead and this site loses
-/// every sidecar it has, silently, with the images still shipping, the
-/// failure mode that is invisible in a build's file list.
+/// Mutation: read sidecars on the content walk instead and this site silently
+/// loses every sidecar it has while the images still ship, which a build's
+/// file list cannot show.
 #[test]
 fn a_content_exclude_does_not_unspeak_a_sidecar() {
     let dir = site(

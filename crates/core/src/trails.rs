@@ -1,16 +1,12 @@
 //! Breadcrumb trails: where a row or a route sits in the site.
 //!
-//! One family, five entry points, all answering the same question in
-//! different currencies: `home_url` (the i18n member's root), `trail_root`
-//! (Home), `ancestors` (what the URL nests under),
-//! `listing_title_and_trail` (a view route's own naming), `post_trail`
-//! (a row's archive chain).
+//! Entry points: `home_url` (the i18n member's root), `trail_root` (Home),
+//! `ancestors` (what the URL nests under), `listing_title_and_trail` (a view
+//! route's own naming), `post_trail` (a row's archive chain).
 //!
-//! There are exactly two producers of a crumb, and the split is the point:
-//! the **URL climb** supplies every level the path nests under, and
-//! a collection's declared `trail` view supplies the subdivision chain,
-//! which renders from a row's own group keys and so cannot be recovered
-//! from the path at all.
+//! The URL climb supplies every level the path nests under. A collection's
+//! declared `trail` view supplies the subdivision chain, which renders from a
+//! row's own group keys and cannot be recovered from the path.
 
 use anyhow::{Context, Result};
 
@@ -22,9 +18,8 @@ fn crumb_tmpl(v: &View) -> Option<&crate::config::LocalizedStr> {
 }
 
 /// The URL "Home" means for an i18n member: that member's homepage when a
-/// translated root index exists, else the site root. Existence-checked, not
-/// assumed, a member with translated posts but no translated homepage keeps
-/// linking `/`.
+/// translated root index exists, else `/`. A member with translated posts but
+/// no translated homepage keeps linking `/`.
 pub fn home_url(cfg: &Config, db: &SiteDb, member: &str) -> String {
     let pairing = cfg.pairing_axis();
     let canon = pairing.and_then(|(_, a)| a.canonical()).unwrap_or("");
@@ -45,14 +40,12 @@ pub fn home_url(cfg: &Config, db: &SiteDb, member: &str) -> String {
     "/".to_string()
 }
 
-/// Every trail roots the same way: Home, resolved per
-/// i18n member, the engine's "home" string, and a home URL that is
-/// existence-checked rather than assumed.
+/// The single root crumb every trail starts with: the engine's "home" string
+/// at the i18n member, linked to [`home_url`].
 ///
-/// Home is *all* the root is: every crumb between it and the
-/// current page comes from climbing the URL through [`ancestors`], so a
-/// collection never names itself. `/fr/blog/` is found that way rather
-/// than built by string-prefixing a configured index.
+/// Crumbs between the root and the current page come from climbing the URL
+/// through [`ancestors`], so `/fr/blog/` is found there rather than built by
+/// string-prefixing a configured index.
 pub fn trail_root(cfg: &Config, db: &SiteDb, member: &str) -> Vec<(String, Option<String>)> {
     vec![(
         cfg.i18n_string("home", member).to_string(),
@@ -60,10 +53,9 @@ pub fn trail_root(cfg: &Config, db: &SiteDb, member: &str) -> Vec<(String, Optio
     )]
 }
 
-/// A listing route's title and provenance trail: the view's declared
-/// `title`/`crumb` templates rendered over the route's group params, each
-/// grouped *ancestor* linked to its own archive, this route's crumb as the
-/// inert tail. Naming is the view's, not the layout kind's.
+/// A listing route's title and trail: the view's declared `title`/`crumb`
+/// templates rendered over the route's group params, each grouped ancestor
+/// linked to its own archive, this route's crumb as the unlinked tail.
 #[allow(clippy::type_complexity)]
 pub fn listing_title_and_trail(
     cfg: &Config,
@@ -72,17 +64,17 @@ pub fn listing_title_and_trail(
     v: &View,
     r: &Route,
 ) -> Result<(String, Vec<(String, Option<String>)>)> {
-    // Listings render at the view's i18n member: the route carries it
-    // for partitioned materializations; absent = the canonical.
+    // Listings render at the view's i18n member. A partitioned
+    // materialization carries it on the route. Absent, it is the canonical.
     let loc_owned = cfg.pairing_member(r);
     let loc = loc_owned.as_str();
-    // enum records: a grouped param renders its record's localized
-    // name, "méta" on the French tag page, "Dinner" for a course,
-    // while routes keep slugs and keys/params keep ids.
+    // A grouped param renders its record's localized name ("méta" on the
+    // French tag page, "Dinner" for a course), while routes keep slugs and
+    // keys and params keep ids.
     let fields = cfg.group_specs(view);
     let param = |tok: &str| -> Option<String> {
-        // Bare and `group:`-qualified tokens name the same group param; no other
-        // namespace is in scope in a listing trail.
+        // Bare and `group:`-qualified tokens name the same group param. No
+        // other namespace is in scope in a listing trail.
         let (ns, k) = crate::template::classify(tok);
         if matches!(ns, Some(n) if n != "group") {
             return None;
@@ -106,19 +98,17 @@ pub fn listing_title_and_trail(
     let title = match &v.title {
         Some(t) => text(t).with_context(|| format!("view {view}: title"))?,
         // Empty title falls through the i18n string keyed on the view name
-        // (base `@home`/`@blog`). Unknown views collapse to "" rather than
-        // leaking the config key. Grouped archives keep the group key.
+        // (base `@home`/`@blog`). An unknown view collapses to "" rather than
+        // leaking the config key.
         None => r
             .key
             .clone()
             .unwrap_or_else(|| cfg.i18n_string(view, loc).to_string()),
     };
     let tail = match r.page {
-        // Paginated trails keep the engine's `page` string for now, crumb
-        // templates for paginated views are punted with open question 30
-        // (pagination × subdivision). Page *one* is not a page-of, though:
-        // it is the view's root, so it names itself in the tail the way
-        // every other listing does.
+        // Crumb templates for paginated views are unsupported, so a page past
+        // the first takes the engine's `page` string. Page one is the view's
+        // root and names itself in the tail like any other listing.
         Some(p) if p > 1 => Some(cfg.i18n_string("page", loc).replace("{n}", &p.to_string())),
         _ => match crumb_tmpl(v) {
             Some(t) => Some(text(t).with_context(|| format!("view {view}: crumb"))?),
@@ -126,9 +116,9 @@ pub fn listing_title_and_trail(
         },
     };
     let mut trail = trail_root(cfg, db, loc);
-    // The landing chain: URL ancestors between the root and this
-    // route are crumbs, /recipes/courses/dinner/ climbs through the
-    // /recipes/ landing, /blog/tags/rust/ through /blog/.
+    // URL ancestors between the root and this route become crumbs:
+    // /recipes/courses/dinner/ climbs through the /recipes/ landing,
+    // /blog/tags/rust/ through /blog/.
     for (url, label) in ancestors(cfg, db, &r.url) {
         trail.push((label, Some(url)));
     }
@@ -148,11 +138,10 @@ pub fn listing_title_and_trail(
 
 /// A post's breadcrumb trail: Home, landings under its URL, then the
 /// collection's `trail` view chain rendered with the post's group keys,
-/// ending in the inert day. Drafts trail like any other row; selection is
-/// the profile's job, and the address is the profile's `baseurl`.
+/// ending in the unlinked day. Drafts trail like any other row.
 ///
-/// [`ancestors`] matches only ungrouped view roots, so year/month archives
-/// come from `trail` (group keys), not from path segments.
+/// [`ancestors`] matches only ungrouped view roots, so year and month
+/// archives come from the `trail` view's group keys.
 pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<String>)> {
     let loc_owned = cfg.pairing_member(p);
     let loc = loc_owned.as_str();
@@ -160,7 +149,6 @@ pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<Str
     for (url, label) in ancestors(cfg, db, &p.url) {
         t.push((label, Some(url)));
     }
-    // Whichever collection declares `trail`.
     let trail_view = cfg.collections.values().find_map(|c| c.trail.as_deref());
     let mut chained = false;
     if let Some(trail_view) = trail_view {
@@ -192,8 +180,8 @@ pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<Str
             }
         }
     }
-    // The inert tail: a bare day only reads after year › month crumbs, so
-    // with no archive chain declared the whole date is the honest crumb.
+    // A bare day only reads after year and month crumbs, so without an
+    // archive chain the tail is the whole date.
     if let Some(d) = p.as_date("date") {
         let tail = if chained {
             d.format("%-d").to_string()
@@ -205,11 +193,10 @@ pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<Str
     t
 }
 
-/// Ancestor pages of a URL, outermost first, the tree relation from.
+/// Ancestor pages of a URL, outermost first.
 ///
 /// Walks the URL upward and keeps the levels that are themselves rendered
-/// pages, which is what `breadcrumb.rb` did by scanning every page for a
-/// matching url. Here it is a lookup, because the tree is indexed.
+/// pages.
 pub fn ancestors(cfg: &Config, db: &SiteDb, url: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut cur = url.trim_end_matches('/');
@@ -219,9 +206,9 @@ pub fn ancestors(cfg: &Config, db: &SiteDb, url: &str) -> Vec<(String, String)> 
             break;
         }
         let parent = format!("{cur}/");
-        // an i18n-axis URL prefix makes the homepage look like a
-        // directory ancestor of every /fr/… URL, but Home is the trail
-        // root's job, so skip it here or it doubles.
+        // An i18n-axis URL prefix makes the homepage look like a directory
+        // ancestor of every /fr/... URL. The trail root already supplies
+        // Home, so skipping here avoids a duplicate crumb.
         if let Some((_, axis)) = cfg.pairing_axis() {
             if axis.values.iter().any(|l| parent == format!("/{l}/")) {
                 continue;
@@ -237,21 +224,21 @@ pub fn ancestors(cfg: &Config, db: &SiteDb, url: &str) -> Vec<(String, String)> 
                 out.push((parent, t.clone()));
             }
         } else if let Some(r) = db.routes.iter().find(|r| {
-            // "Is this a view route" is the `view` column being non-empty.
             r.view.is_some()
                 && r.url == parent
-                // The view's ROOT route, not one of its grouped archives:
-                // group keys accumulate in `params` along the subdivision
-                // chain, so empty means ungrouped. Not `key`, which a
-                // paginated view stamps with a synthetic `"page 1"` on its
-                // first route, that would hide `/blog/` from the climb.
+                // The view's root route rather than one of its grouped
+                // archives: group keys accumulate in `params` along the
+                // subdivision chain, so empty means ungrouped. A paginated
+                // view stamps a synthetic `"page 1"` into `key` on its first
+                // route, so testing `key` here would hide `/blog/` from the
+                // climb.
                 && r.params.is_empty()
                 && r.page.is_none_or(|n| n == 1)
         }) {
-            // Materialized landing above this URL is an ancestor like any
-            // index page. Crumb is the view's (crumb, else title) at the
-            // route's i18n member. Mode-B landings never reach here: the
-            // claimed row matched above and the row title wins.
+            // A materialized landing above this URL is an ancestor like any
+            // index page. Its crumb is the view's `crumb`, else its `title`,
+            // at the route's i18n member. A landing that claims a row took
+            // the branch above, where the row's own title wins.
             if let Some(v) = r.view.as_deref().and_then(|n| cfg.views.get(n)) {
                 if let Some(t) = crumb_tmpl(v) {
                     let loc_owned = cfg.pairing_member(r);

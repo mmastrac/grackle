@@ -1,14 +1,13 @@
 //! A table: rows of one type, and everything you can do to them without
 //! knowing what that type is.
 //!
-//! A row here is whatever answers `filter::Row`, a name goes in, a typed
-//! value comes out. That is the whole contract, and it is what lets one
-//! `matching` serve every row type a caller defines.
+//! A row here is whatever answers `filter::Row`: a name goes in, a typed
+//! value comes out. That contract is what lets one `matching` serve every row
+//! type a caller defines.
 //!
-//! Keys, not positions, are the currency. Every index in this engine names
-//! rows by `Key`, so a query result composes with an index result without
-//! either knowing what the other selected on, and a set outlives the load it
-//! was built against, which a position cannot.
+//! Every index in this engine names rows by `Key`, so a query result composes
+//! with an index result without either knowing what the other selected on,
+//! and a set outlives the load it was built against.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -58,10 +57,8 @@ impl<R: Keyed> Table<R> {
         }
     }
 
-    /// Rebuilds the position map, which is what makes a `Key` held across a
-    /// sort still resolve.
-    /// Drop rows that fail the predicate, reindexing so held `Key`s still
-    /// resolve, the same contract `sort_by` keeps.
+    /// Drop rows that fail the predicate. Held `Key`s still resolve
+    /// afterwards, as they do across `sort_by`.
     pub fn retain(&mut self, f: impl FnMut(&R) -> bool) {
         self.rows.retain(f);
         self.reindex();
@@ -92,8 +89,8 @@ impl<R: Keyed> Table<R> {
         self.rows.get_mut(i)
     }
 
-    /// Mutate every row in place. Keys are unchanged by construction, a caller
-    /// revising fields, not identities, so the position index stays valid.
+    /// Mutate every row in place. A caller revises fields, so keys are
+    /// unchanged and the position index stays valid.
     pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, R> {
         self.rows.iter_mut()
     }
@@ -122,8 +119,8 @@ impl<R: Row + Keyed> Table<R> {
         self.rows.iter().filter(move |r| f.eval(*r))
     }
 
-    /// The keys a filter admits, in table order, `matching` for callers that
-    /// need to name the rows rather than read them.
+    /// The keys a filter admits, in table order, for callers that name the
+    /// rows rather than read them.
     pub fn select(&self, f: &Filter) -> Vec<Key> {
         self.rows
             .iter()
@@ -135,10 +132,9 @@ impl<R: Row + Keyed> Table<R> {
     /// The keys a filter admits within `within`, a set the caller narrowed
     /// by something the query language cannot say (a locale, a collection).
     ///
-    /// Order follows `within`, not the table, so a caller that sorted its
-    /// subset keeps that sort. A key naming no row is dropped rather than
-    /// panicking: `within` may have been built against an earlier load, which
-    /// is the whole reason these are keys.
+    /// Order follows `within`, so a caller that sorted its subset keeps that
+    /// sort. A key naming no row is dropped: `within` may have been built
+    /// against an earlier load, which is the whole reason these are keys.
     pub fn select_within(&self, within: &[Key], f: &Filter) -> Vec<Key> {
         within
             .iter()
@@ -156,7 +152,7 @@ impl<R: Row + Keyed> Table<R> {
     /// Resolve a view within `within`.
     ///
     /// Sorting is stable, so a view with no `order_by` keeps `within`'s order
-    /// rather than inventing one, and a partial sort leaves ties as they came.
+    /// and a partial sort leaves ties as they came.
     pub fn view_within(&self, within: &[Key], v: &View) -> Vec<Key> {
         let mut out = self.select_within(within, &v.filter);
         if !v.order_by.is_empty() {
@@ -290,7 +286,7 @@ mod tests {
     }
 
     /// A key naming no row is dropped, which is how a set built against an
-    /// earlier load degrades rather than panicking.
+    /// earlier load degrades.
     #[test]
     fn select_within_ignores_keys_that_name_nothing() {
         let within = [Key::new("a"), Key::new("gone")];

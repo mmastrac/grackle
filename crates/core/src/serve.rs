@@ -1,28 +1,20 @@
 //! `grackle serve`: the resident database behind a raw-hyper HTTP server.
 //!
-//! This is the phase change from compiler to CMS: the `SiteDb` and
-//! the rendered output live in the process across requests and are served from
-//! memory, no output directory, exactly what calls for. A file watcher
-//! turns saves into a background re-render and pings the browser to reload.
+//! The `SiteDb` and the rendered output live in the process across requests
+//! and are served from memory, with no output directory. A file watcher turns
+//! saves into a background re-render and pings the browser to reload.
 //!
-//! v1 is deliberately coarse. incremental invalidation (rebuild only the
-//! pages that depend on the changed row) is future work; here the watcher just
-//! **rebuilds the whole world** on any content change. At ~0.4s warm that is
-//! already imperceptible for this site, and it keeps the first cut small: the
-//! resident half of the thesis is real; the incremental half comes later.
+//! The watcher rebuilds the whole site on any content change. At about 0.4s
+//! warm that is imperceptible for this site. Incremental invalidation,
+//! rebuilding only the pages that depend on the changed row, comes later.
 //!
-//! **The pull model, and what this file does not yet do**.
-//! Build is "pull every output" and serve is "pull this one".
-//! That is a function rather than a sentence now, `grackle_model::graph`
-//! builds the dependency graph at planning and answers both halves
-//! (`Graph::fanout` for what a changed input invalidates, `Graph::pull` for
-//! the ordered work one output stands on), and nothing here calls either.
-//! That is the item's stated scope, not an oversight: the two upgrades this
-//! file owes are `render` becoming a fanout-scoped re-render rather than a
-//! whole-world one, and `handle` materializing a route it has not built yet
-//! instead of 404ing. Both want a resident `SiteDb` that survives a request,
-//! which v1 has, and an output map that can be written into mid-flight, which
-//! it does not. The graph is the half that was missing.
+//! `grackle_model::graph` builds the dependency graph at planning and answers
+//! both halves of the pull model (`Graph::fanout` for what a changed input
+//! invalidates, `Graph::pull` for the ordered work one output stands on).
+//! Nothing here calls either yet. The two upgrades this file owes: `render`
+//! becoming a fanout-scoped re-render, and `handle` materializing a route it
+//! has not built yet rather than 404ing. Both want an output map that can be
+//! written into mid-flight, which this does not have.
 
 use anyhow::{Context, Result};
 use keepcalm::SharedMut;
@@ -47,32 +39,30 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A rendered snapshot plus a version the browser polls to know when to reload.
 ///
-/// `Clone` is required by `new_rcu` (it builds a copy-on-write cloner) but is
-/// never invoked at runtime, the watcher replaces the whole snapshot with
-/// `set`, not `write`, so the map is never actually deep-copied.
+/// `new_rcu` requires `Clone` to build its copy-on-write cloner. The watcher
+/// replaces the whole snapshot with `set` rather than `write`, so the map is
+/// never deep-copied at runtime.
 #[derive(Clone)]
 struct Snapshot {
     version: u64,
     pages: SiteOutput,
-    /// The inspector's payload, rebuilt with the site so it can never
-    /// describe a database the pages didn't come from.
+    /// The inspector's payload, rebuilt with the site so it always describes
+    /// the database the pages came from.
     debug: Vec<u8>,
 }
 
-/// An RCU cell (keepcalm): reads are lock-free clones of the current snapshot
-/// and never contend with the writer; the watcher swaps a whole new snapshot in
-/// with `set`, which, unlike an RCU write lock, skips the copy entirely. This
-/// is exactly the read-mostly, wholesale-replaced shape a resident site wants.
+/// An RCU cell (keepcalm): a read is a lock-free clone of the current snapshot
+/// and does not contend with the writer. The watcher swaps a whole new snapshot
+/// in with `set`, which skips the copy an RCU write lock would make.
 type Shared = SharedMut<Snapshot>;
 
 const VERSION_PATH: &str = "/__grackle/version";
 
 pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()> {
-    // The base theme is compiled into the binary, which is right for
-    // publishing and wrong for iterating ON the base: an edit to
-    // `assets/base/` would need a rebuild before the preview moved. When the
-    // source tree this binary came from is still on disk, read from it
-    // instead, so the floor gets the same edit-reload loop the gallery has.
+    // The base theme is compiled into the binary, so an edit to `assets/base/`
+    // would need a rebuild before the preview moved. When the source tree this
+    // binary came from is still on disk, read from it instead, so the base
+    // gets the same edit-reload loop the gallery has.
     if crate::base::use_source_tree_if_present() {
         println!("grackle: base theme is live from the source tree (dev build)");
     }
@@ -104,9 +94,8 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
             tx.clone(),
             rx,
         )?;
-        // Stale-while-revalidate: the first render served whatever
-        // embeddings the cache had; bring them current off-thread and
-        // re-render when done.
+        // Stale-while-revalidate: the first render served whatever embeddings
+        // the cache had. Bring them current off-thread and re-render when done.
         embed_in_background(&root, pending, tx);
 
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -124,7 +113,7 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
                     let shared = shared.clone();
                     async move { handle(req, shared).await }
                 });
-                // Client-side resets (BrokenPipe etc.) are normal; ignore them.
+                // Client-side resets (BrokenPipe etc.) are normal, so ignore them.
                 let _ = http1::Builder::new().serve_connection(io, service).await;
             });
         }
@@ -150,10 +139,9 @@ async fn handle(
         ));
     }
 
-    // The inspector owns `/__debug/` outright: served from the binary,
-    // never from the site, never emitted by a build, and a miss inside the
-    // prefix 404s here rather than falling through, so a site page cannot
-    // shadow it.
+    // The inspector owns `/__debug/` outright, served from the binary. A miss
+    // inside the prefix 404s here rather than falling through, so a site page
+    // cannot shadow it.
     if crate::debug::is_debug_path(&path) {
         if path == "/__debug/site.json" {
             return Ok(reply(
@@ -218,12 +206,13 @@ fn reply(status: StatusCode, ct: &'static str, body: Vec<u8>) -> Response<Full<B
         .unwrap()
 }
 
-/// (Re)load config + database and render the whole site into memory.
+/// Reloads config and database and renders the whole site into memory.
 ///
-/// This is "rebuild the world": config and db are re-read every time, so an
-/// edit to `grackle.toml`, a post, a page, or the SCSS all take effect.
-/// Also returns the embeddings that are missing or stale, the render used
-/// the old vectors (stale-while-revalidate); the caller re-embeds off-thread.
+/// Config and db are re-read every time, so an edit to `grackle.toml`, a post,
+/// a page or the SCSS all take effect.
+///
+/// Also returns the missing or stale embeddings. The render used the old
+/// vectors, and the caller re-embeds off-thread.
 fn render(
     config_path: &Path,
     version: u64,
@@ -245,10 +234,11 @@ fn render(
     ))
 }
 
-/// Embed pending posts on a plain thread, then poke the rebuild channel so
-/// the next render picks up the fresh vectors. One flight at a time; on
-/// failure (e.g. offline model download) we log and do NOT re-poke, the
-/// next natural rebuild retries, instead of a hot retry loop.
+/// Embeds pending posts on a plain thread, then pokes the rebuild channel so
+/// the next render picks up the fresh vectors.
+///
+/// One flight at a time. A failure (an offline model download, say) logs and
+/// leaves the channel alone, so the next rebuild retries instead of spinning.
 fn embed_in_background(
     root: &Path,
     pending: Vec<crate::embed::Pending>,
@@ -290,7 +280,8 @@ fn spawn_watcher(
     let content_root = root.clone();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
-        // Access events are noise; react to create/modify/remove/rename only.
+        // Access events are noise. Create, modify, remove and rename are the
+        // ones that matter.
         if matches!(ev.kind, EventKind::Access(_)) {
             return;
         }
@@ -307,14 +298,12 @@ fn spawn_watcher(
         .watch(&root, RecursiveMode::Recursive)
         .with_context(|| format!("watching {}", root.display()))?;
 
-    // A recursive watch does not descend a SYMLINKED directory, the kernel
+    // A recursive watch does not descend a symlinked directory: the kernel
     // watches inodes under the root, and a symlink's target is not one of
     // them. `themes/` is the one place a site plausibly points elsewhere (a
-    // gallery kept outside the site, which is exactly what
-    // `grackle/examples/theme-preview` does), and a theme edit that needs a server
-    // restart is a bad enough day to be worth these six lines. Best effort:
-    // if the link is dangling or unreadable, the rest of the site still
-    // watches.
+    // gallery kept outside the site, as `grackle/examples/theme-preview`
+    // does). Best effort: a dangling or unreadable link leaves the rest of the
+    // site watched.
     let themes = root.join("themes");
     if let Ok(real) = std::fs::canonicalize(&themes) {
         if real != themes {
@@ -322,9 +311,9 @@ fn spawn_watcher(
         }
     }
 
-    // And the engine's own base, when a dev build is reading it from source
-    // (`base::use_source_tree_if_present`). It is outside the site entirely,
-    // so nothing else would ever notice it change.
+    // The engine's own base, when a dev build reads it from source
+    // (`base::use_source_tree_if_present`). It sits outside the site, so
+    // nothing else watches it.
     if let Some(base) = crate::base::dev_source() {
         let _ = watcher.watch(base, RecursiveMode::Recursive);
     }
@@ -344,13 +333,13 @@ fn spawn_watcher(
             match result {
                 Ok(Ok((snap, pending))) => {
                     let n = snap.pages.len();
-                    shared.set(snap); // RCU full replace — no copy of the old map
+                    shared.set(snap); // RCU full replace, no copy of the old map
                     println!(
                         "grackle: rebuilt {n} routes in {:.0}ms (v{version})",
                         t.elapsed().as_secs_f64() * 1000.0
                     );
-                    // An edited post rendered with its stale embedding;
-                    // refresh it off-thread and re-render on completion.
+                    // An edited post rendered with its stale embedding.
+                    // Refresh it off-thread and re-render on completion.
                     embed_in_background(&root, pending, tx.clone());
                 }
                 Ok(Err(e)) => eprintln!("grackle: rebuild failed: {e:#}"),
@@ -362,13 +351,15 @@ fn spawn_watcher(
     Ok(watcher)
 }
 
-/// Whether a changed path is content worth rebuilding for. Prunes what the
-/// site's `exclude` calls not-content — the same `NotContent` the render walk
-/// reads, so watcher and build agree. That includes `_cache/`, which a rebuild
-/// writes thumbnails into: watching it would loop. VCS and editor scratch are
-/// the watcher's own to know — `.git` is pruned by the walk's `is_git_dir`, not
-/// by `exclude`, and a `.swp` is never a tree file. A path outside the root (a
-/// watched theme symlink target, the dev base) has no `exclude` to answer to.
+/// Whether a changed path is content worth rebuilding for.
+///
+/// Prunes what the site's `exclude` calls not-content, reading the same
+/// `NotContent` the render walk does, so watcher and build agree. That covers
+/// `_cache/`, which a rebuild writes thumbnails into and watching would loop.
+/// VCS and editor scratch are the watcher's own to know: the walk prunes
+/// `.git` in `is_git_dir`, and a `.swp` is not a tree file. A path outside the
+/// root (a watched theme symlink target, the dev base) has no `exclude` to
+/// answer to and counts as content.
 fn is_content(root: &Path, not: &NotContent, p: &Path) -> bool {
     let s = p.to_string_lossy();
     if s.contains("/.git")
@@ -414,9 +405,9 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// Poll `/__grackle/version` and reload when it changes. Injected before
-/// `</body>` (appended if there is none). Polling, not SSE, keeps v1 tiny;
-/// no streaming body, no extra endpoint state.
+/// Polls `/__grackle/version` and reloads when it changes. Injected before
+/// `</body>`, or appended when there is none. Polling avoids a streaming body
+/// and extra endpoint state.
 const RELOAD_SCRIPT: &str = r#"<script>
 (function () {
   var known = null;

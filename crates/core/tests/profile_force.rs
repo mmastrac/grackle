@@ -1,16 +1,14 @@
 //! `[profiles.NAME.force]`, rung 0, on both surfaces.
 //!
-//! This is a whole site rendered twice, so it belongs with the fixtures by
-//! `fixtures.rs`'s own line ("if the subject is *a site*, it belongs here").
-//! It cannot BE a fixture: the harness builds every fixture with
-//! `Config::load` and passes no `--profile` anywhere, which is exactly the
-//! property `profile-unknown-view` exists to assert. A projection needs the
-//! flag, so it needs its own harness.
+//! These render a whole site twice. They cannot be fixtures, because the
+//! fixture harness builds with `Config::load` and passes no `--profile`, which
+//! is what `profile-unknown-view` asserts. A projection needs the flag, so it
+//! needs its own harness.
 //!
-//! What is asserted is the rendered bytes rather than a field on a `Route`,
-//! because the failure this guards is a rendered one: a listing page that does
-//! not say `noindex` while every document under it does, in a projection whose
-//! whole purpose is to stay out of search indexes.
+//! They assert rendered bytes rather than a field on a `Route`, because the
+//! failure is a rendered one: a listing page that says no `noindex` while
+//! every document under it does, inside a projection meant to stay out of
+//! search indexes.
 
 use std::path::{Path, PathBuf};
 
@@ -18,9 +16,8 @@ mod support;
 
 /// A site with one post, one listing, and a profile that forces `noindex`.
 ///
-/// The post declares `noindex: false` in its front matter, deliberately, and
-/// it is the whole of the rung-0 statement: front matter is rung 1 and wins
-/// against every other writer in the system, and it loses to this.
+/// The post declares `noindex: false` in its front matter. Front matter is
+/// rung 1 and beats every other writer in the system, and it loses to rung 0.
 fn site(who: &str) -> PathBuf {
     let files = [
         (
@@ -36,13 +33,13 @@ fn site(who: &str) -> PathBuf {
     support::site("force", who, &files)
 }
 
-/// Build the site, and hand back (post page, `/blog/` listing) as text.
+/// Build the site and hand back the post page and the `/blog/` listing.
 fn build(dir: &Path, profile: Option<&str>) -> (String, String) {
     let (out, _) = support::render_profile(dir, profile);
     let get = |url: &str| {
         String::from_utf8(
             out.get(url)
-                .unwrap_or_else(|| panic!("no route at {url} — routes: {:?}", out.keys()))
+                .unwrap_or_else(|| panic!("no route at {url} (routes: {:?})", out.keys()))
                 .clone(),
         )
         .expect("html is utf-8")
@@ -52,21 +49,18 @@ fn build(dir: &Path, profile: Option<&str>) -> (String, String) {
 
 const ROBOTS: &str = r#"<meta name="robots" content="noindex,follow">"#;
 
-/// The item, both halves, in one build.
-///
-/// The base's `robots = 'noindex ? "noindex,follow" : ""'` is what emits the
-/// tag, and it is evaluated against the ROW on a document and against the
-/// route on a listing, so a force that reached only rows would leave `/blog/`
-/// saying nothing at all, which is the sitemap leak exists to close. The
-/// two assertions below are the two halves, and each fails alone.
+/// The base's `robots = 'noindex ? "noindex,follow" : ""'` emits the tag, and
+/// it is evaluated against the row on a document and against the route on a
+/// listing. A force that reached only rows would leave `/blog/` saying
+/// nothing, which is the leak this closes. Each assertion below fails alone.
 ///
 /// Mutation-checked in both directions, each restored:
 ///
 /// - delete the `schema::force` calls in `load.rs` (the row half) and the
-///   document assertion fails, the post's own `noindex: false` stands and it
-///   ships indexable inside a noindexed projection;
+///   document assertion fails, so the post's own `noindex: false` stands and
+///   it ships indexable inside a noindexed projection;
 /// - delete the `force_route_fields` call (the route half) and the listing
-///   assertion fails, with `/blog/` carrying no robots meta at all.
+///   assertion fails, with `/blog/` carrying no robots meta.
 #[test]
 fn a_forced_field_reaches_documents_and_listings() {
     let dir = site("both");
@@ -77,16 +71,15 @@ fn a_forced_field_reaches_documents_and_listings() {
     );
     assert!(
         listing.contains(ROBOTS),
-        "a listing has no row — the force must reach its ROUTE:\n{listing}"
+        "a listing has no row, so the force must reach its route:\n{listing}"
     );
 }
 
-/// The control, and the proof that the two assertions above are about the
-/// profile rather than about the base: the same site, same bytes, no `--profile`.
+/// The control: the same site and bytes with no `--profile`, so the two
+/// assertions above are about the profile rather than the base.
 ///
-/// `noindex: false` is what the post wrote and what it keeps; the listing
-/// never had a `noindex` to begin with, so its expression comes out empty and
-/// rule 2 drops the tag.
+/// The post keeps the `noindex: false` it wrote. The listing never had a
+/// `noindex`, so its expression comes out empty and rule 2 drops the tag.
 #[test]
 fn without_the_profile_the_row_keeps_its_own_answer() {
     let dir = site("control");
@@ -99,14 +92,13 @@ fn without_the_profile_the_row_keeps_its_own_answer() {
 // Rung 0 is above every reader, selection as well as surface.
 // ---------------------------------------------------------------------------
 
-/// The same force, read by two *filters* instead of by two head expressions.
+/// The same force, read by two filters instead of by two head expressions.
 ///
-/// `row_probe` filters the ROW pool (`from = "posts"`, so its clause
-/// conjoins along the `from` chain); `pool_probe` filters the route pool (no
-/// `from` at all under a fold shell, the sitemap's own shape). Both ask `!noindex`, and under a
-/// profile that forces `noindex = true` both must come out empty: a profile
-/// changes which rows the views admit, and rung 0 is not exempt from
-/// that because it is the highest rung, it is *especially* not exempt.
+/// `row_probe` filters the row pool (`from = "posts"`, so its clause conjoins
+/// along the `from` chain). `pool_probe` filters the route pool (no `from`
+/// under a fold shell, the sitemap's own shape). Both ask `!noindex`, and
+/// under a profile forcing `noindex = true` both come out empty, because a
+/// profile changes which rows the views admit.
 fn pools_site(who: &str) -> PathBuf {
     let files = [
         (
@@ -126,13 +118,14 @@ fn pools_site(who: &str) -> PathBuf {
     support::site("force-pools", who, &files)
 }
 
-/// Build `pools_site` and hand back (row-pool listing, route-pool sitemap).
+/// Build `pools_site` and hand back its row-pool listing and route-pool
+/// sitemap.
 fn build_pools(dir: &Path, profile: Option<&str>) -> (String, String) {
     let (out, _) = support::render_profile(dir, profile);
     let get = |url: &str| {
         String::from_utf8(
             out.get(url)
-                .unwrap_or_else(|| panic!("no route at {url} — routes: {:?}", out.keys()))
+                .unwrap_or_else(|| panic!("no route at {url} (routes: {:?})", out.keys()))
                 .clone(),
         )
         .expect("html is utf-8")
@@ -140,22 +133,21 @@ fn build_pools(dir: &Path, profile: Option<&str>) -> (String, String) {
     (get("/row-probe/"), get("/pool-probe.xml"))
 }
 
-/// One law, both pools: a `where` that reads a forced field selects by the
-/// forced value, whether it ranges over rows or over routes.
+/// A `where` that reads a forced field selects by the forced value, whether it
+/// ranges over rows or over routes.
 ///
-/// The route half was previously unguarded, and the ordering it
-/// depends on is subtle enough to deserve a test: `force_route_fields` runs
-/// while the route list is complete, and `resolve_pool_folds`, the engine's
-/// *only* `db.routes.select`, runs at the end of `load`, so the route pool
-/// is already forced when it is filtered. Nothing said so, and nothing checked it.
+/// The route half depends on an ordering: `force_route_fields` runs while the
+/// route list is complete, and `resolve_pool_folds`, the engine's only
+/// `db.routes.select`, runs at the end of `load`, so the route pool is forced
+/// before it is filtered.
 ///
 /// Mutation-checked in both directions, each restored:
 ///
 /// - move the `force_route_fields` call in `load.rs::load` below the
 ///   `resolve_pool_folds` call and `/pool-probe.xml` lists all three URLs
-///   under the profile, the route pool reads unforced routes;
+///   under the profile, reading unforced routes;
 /// - delete the `schema::force` calls (the row half) and `/row-probe/` links
-///   the post under the profile, the row pool reads unforced rows.
+///   the post under the profile, reading unforced rows.
 #[test]
 fn a_forced_field_is_read_by_both_pools_filters() {
     let dir = pools_site("under");
@@ -171,8 +163,8 @@ fn a_forced_field_is_read_by_both_pools_filters() {
 }
 
 /// The control: without the profile nothing is forced, so both filters admit
-/// everything they would have admitted anyway. Without this, the test above
-/// passes just as well against an engine that selects nothing, ever.
+/// what they would have admitted anyway. Without it, the test above passes
+/// against an engine that selects nothing at all.
 #[test]
 fn without_the_profile_both_pools_admit_everything() {
     let dir = pools_site("control");
@@ -180,7 +172,7 @@ fn without_the_profile_both_pools_admit_everything() {
     assert!(rows.contains("Hello"), "{rows}");
     assert!(
         routes.matches("<loc>").count() == 4,
-        "the home page, /blog/, /row-probe/ and the post — /pool-probe.xml \
+        "the home page, /blog/, /row-probe/ and the post. /pool-probe.xml \
          fails the sitemap's own `dir || ext == \"html\"` clause:\n{routes}"
     );
 }

@@ -1,22 +1,10 @@
 //! A fold with no `from` reads every output.
 //!
-//! This is a **respelling**, not a new power: `from = "*"` read the finished
-//! route set, and so does an absent `from` — the same pool, said by leaving a
-//! line out instead of by naming a wildcard. What the item buys is that the
-//! spelling now follows from the model: a fold sits on a query over outputs,
-//! so "all of them" is a query it can serialize, while a map shell wraps ONE
-//! output and a view wearing one is a listing that has to say what it lists.
-//!
-//! A site rather than a unit test, for `io_shell.rs`'s reason: what these
-//! assert is a **set membership**, and the mechanisms between a missing config
-//! line and a `<loc>` are five files apart (`Config::check` admits it,
-//! `build_views` skips it, `build_pool_folds` mints its route,
-//! `force_route_fields` fills the pool, `resolve_pool_folds` filters it).
-//!
-//! The rung-0 side of this item needed no code and has no test here:
-//! `force_route_fields` already runs above `resolve_pool_folds`, so both
-//! pools see forced fields, and `profile_force.rs` guards it in both
-//! directions.
+//! These build a site rather than calling the loader, because the mechanisms
+//! between a missing config line and a `<loc>` are five files apart
+//! (`Config::check` admits it, `build_views` skips it, `build_pool_folds`
+//! mints its route, `force_route_fields` fills the pool, `resolve_pool_folds`
+//! filters it).
 
 use std::path::PathBuf;
 
@@ -25,10 +13,9 @@ use support::render;
 
 /// One corpus with a document, a byte copy, and the base's own feed.
 ///
-/// `all` is the item's subject — a fold shell, no `from`, no `where` — so its
-/// `<loc>` list is literally every route this site publishes. `documents` is
-/// the same shape with a predicate, because "reads all outputs" has to mean
-/// the pool it *starts* from rather than the set it ends with.
+/// `all` is a fold shell with no `from` and no `where`, so its `<loc>` list is
+/// every route the site publishes. `documents` is the same shape with a
+/// predicate.
 fn site(who: &str) -> PathBuf {
     let files = [
         (
@@ -53,7 +40,7 @@ fn site(who: &str) -> PathBuf {
 fn text(out: &grackle_core::build::SiteOutput, route: &str) -> String {
     String::from_utf8(
         out.get(route)
-            .unwrap_or_else(|| panic!("no route at {route} — routes: {:?}", out.keys()))
+            .unwrap_or_else(|| panic!("no route at {route} (routes: {:?})", out.keys()))
             .clone(),
     )
     .expect("the artifact is utf-8")
@@ -63,23 +50,19 @@ fn locs(out: &grackle_core::build::SiteOutput, route: &str) -> Vec<String> {
     support::sitemap_locs(&text(out, route))
 }
 
-/// **The respelling, landed.** A fold shell with no `from` lists every output
-/// — the whole route set, its own artifact and its neighbour's included.
+/// A fold shell with no `from` lists every output, its own artifact and its
+/// neighbour's included.
 ///
-/// The unfiltered pool is what makes this a statement about `from` rather than
-/// about `where`: `/all.xml` names the `.txt` byte copy, the feed, and both
-/// fold artifacts, none of which a row query could ever reach. `/documents.xml`
-/// is the same pool narrowed, so the two together say the pool is the start
-/// and the predicate is the end.
+/// `/all.xml` names the `.txt` byte copy, the feed, and both fold artifacts,
+/// none of which a row query can reach. `/documents.xml` is the same pool
+/// narrowed by a predicate.
 ///
 /// Mutations, each restored:
 ///
 /// - make `View::reads_all_outputs` return `false`: `build_pool_folds` mints
-///   nothing and `/all.xml` does not exist at all — the panic in `text` names
-///   the routes that do;
-/// - make it return `true` unconditionally: the base's own `[views.blog_index]`
-///   becomes a listing with no pool and the load fails on it, which is the
-///   guard below firing on the engine instead of on a site.
+///   nothing and `/all.xml` does not exist;
+/// - make it return `true` unconditionally: the base's `[views.blog_index]`
+///   becomes a listing with no pool and the load fails on it.
 #[test]
 fn a_fold_with_no_from_reads_every_output() {
     let out = render(&site("all"));
@@ -96,8 +79,6 @@ fn a_fold_with_no_from_reads_every_output() {
     ] {
         assert!(all.contains(&url.to_string()), "{url} missing from {all:?}");
     }
-    // And the predicate narrows that pool rather than choosing another one:
-    // the byte copy and the two XML artifacts leave, the documents stay.
     let docs = locs(&out, "/documents.xml");
     assert!(
         docs.contains(&"/blog/2020/01/01/hello/".to_string()),
@@ -109,44 +90,29 @@ fn a_fold_with_no_from_reads_every_output() {
     }
 }
 
-/// **The feed is not a fold over the pool, and it did not move.** `from`
-/// naming a set selects that set's rows — `[views.feed] from = "published"`
-/// keeps meaning what it means.
+/// A `from` naming a set selects that set's rows, so `[views.feed]
+/// from = "published"` reads the query's members.
 ///
-/// At today's fidelity a fold over a set consumes the set's ROWS directly,
-/// which is "those inputs' outputs" said in the only vocabulary that exists
-/// yet; a join could later make the selection output-mediated. What this
-/// pins is the half that must not change either way: the feed's entries are
-/// the query's members, so the route pool's sourceless artifacts — the
-/// sitemap, the feed itself — can never appear in it.
+/// The route pool's sourceless artifacts (the sitemap, the feed itself) can
+/// never appear in the feed, because a row query cannot reach them.
 #[test]
 fn a_fold_over_a_set_still_reads_that_set() {
     let out = render(&site("feed"));
     let feed = text(&out, "/atom.xml");
     assert!(feed.contains("<![CDATA[Hello]]>"), "{feed}");
     assert_eq!(feed.matches("<entry>").count(), 1, "{feed}");
-    // The route pool's sourceless artifacts are exactly what a row query
-    // cannot reach, so their absence is the shape's signature.
     for absent in ["/all.xml", "/documents.xml", "/sitemap.xml", "/notes.txt"] {
         assert!(!feed.contains(absent), "{absent} in the feed:\n{feed}");
     }
 }
 
-/// **A script shell has to say what it eats.**
-///
-/// Every registered `[shells.*]` name used to be allowed to go `from`-less on
-/// the grounds that a script shell is a fold by arity. Arity was the right
-/// reading and the wrong conclusion: the engine's folds
-/// read the route pool *themselves* (`resolve_pool_folds` fills
-/// `route_members`), while `build.rs`'s script pass reads `r.members` — the
-/// ROW projection, which a pool fold never fills. So a `from`-less script
-/// shell loaded clean and published `"rows":[]` at the URL its author asked a
-/// query for: the silent-empty disease, one family over.
+/// A script shell with no `from` once loaded clean and published `"rows":[]`
+/// at the URL its author asked a query for. The engine's folds read the route
+/// pool themselves (`resolve_pool_folds` fills `route_members`), while
+/// `build.rs`'s script pass reads `r.members`, which a pool fold never fills.
 ///
 /// Mutation: delete the `registered` arm in `shell::check_absent_from` and
-/// this site LOADS — `/probe.json` is published, with an empty `rows`. That is
-/// the assertion below the error, and it is why the guard is a load error
-/// rather than a note in a doc comment.
+/// this site loads, publishing `/probe.json` with an empty `rows`.
 #[test]
 fn a_script_shell_with_no_from_is_a_load_error() {
     let dir = site("script-orphan");
@@ -163,26 +129,20 @@ fn a_script_shell_with_no_from_is_a_load_error() {
     let e = format!(
         "{:#}",
         grackle_core::config::Config::load(&cfg)
-            .expect_err("a script shell must be told what to eat")
+            .expect_err("a script shell must name what it reads")
     );
     assert!(e.contains("view probe: shell = \"echo\""), "{e}");
     assert!(e.contains("is a script shell and has no `from`"), "{e}");
-    // It says WHY — the payload's rows — and names the shells that really do
-    // read the pool, so the reader can tell "I forgot a line" from "I wanted
-    // the sitemap's power".
     assert!(e.contains("the payload's `rows`"), "{e}");
     assert!(e.contains("atom, sitemap, search"), "{e}");
 }
 
-/// **The control, both halves.** The narrowing is about the missing `from`,
-/// not about script shells: one WITH a `from` still eats its rows, and the
-/// engine's own folds are still legal without one.
+/// The control for the guard above: a script shell with a `from` still reads
+/// its rows, and the engine's own folds are still legal without one.
 ///
-/// `examples/field-notes` is the live user (`[shells.llms]` +
-/// `[views.llms] from = "published"`), and it must keep building; this is
-/// the same shape in a test the item can mutate. `cat` is the identity
-/// shell, so the payload the engine wrote is the artifact it published and
-/// the assertion can read it directly.
+/// `examples/field-notes` is the live user (`[shells.llms]` with
+/// `[views.llms] from = "published"`). `cat` is the identity shell, so the
+/// payload the engine wrote is the artifact it published.
 #[test]
 fn a_script_shell_with_a_from_still_eats_its_rows() {
     let dir = site("script-fed");
@@ -202,24 +162,18 @@ fn a_script_shell_with_a_from_still_eats_its_rows() {
     assert!(payload.contains("\"shell\":\"echo\""), "{payload}");
     assert!(payload.contains("\"title\":\"Hello\""), "{payload}");
     assert!(!payload.contains("\"rows\":[]"), "{payload}");
-    // And the engine's folds are untouched by the narrowing: `all` is still
-    // `from`-less, and still lists every output including this one.
     assert!(locs(&out, "/all.xml").contains(&"/probe.json".to_string()));
 }
 
-/// **The control: absent `from` is legal only under a fold.** Every other view
-/// is a listing, and a listing has to say what it lists.
+/// Absent `from` is legal only under a fold. Any other view is a listing, and
+/// a listing has to say what it lists.
 ///
-/// This is the requirement that existed before the item (serde's `missing
-/// field \`from\``) kept where it was, in the one place it stops being right.
-/// Without the check the entry does not fail — it succeeds *as a fold*,
-/// because `reads_all_outputs` is one field: `build_views` skips it,
-/// `build_pool_folds` mints its route, and the author gets an empty listing
-/// where they asked for a query. Silence, not a crash, which is why the guard
-/// is a load error rather than a comment.
+/// Without the check the entry succeeds as a fold, because `reads_all_outputs`
+/// is one field: `build_views` skips it, `build_pool_folds` mints its route,
+/// and the author gets an empty listing where they asked for a query.
 ///
 /// Mutation: delete the `check_absent_from` call in `Config::check` and the
-/// site LOADS, publishing `/orphan/` with no members at all.
+/// site loads, publishing `/orphan/` with no members at all.
 #[test]
 fn absent_from_without_a_fold_is_a_load_error() {
     let dir = site("orphan");
@@ -236,26 +190,19 @@ fn absent_from_without_a_fold_is_a_load_error() {
     );
     assert!(e.contains("view orphan: no `from`"), "{e}");
     assert!(e.contains("Only a FOLD shell reads every output"), "{e}");
-    // It names what this view leaves through, so the reader can tell an
-    // arity mistake from a forgotten line, and lists the way out of both.
     assert!(e.contains("the HTML listing"), "{e}");
     assert!(e.contains("atom, sitemap, search"), "{e}");
 }
 
-/// **The hard cutoff.** `from = "*"` is a value, not a key, so
-/// `deny_unknown_fields` never sees it: post-cutoff it is simply a name that
-/// names nothing, and it lands in `check_base` with every other typo.
+/// `from = "*"` is a value rather than a key, so `deny_unknown_fields` never
+/// sees it. It is a name that names nothing, and it lands in `check_base` with
+/// every other typo.
 ///
-/// The generic arm's sentence — "`from = "*"` is neither a collection, a set
-/// nor a route (collections: …; sets and routes: …)" — is true and useless:
-/// it sends its reader to look for a collection called `*`, when the fix is
-/// to delete a line. So the literal gets one sentence of its own. It is a
-/// REAL error, not a teaching error: the value is invalid now,
-/// and the message says what a fold does instead rather than how to migrate.
+/// The generic arm's sentence sends the reader looking for a collection called
+/// `*` when the fix is to delete a line, so the literal gets its own sentence.
 ///
 /// Mutation: delete the `From::One("*")` arm in `Config::check_base` and the
-/// load still fails — by the generic sentence, which is the diagnosis this
-/// test exists to keep.
+/// load still fails, by the generic sentence.
 #[test]
 fn the_star_spelling_is_gone() {
     let dir = site("star");
@@ -269,8 +216,8 @@ fn the_star_spelling_is_gone() {
         ),
     )
     .unwrap();
-    let cfg =
-        grackle_core::config::Config::load(&cfg).expect("the config still parses — `*` is a VALUE");
+    let cfg = grackle_core::config::Config::load(&cfg)
+        .expect("the config still parses because `*` is a value");
     let e = format!(
         "{:#}",
         grackle_source::load(&cfg).expect_err("and it names nothing")
@@ -279,6 +226,6 @@ fn the_star_spelling_is_gone() {
     assert!(e.contains("having no `from` at all"), "{e}");
     assert!(
         !e.contains("is neither a collection"),
-        "the literal gets its own sentence, not the generic one: {e}"
+        "the literal gets its own sentence: {e}"
     );
 }

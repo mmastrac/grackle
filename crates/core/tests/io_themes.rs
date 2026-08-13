@@ -1,18 +1,17 @@
-//! Theme sources are not content, and they declare nothing about
-//! the site that hosts them.
+//! Theme sources are not content, and they declare nothing about the site that
+//! hosts them.
 //!
-//! A site-root `themes/` is engine vocabulary by POSITION, the class
-//! `.slots/`, `.section`, `.schema.toml` and the config file itself already
-//! occupy. The build reads themes from exactly one place (`root.join("themes")`
-//! in `build.rs`, twice: `Themes::load_all` and the per-theme CSS pass), so
-//! what sits there is input to the build, and a walk that also publishes it
-//! ships a theme's `root.html` and `theme.scss` as pages of the site.
+//! A site-root `themes/` is engine vocabulary by position, the class `.slots/`,
+//! `.section`, `.schema.toml` and the config file already occupy. The build
+//! reads themes from one place (`root.join("themes")` in `build.rs`, in
+//! `Themes::load_all` and the per-theme CSS pass), so what sits there is input
+//! to the build, and a walk that also publishes it ships a theme's `root.html`
+//! and `theme.scss` as pages of the site.
 //!
-//! Built sites rather than loaded ones for the content half, because
-//! publishing is the disease: a test that asked the loader whether a row
-//! exists would pass against an engine that emitted the file anyway. The
-//! declaration half is the other way round, a declaration publishes nothing,
-//! and its whole effect is a name in the loaded site's vocabulary.
+//! The content half builds sites, because a test that asked the loader whether
+//! a row exists would pass against an engine that emitted the file anyway. The
+//! declaration half loads them, because a declaration publishes nothing and
+//! shows up only as a name in the loaded site's vocabulary.
 
 use std::path::{Path, PathBuf};
 
@@ -20,9 +19,9 @@ mod support;
 use support::{load, render};
 
 /// The gallery shape, minimised: a real theme under `themes/`, and its exact
-/// twin one directory over. The twin is the control, the same bytes at
-/// `pages/mine/` are ordinary content, so anything the theme copy loses it
-/// loses for its POSITION and not for its name, its extension or its shape.
+/// twin one directory over. The twin is the control: the same bytes at
+/// `pages/mine/` are ordinary content, so anything the theme copy loses, it
+/// loses for its position rather than its name, extension or shape.
 fn files() -> Vec<(&'static str, &'static str)> {
     vec![
         (
@@ -46,10 +45,10 @@ const TREE: &str = "[[collections]]\nname = \"entries\"\nsource = \".\"\n";
 
 const CATCH_ALL: &str = "\n  [[collections.rules]]\n  match = \"**/*\"\n  route = \"/{path}\"\n";
 
-/// The same shape for the DECLARATION walks: a theme carrying every
-/// positional declaration the engine knows how to read, and its exact twin one
-/// directory over as the control. The twin is what makes the assertion about
-/// position, `pages/mine/` declares the same way in the same words.
+/// The same shape for the declaration walks: a theme carrying every positional
+/// declaration the engine reads, and its exact twin one directory over as the
+/// control. `pages/mine/` declares the same way in the same words, which makes
+/// the assertion about position.
 fn declaration_files() -> Vec<(&'static str, &'static str)> {
     vec![
         (
@@ -72,9 +71,8 @@ fn declaration_files() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-/// Write a site and hand back its directory. Per-test directories: two tests
-/// sharing one temp tree that each clear it at both ends is a race, and they
-/// run in parallel.
+/// Write a site and hand back its directory. Per-test directories, because
+/// tests that share one temp tree and each clear it race.
 fn site(who: &str, config: &str) -> PathBuf {
     site_of(who, config, files())
 }
@@ -92,12 +90,8 @@ fn published(dir: &Path) -> Vec<String> {
     urls
 }
 
-/// What the DECLARATION walks found: the site's flattened field vocabulary
-/// ( `declared()`), its section list and the marker census.
-///
-/// A loaded site rather than a built one, because the disease here is not
-/// publishing, a declaration governs nothing it owns no rows of, and shows up
-/// only as a name in the site's vocabulary.
+/// What the declaration walks found: the site's flattened field vocabulary
+/// (`declared()`), its section list and the marker census.
 fn declarations(dir: &Path) -> (Vec<String>, Vec<String>, usize) {
     let db = load(dir);
     (
@@ -110,15 +104,13 @@ fn declarations(dir: &Path) -> (Vec<String>, Vec<String>, usize) {
     )
 }
 
-/// **The ruling.** A minimal site with no `exclude` at all does not publish its
-/// theme sources, and the twin one directory over proves the walk would
-/// otherwise, byte for byte.
+/// A minimal site with no `exclude` does not publish its theme sources, and
+/// the twin one directory over shows the walk would otherwise, byte for byte.
 ///
-/// Mutation: delete the
-/// `under_themes` filter in `walk_site` and `/themes/mine/root.html`
-/// and `/themes/mine/theme.scss` join the published set, the theme's chrome
-/// fragment served as a page, and its stylesheet source served beside the
-/// compiled sheet the engine already publishes at `/css/mine.css`.
+/// Mutation: delete the `under_themes` filter in `walk_site` and
+/// `/themes/mine/root.html` and `/themes/mine/theme.scss` join the published
+/// set, serving the theme's chrome fragment as a page and its stylesheet
+/// source beside the compiled sheet at `/css/mine.css`.
 #[test]
 fn a_site_root_themes_directory_is_not_content() {
     let dir = site("not-content", &format!("{CONFIG}{TREE}{CATCH_ALL}"));
@@ -128,9 +120,8 @@ fn a_site_root_themes_directory_is_not_content() {
         !urls.iter().any(|u| u.starts_with("/themes/")),
         "theme sources published: {urls:?}"
     );
-    // The control, in the same assertion set: the identical files one
-    // directory over are content, so nothing about these bytes is what the
-    // rule keys on.
+    // The control: the identical files one directory over are content, so the
+    // rule keys on position rather than on these bytes.
     assert!(
         urls.contains(&"/pages/mine/root.html".to_string()),
         "{urls:?}"
@@ -139,21 +130,19 @@ fn a_site_root_themes_directory_is_not_content() {
         urls.contains(&"/pages/mine/theme.scss".to_string()),
         "{urls:?}"
     );
-    // And the theme itself still LOADED, this is a rule about the walk, not
-    // about themes: `/css/mine.css` is the theme's compiled sheet.
+    // The theme still loaded, since the rule is about the walk:
+    // `/css/mine.css` is the theme's compiled sheet.
     assert!(urls.contains(&"/css/mine.css".to_string()), "{urls:?}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **The escape hatch, and it is the one that already exists.** `include` has
-/// first say over `exclude` (`NotContent::keeps`), so it has first say over the
-/// positional rule too, a site that deliberately publishes what sits under
-/// `themes/` says so in the key that already means that, and no new machinery
-/// exists for it.
+/// `include` has first say over `exclude` (`NotContent::keeps`), so it has
+/// first say over the positional rule too. A site that means to publish what
+/// sits under `themes/` says so in the key that already means that.
 ///
-/// Mutation: drop the `not_content.included(&f.rel) ||` clause and this fails,
-/// the hatch is bolted shut and a site has no spelling left.
+/// Mutation: drop the `not_content.included(&f.rel) ||` clause and the hatch
+/// is bolted shut, leaving a site no spelling for it.
 #[test]
 fn include_is_the_escape_hatch_over_the_position_rule() {
     let dir = site(
@@ -174,7 +163,7 @@ fn include_is_the_escape_hatch_over_the_position_rule() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The TREE collection's `exclude` decides what is content: `exclude =
+/// The tree collection's `exclude` decides what is content: `exclude =
 /// ["pages/**"]` on the tree scope drops those pages from the published set.
 #[test]
 fn the_tree_collections_exclude_still_works() {
@@ -196,29 +185,27 @@ fn the_tree_collections_exclude_still_works() {
 // ---------------------------------------------------------------------------
 // The declaration walks.
 //
-// The positional rule was content-only, and deliberately so: the marker walk and the
+// The positional rule was content-only, so the marker walk and the
 // `.schema.toml`/`.section` vocabulary walk kept descending `themes/`. A
 // declaration is the one thing a directory can put into a site without owning
-// a row of it, `Schemas::declared` flattens every rung into one site-wide
+// a row of it: `Schemas::declared` flattens every rung into one site-wide
 // field list, so a theme shipping a `.schema.toml` type-checks names into its
-// host's `where` clauses. That is the `cover` leak again, at the directory
-// already called build input above.
+// host's `where` clauses.
 //
-// The end-to-end proof is the `theme-schema` fixture (a host `where` naming
-// the theme's field, and a broken declaration at the `themes/` boundary that
-// must stay unread). These are the load-level halves, where the census is
-// visible: the vocabulary, the section list and the marker count.
+// The `theme-schema` fixture covers this end to end, with a host `where`
+// naming the theme's field and a broken declaration at the `themes/` boundary
+// that must stay unread. These are the load-level halves, where the
+// vocabulary, the section list and the marker count are visible.
 
 /// The markers the base config would ship, for a site that declines the base,
-/// with `draft` declared at the site rung beside them, because a default naming
-/// a field no schema declares is a load error and with the hatch
-/// open the theme's `root.html` becomes a row the theme's own marker governs.
+/// with `draft` declared at the site rung beside them. A default naming a
+/// field no schema declares is a load error, and with the hatch open the
+/// theme's `root.html` becomes a row the theme's own marker governs.
 const MARKERS: &str =
     "\n[schema]\ndraft = { type = \"bool\" }\n\n[markers]\n\".draft\" = { draft = true }\n";
 
-/// **The ruling, one rung up.** A theme's declarations are not the site's, and
-/// the identical files at `pages/mine/` are, so what the theme's copies lose,
-/// they lose for their POSITION.
+/// A theme's declarations are not the site's, while the identical files at
+/// `pages/mine/` are, so the theme's copies lose them for their position.
 ///
 /// Mutation: delete the `THEMES` arm in `store::walker_declarations` and
 /// `cover` joins the vocabulary, `themes/mine` joins the section list and the
@@ -238,34 +225,29 @@ fn a_themes_declarations_are_not_the_sites() {
         "{sections:?}"
     );
 
-    // The control, in the same assertion set: the same three declarations one
-    // directory over are the site's, and still are.
+    // The control: the same three declarations one directory over are the
+    // site's.
     assert!(declared.contains(&"banner".to_string()), "{declared:?}");
     assert!(sections.contains(&"pages/mine".to_string()), "{sections:?}");
 
-    // The marker half is inert in OUTPUT, a marker governs the directory it
-    // sits in, and no row under `themes/` is content, so there is no
-    // page whose bytes could move. It is not unmeasurable, though, which is
-    // where this differs from the markers note: the census counts
-    // what the walk found, and it must count the control alone.
+    // The marker half moves no bytes: a marker governs the directory it sits
+    // in, and no row under `themes/` is content, so no page can move. The
+    // census counts what the walk found, and it has to count the control
+    // alone.
     assert_eq!(markers, 1, "the marker census counted a theme's marker");
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **The hatch is the same key, uniformly.** `include` has first say over the
-/// positional rule for content, and it keeps it for declarations: a site
-/// that `include`s something under `themes/` gets its declarations back too.
+/// `include` has first say over the positional rule for declarations as well
+/// as for content, so a site that `include`s something under `themes/` gets
+/// its declarations back. A key that opened the walk for bytes and not for
+/// vocabulary would be two rules wearing one name.
 ///
-/// Whether a site MEANS that is the site author's business, the value of one
-/// escape hatch is that there is one of it, and a key that opened the walk for
-/// bytes but not for vocabulary would be two rules wearing one name.
-///
-/// Mutation: drop `included_dir` from the arm and this fails, the hatch is
-/// bolted shut for declarations and a site has no spelling left. Weaken it to
-/// `included` (the file question) and it fails too: `themes/**` matches
-/// `themes/x`, never `themes`, so the one spelling every site writes would
-/// open nothing.
+/// Mutation: drop `included_dir` from the arm and the hatch is bolted shut for
+/// declarations. Weaken it to `included`, the file question, and it fails too,
+/// because `themes/**` matches `themes/x` and never `themes`, so the one
+/// spelling every site writes would open nothing.
 #[test]
 fn include_is_the_escape_hatch_for_declarations_too() {
     let dir = site_of(

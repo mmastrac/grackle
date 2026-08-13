@@ -9,8 +9,8 @@ use super::{
 };
 
 impl Config {
-    /// Objects rules may not gate on `front_matter`: shape vs
-    /// identity would disagree on sidecars.
+    /// An objects rule may not gate on `front_matter`: shape and identity
+    /// would disagree on sidecars.
     pub(crate) fn check_objects_rule_gate(&self) -> Result<()> {
         for (name, c) in &self.collections {
             if !c.is_objects() {
@@ -74,7 +74,7 @@ impl Config {
 
     /// Fence + rung-0 typing for every declared profile.
     pub(crate) fn check_profiles(&self) -> Result<()> {
-        // Site [schema] only (not .schema.toml); same parser as Schemas::set_site.
+        // Site [schema] only; same parser as Schemas::set_site.
         let declared = crate::schema::site_fields(&self.schema.decls, "grackle.toml [schema]")?;
         let field_knowns = || {
             let mut names: Vec<&str> = declared.keys().map(String::as_str).collect();
@@ -128,8 +128,8 @@ impl Config {
         Ok(())
     }
 
-    /// One computed field: a CEL expression over the row, whose return
-    /// type the checker infers, the name is free, so a site computes whatever
+    /// One computed field: a CEL expression over the row, whose return type
+    /// the checker infers. The name is free, so a site computes whatever
     /// column it likes. `whose` names the table for errors. Returns the
     /// inferred type so the caller can gate where an embedding may live.
     fn check_computed_field(
@@ -174,8 +174,8 @@ impl Config {
         {
             let schema = self.field_expr_schema();
             for (name, e) in &cfg.schema.search.index {
-                // Weight zero contributes nothing to any score: dead config
-                // wearing a declaration's clothes.
+                // Weight zero contributes nothing to any score, so the stream
+                // is dead config.
                 if e.boost == 0 {
                     anyhow::bail!(
                         "[schema.search.index] {name}: boost = 0 indexes \
@@ -236,8 +236,8 @@ impl Config {
             for (fname, f) in &v.fields {
                 let ty = self.check_computed_field(fname, f, &format!("view {vname}"))?;
                 // The embed pass reads [schema.fields] only, so a view's
-                // embedding would never be embedded — refuse rather than
-                // silently not participate.
+                // embedding would never be embedded. Refuse it rather than
+                // let it sit inert.
                 if ty == grackle_db::Type::Embedding {
                     anyhow::bail!(
                         "view {vname}: field {fname:?} is an embedding, and an \
@@ -274,9 +274,8 @@ impl Config {
                 _ => {}
             }
         }
-        // One site, one embedding: `embedding_similarity` reads THE site
-        // embedding, so a second field would be dead weight wearing a
-        // declaration's clothes.
+        // One site, one embedding: `embedding_similarity` reads the site
+        // embedding, so a second field would be dead config.
         if embeddings.len() > 1 {
             anyhow::bail!(
                 "[schema.fields]: {} embedding fields ({}) — a site embeds \

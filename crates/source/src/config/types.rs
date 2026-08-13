@@ -47,7 +47,7 @@ pub struct Config {
     /// Head tags and root-element attributes.
     #[serde(default)]
     pub html: HtmlCfg,
-    /// Extension -> media type for `rel="alternate"` etc..
+    /// Extension -> media type for `rel="alternate"` and the like.
     #[serde(default)]
     pub media_types: BTreeMap<String, String>,
     /// Typed fields + embeddings/search consumers.
@@ -211,13 +211,13 @@ pub(crate) const PROJECTABLE: &[&str] = &[
     "shells",
     "axes",
     "media_types",
-    // Addressing forms output URLs and never changes what loads, so a `dev`
+    // Addressing shapes output URLs and leaves what loads alone, so a `dev`
     // profile may pick `stable` while prod hashes.
     "assets",
 ];
 
-/// Keys a profile may not write: what loads. Database identical under every
-/// profile. `profiles` itself: overlay is one layer, not a ladder.
+/// Keys a profile may not write: what loads. The database is identical under
+/// every profile. `profiles` is here because an overlay is one layer.
 pub(crate) const NOT_PROJECTABLE: &[&str] = &[
     "collections",
     // Addresses are load facts; toggling embeds would change the database.
@@ -232,13 +232,14 @@ pub(crate) const NOT_PROJECTABLE: &[&str] = &[
     "profiles",
 ];
 
-/// Fence one top-level profile key. `force` passes: rung 0, lifted by [`split_profile`].
+/// Fence one top-level profile key. `force` passes: it is rung 0, and
+/// [`split_profile`] lifts it out.
 pub(crate) fn fence(pname: &str, key: &str) -> Result<()> {
     if key == FORCE || key == "description" || PROJECTABLE.contains(&key) {
         return Ok(());
     }
     let projectable = PROJECTABLE.join(", ");
-    // Migration spellings still seen in shipped configs / design.md.
+    // Retired spellings still seen in shipped configs.
     if key == "noindex" {
         anyhow::bail!(
             "profile {pname}: `noindex` is no longer a profile key — it \
@@ -287,7 +288,7 @@ impl Shaped for Collection {
             field("source", |c: &Collection| &c.source),
             field("file", |c: &Collection| &c.file),
             field("order_by", |c: &Collection| &c.order_by),
-            // Site rules first: Law 1 as list order.
+            // Site rules first: the nearer writer wins, spelled as list order.
             annotated("rules", |c: &Collection| &c.rules, Law::Prepend),
             field("trail", |c: &Collection| &c.trail),
             field("archives", |c: &Collection| &c.archives),
@@ -353,7 +354,7 @@ impl Shaped for EmbedsCfg {
     fn shape() -> Shape {
         Shape::Struct(vec![
             field("enabled", |e: &EmbedsCfg| &e.enabled),
-            // TOML name `match`, not Rust's `patterns`.
+            // TOML spells this `match`; the Rust field is `patterns`.
             field("match", |e: &EmbedsCfg| &e.patterns),
         ])
     }
@@ -392,15 +393,16 @@ macro_rules! enums_are_atoms {
 
 enums_are_atoms![LinkPolicy];
 
-/// Table-spelled atom: compose per locale would invent a string
-/// nobody wrote. [`Shape::TableAtom`] trips if a descent tries to split it.
+/// Table-spelled atom: composing per locale would invent a string nobody
+/// wrote. [`Shape::TableAtom`] trips if a descent tries to split it.
 impl Shaped for LocalizedStr {
     fn shape() -> Shape {
         Shape::TableAtom
     }
 }
 
-/// Structs under a user-chosen name; Law 2 stops here ([`Shape::definition`]).
+/// Structs under a user-chosen name; the merge descent stops here
+/// ([`Shape::definition`]).
 macro_rules! definitions {
     ($($t:ty),* $(,)?) => { $(impl Shaped for $t {
         fn shape() -> Shape { Shape::definition() }
@@ -744,9 +746,9 @@ fn merge_collection_list(
                 .position(|bc| collection_key(bc).as_deref() == Some(k.as_str()))
         }) {
             Some(i) => {
-                // `i >= paired.len()` pairs with an entry an earlier SITE
-                // element pushed — merge the same way; `paired` tracks only
-                // base entries for the provenance pass below.
+                // `i >= paired.len()` pairs with an entry an earlier site
+                // element pushed. Merge it the same way; `paired` tracks base
+                // entries only, for the provenance pass below.
                 if let Some(p) = paired.get_mut(i) {
                     *p = true;
                 }
@@ -797,8 +799,9 @@ fn default_root() -> PathBuf {
     PathBuf::from(".")
 }
 
-/// True if `content`/`default_content` has `{token}` placeholders.
-/// Brace alts (`index.{md,html}`) are not tokens (comma). Malformed => true.
+/// True if `content`/`default_content` has `{token}` placeholders. A brace
+/// alternative (`index.{md,html}`) holds a comma and counts as a literal.
+/// Malformed input returns true.
 pub(crate) fn is_templated(s: &str) -> bool {
     grackle_db::template::tokens(s).map_or(true, |t| t.iter().any(|tok| !tok.contains(',')))
 }
@@ -843,7 +846,7 @@ impl<'de> Deserialize<'de> for WidgetDef {
     }
 }
 
-/// Not-content declarations: the one list every walk prunes through —
+/// Not-content declarations. Every walk prunes through this one list:
 /// content, declarations, the `.slots/` scan, the serve watcher.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -856,11 +859,10 @@ pub struct FilesCfg {
     #[serde(default)]
     pub include: Vec<String>,
     /// Directory-component patterns (`["{order}-{stem}"]`): every path
-    /// component is tried against these, first match wins. `{stem}` is
-    /// the component's logical name — what routes, pairing and schema
-    /// scopes see — and `{order}` its shelf position, worn by the
-    /// directory's index row. Site-level because directory naming is a
-    /// property of the tree, not of any one collection.
+    /// component is tried against these, first match wins. `{stem}` is the
+    /// component's logical name, what routes, pairing and schema scopes see;
+    /// `{order}` is its shelf position, worn by the directory's index row.
+    /// Site-level, because directory naming is a property of the tree.
     #[serde(default)]
     pub dirs: Vec<String>,
 }
@@ -929,7 +931,7 @@ impl Default for EmbedsCfg {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetsCfg {
-    /// `stable` (default) | `hashed`. Parsed and validated by core at use.
+    /// `stable` (default) | `hashed`. Core parses and validates it at use.
     #[serde(default = "default_addressing")]
     pub addressing: String,
 }
@@ -1050,16 +1052,16 @@ impl I18nCfg {
     }
 }
 
-/// Field declarations + the search consumer. Embeddings are not a bag of
-/// their own: an embedding is a computed field (`[schema.fields] embedding =
-/// 'embed(…)'`), declared in the same language as every other column.
+/// Field declarations plus the search consumer. An embedding is a computed
+/// field (`[schema.fields] embedding = 'embed(...)'`), declared in the same
+/// language as every other column.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SchemaBag {
     #[serde(default)]
     pub search: SearchSchema,
-    /// `[schema.fields]`: computed columns on every row, the document
-    /// level home for `hero`/`outline`/…, a set's `[views.*.fields]` adds to
-    /// these for its own rows.
+    /// `[schema.fields]`: computed columns on every row, the document-level
+    /// home for `hero`, `outline` and the like. A set's `[views.*.fields]`
+    /// adds to these for its own rows.
     #[serde(default)]
     pub fields: BTreeMap<String, Field>,
     /// Typed field decls (`draft = { type = "bool" }`, ...), the rest of `[schema]`.
@@ -1071,8 +1073,8 @@ pub struct SchemaBag {
 /// display fields to store. Every value is a text expression over the row
 /// (plus `content`, the rendered body); an empty result indexes or stores
 /// nothing for that row, the same deletion rule the head tables have. The
-/// stream keys are config identity only — the shipped index stores
-/// `(boost, text)` — where the store keys survive into the hit display.
+/// stream keys are config identity only, since the shipped index stores
+/// `(boost, text)`; the store keys survive into the hit display.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchSchema {
@@ -1137,7 +1139,7 @@ impl crate::shape::Shaped for SchemaBag {
 pub struct HtmlCfg {
     #[serde(default)]
     pub head: HeadCfg,
-    /// `<html>` attrs; `lang` lives here, not as engine vocabulary.
+    /// `<html>` attrs, `lang` among them.
     #[serde(default)]
     pub html: AttrCfg,
     #[serde(default)]
@@ -1217,8 +1219,8 @@ pub struct HeadExpand {
     /// Named pool relational to the page (`axis.<name>`), same word as
     /// RelationCfg::from. Exactly one of `from`/`where`.
     pub from: Option<String>,
-    /// Predicate pool: materialized routes matching, in route order — the
-    /// view vocabulary's `where`, over the route schema.
+    /// Predicate pool: materialized routes matching, in route order. The view
+    /// vocabulary's `where`, over the route schema.
     #[serde(rename = "where")]
     pub filter: Option<String>,
     /// The pool's source must exist: a `where` expand fails the build when
@@ -1270,7 +1272,7 @@ fn jsonld_from_toml(v: toml::Value) -> Result<JsonLdValue, String> {
 
 impl Shaped for JsonLdValue {
     fn shape() -> Shape {
-        // Whole-object replace, not field compose.
+        // Whole-object replace.
         Shape::TableAtom
     }
 }
@@ -1278,7 +1280,7 @@ impl Shaped for JsonLdValue {
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct HeadCfg {
-    /// `<meta name>`: expr; empty omits. Names are config, not engine.
+    /// `<meta name>`: expr; empty omits. The site chooses the names.
     #[serde(default)]
     pub meta: BTreeMap<String, HeadEntry>,
     /// `<meta property>` (OG / article:*); separate attr, same mechanism.
@@ -1291,10 +1293,9 @@ pub struct HeadCfg {
     #[serde(default)]
     pub jsonld: BTreeMap<String, JsonLdValue>,
     /// Verbatim `<head>` fragments emitted on every page, in order. The escape
-    /// hatch for the third-party blobs the structured tables above cannot
-    /// express, an analytics tag, a site-verification `<meta>`, a `preconnect`.
-    /// Site config, trusted and emitted as written (like the jsonld payloads);
-    /// not a expression and not per-row.
+    /// hatch for third-party blobs the structured tables above cannot express:
+    /// an analytics tag, a site-verification `<meta>`, a `preconnect`. Site
+    /// config, trusted and emitted as written, like the jsonld payloads.
     #[serde(default)]
     pub include: Vec<String>,
 }
@@ -1398,7 +1399,7 @@ pub fn table_ref_names(text: &str) -> Vec<&str> {
 }
 
 impl LocalizedStr {
-    /// `"@key"` string-map ref (not `@table[...]`).
+    /// `"@key"` reference into the string map.
     pub fn reference(&self) -> Option<&str> {
         match self {
             LocalizedStr::One(s) => s
@@ -1523,7 +1524,7 @@ pub struct RelationCfg {
     pub scope: Option<String>,
     /// Score, bigger wins; absent = embedding order.
     pub rank: Option<String>,
-    /// Drop below this after `rank` (adjusted score, not a `where` clause).
+    /// Drop below this after `rank`, on the adjusted score.
     pub min_rank: Option<f64>,
     pub limit: Option<usize>,
     /// Heading via `@ref` into `[i18n.strings]` (default `@NAME`).
@@ -1540,8 +1541,8 @@ pub struct Rule {
     /// Gate on front-matter presence (page vs static copy).
     pub front_matter: Option<bool>,
     /// Equality selectors over authored facts (front matter, sidecar,
-    /// markers); rule-supplied values never participate, keeping
-    /// supply/select acyclic.
+    /// markers). Rule-supplied values never participate, so supply and select
+    /// stay acyclic.
     pub fields: BTreeMap<String, toml::Value>,
     /// Active only under these profiles (empty = all).
     pub only: Vec<String>,
@@ -1549,7 +1550,8 @@ pub struct Rule {
     pub unless: Vec<String>,
     /// Contributes without claiming; may not answer the address question.
     pub partial: bool,
-    /// `false`: claims, and the row materializes nowhere — an address answer.
+    /// `false`: claims the row and materializes it nowhere, which answers the
+    /// address question.
     pub publish: Option<bool>,
     /// Emit a Route only when something references the row.
     pub on_demand: Option<bool>,
@@ -1777,10 +1779,10 @@ pub struct View {
     /// is derived, which is why only these two exist.
     pub first_child: Option<String>,
     pub next_sibling: Option<String>,
-    /// `layout = "tree"` only: levels of the walk the listing EMITS
-    /// (1 = roots alone). Production policy, not display — never ship
-    /// levels a stylesheet hides; collapse rules are the theme's, over
-    /// `data-node` and `aria-current`.
+    /// `layout = "tree"` only: levels of the walk the listing emits
+    /// (1 = roots alone). This is production policy: never ship levels a
+    /// stylesheet hides. Collapse rules are the theme's, over `data-node`
+    /// and `aria-current`.
     pub depth: Option<usize>,
     /// Axes this route materializes across.
     #[serde(default, deserialize_with = "one_or_many_string")]
@@ -1797,16 +1799,16 @@ pub struct View {
     pub title: Option<LocalizedStr>,
     /// Breadcrumb label; defaults to `title`.
     pub crumb: Option<LocalizedStr>,
-    /// Mode A landing prose.
+    /// Landing prose the theme arranges.
     pub intro: Option<LocalizedStr>,
-    /// Mode B: claim this source path as the landing body.
+    /// Claim this source path as the landing body.
     pub content: Option<String>,
-    /// Mode B if the row exists; else plain landing. Lets base ship `/`.
+    /// Claim the row if it exists; else a plain landing. Lets base ship `/`.
     pub default_content: Option<String>,
     /// From base; inherited empty routes do not materialize.
     #[serde(skip)]
     pub inherited: bool,
-    /// Declared with no `path`. Recorded at fold time, not re-derived:
+    /// Declared with no `path`, recorded at fold time because
     /// `default_content` may stand a declared path down later.
     #[serde(skip)]
     pub declared_query_only: bool,
@@ -1867,7 +1869,7 @@ pub struct Query {
     pub base: Vec<String>,
     /// Filters along the chain, outermost last; all must hold.
     pub filters: Vec<String>,
-    /// Nearest `order_by` (nearest wins).
+    /// Nearest `order_by` along the chain.
     pub order_by: Option<String>,
     /// Attribution for profile-replaced `where` clauses.
     pub patched: Vec<String>,

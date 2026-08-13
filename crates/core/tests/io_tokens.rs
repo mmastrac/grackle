@@ -1,13 +1,12 @@
 //! One route-token supplier.
 //!
-//! Every test here is a whole site loaded once, because the subject is a
-//! *seam*: which tokens a rule's route template may spend was decided in two
-//! different loaders, and a unit test over either one would pass against an
-//! engine where the other never learned. What is asserted is the URL a row
-//! landed at, the one observable that both halves of the supply feed.
+//! Each test loads a whole site, because two different loaders decided which
+//! tokens a rule's route template may spend, and a unit test over either one
+//! would pass against an engine where the other never learned. They assert the
+//! URL a row landed at, the one observable both halves of the supply feed.
 //!
-//! Rendering is not needed and not done: routing is settled at load, which is
-//! also what makes the failure cases *load errors* rather than 404s.
+//! Nothing renders, because routing settles at load, which is also why the
+//! failure cases are load errors rather than 404s.
 
 use std::path::{Path, PathBuf};
 
@@ -45,23 +44,20 @@ fn url_of(routes: &[(String, String)], rel: &str) -> String {
     routes
         .iter()
         .find(|(r, _)| r == rel)
-        .unwrap_or_else(|| panic!("no row at {rel} — rows: {routes:?}"))
+        .unwrap_or_else(|| panic!("no row at {rel} (rows: {routes:?})"))
         .1
         .clone()
 }
 
-/// **Path-token example.** A file in a posts scope routed by its path
-/// (`_posts/rust/hello.md` -> `/rust/hello/`) while dated rows of the same
-/// collection still route by filename.
+/// A file in a posts scope routes by its path (`_posts/rust/hello.md` to
+/// `/rust/hello/`) while dated rows of the same collection route by filename.
 ///
-/// Previously the two suppliers were disjoint and this site did not load:
-/// *"template `/{dir}/{stem}/` references unknown token {dir}"*, measured
-/// against the HEAD binary. Nothing about the file was wrong; the posts loader
-/// simply had no path tokens to give.
+/// The two suppliers were once disjoint and this site did not load: "template
+/// `/{dir}/{stem}/` references unknown token {dir}", because the posts loader
+/// had no path tokens to give.
 ///
 /// Mutation: drop the `path_tokens` call from `RouteTokens::get` and this test
-/// fails with that same error, while the dated row below still routes, which
-/// is the disjointness, restored.
+/// fails with that same error while the dated row below still routes.
 #[test]
 fn a_posts_scope_routes_by_path_tokens() {
     let dir = site(
@@ -82,7 +78,7 @@ fn a_posts_scope_routes_by_path_tokens() {
     );
     let r = routes(&dir);
     assert_eq!(url_of(&r, "_posts/rust/hello.md"), "/rust/hello/");
-    // The inherited dated rule, untouched, the capability is additive.
+    // The inherited dated rule is untouched.
     assert_eq!(
         url_of(&r, "_posts/2020-01-01-dated.md"),
         "/blog/2020/01/01/dated/"
@@ -90,16 +86,14 @@ fn a_posts_scope_routes_by_path_tokens() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **The token set per rule, in one template.** A route spending a path token
-/// and an extractor token together is the statement that there is one supply,
-/// not two that alternate: `{dir}` comes from the walk, `{year}` and `{slug}`
-/// from the rule's `file`, and they meet in one URL.
+/// One route spends a path token and an extractor token together, so there is
+/// one supply: `{dir}` comes from the walk, `{year}` and `{slug}` from the
+/// rule's `file`, and they meet in one URL.
 ///
-/// The same site pins the other half of the shape, that the extractor is the
-/// rule's: `legacy/**` declares the MM-DD-YYYY form and its row routes by it,
-/// while the collection's own list still governs everything else. First writer
-/// wins per key, the collection is the default, and the two are visible
-/// in one build.
+/// The same site pins the extractor to the rule: `legacy/**` declares the
+/// MM-DD-YYYY form and its row routes by it, while the collection's own list
+/// covers everything else. The first writer per key wins, and the collection
+/// is the default.
 #[test]
 fn one_template_spends_both_suppliers_and_the_rule_owns_the_extractor() {
     let dir = site(
@@ -135,13 +129,13 @@ fn one_template_spends_both_suppliers_and_the_rule_owns_the_extractor() {
         url_of(&r, "_posts/rust/2020-03-04-hello.md"),
         "/rust/2020/hello/"
     );
-    // The rule's own format read a name the collection's cannot: without it
-    // this stem has no date at all, and the load below would be the error.
+    // The rule's own format read a name the collection's cannot. Without it
+    // this stem has no date and the load fails.
     assert_eq!(
         url_of(&r, "_posts/legacy/12-06-2014-old.md"),
         "/legacy/2014/old/"
     );
-    // …and the collection's list still governs the rows no rule re-declared.
+    // The collection's list still covers the rows no rule re-declared.
     assert_eq!(
         url_of(&r, "_posts/2020-01-01-dated.md"),
         "/blog/2020/01/01/dated/"
@@ -173,8 +167,8 @@ fn an_extractor_reaches_a_tree_rule() {
     );
     let r = routes(&dir);
     assert_eq!(url_of(&r, "notes/2020-01-02-hello.md"), "/2020/hello/");
-    // The row wears what the extractor found, not just the URL: `slug` is the
-    // format's capture rather than the whole stem.
+    // The row wears what the extractor found: `slug` is the format's capture
+    // rather than the whole stem.
     let cfg =
         grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
     let db = grackle_source::load(&cfg).expect("the site loads");
@@ -188,22 +182,22 @@ fn an_extractor_reaches_a_tree_rule() {
         row.as_date("date").map(|d| d.to_string()).as_deref(),
         Some("2020-01-02")
     );
-    // The base's own rules still route the page that no rule of the site's
-    // covers, by the path tokens they have always spent.
+    // The base's rules still route the page no site rule covers, by their own
+    // path tokens.
     assert_eq!(url_of(&r, "about.md"), "/about/");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A row with no date under a template that spends one is a load error
-/// naming the file and the rule. The check rides the supplier, so it covers
-/// a tree rule and an objects rule the same way.
+/// A row with no date under a template that spends one is a load error naming
+/// the file and the rule. The check rides the supplier, so it covers a tree
+/// rule and an objects rule the same way.
 ///
-/// Mutation (measured, and the reason this asserts the sentence rather than
-/// the failure): delete the `check` call in `render_all` and the load still
-/// fails, `template::render` refuses an unresolved token, but by the generic
-/// sentence, *"template `/blog/{year}/{slug}/` references unknown token
-/// {year}"*, which sends its reader to look for a typo in a template that is
-/// perfectly well spelled. The check buys the diagnosis, not the refusal.
+/// Mutation, measured: delete the `check` call in `render_all` and the load
+/// still fails, because `template::render` refuses an unresolved token, but by
+/// the generic sentence "template `/blog/{year}/{slug}/` references unknown
+/// token {year}", which sends its reader hunting for a typo in a
+/// correctly-spelled template. The check buys the diagnosis, which is why this
+/// asserts the sentence.
 #[test]
 fn an_undated_row_under_a_dated_template_names_the_file_and_the_rule() {
     let dir = site(
@@ -229,8 +223,8 @@ fn an_undated_row_under_a_dated_template_names_the_file_and_the_rule() {
 }
 
 /// The general form of the same refusal: a token nothing supplies. The
-/// sentence lists what a route MAY spend, because the reader's next move is to
-/// pick one, and the list is the supplier's own, so it cannot drift.
+/// sentence lists what a route may spend, because the reader's next move is to
+/// pick one, and the list comes from the supplier, so it cannot drift.
 #[test]
 fn a_token_nothing_supplies_lists_what_a_route_may_spend() {
     let dir = site(
@@ -257,10 +251,9 @@ fn a_token_nothing_supplies_lists_what_a_route_may_spend() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **A posts collection may declare no extractor at all**, which retires the
-/// old refusal (*"kind=posts but no file"*): the
-/// requirement was never about the collection, it was about whether a
-/// template spends a date, and that is asked per row now.
+/// A posts collection may declare no extractor. The old refusal, "kind=posts
+/// but no file", asked about the collection, and the question is whether a
+/// template spends a date, which is asked per row.
 #[test]
 fn a_posts_scope_needs_no_extractor_when_no_route_spends_a_date() {
     let dir = site(

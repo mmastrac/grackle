@@ -1,8 +1,8 @@
 //! comrak, configured to stand in for kramdown.
 //!
-//! kramdown is *not* CommonMark, so this can never be exact by construction.
+//! kramdown is a different dialect from CommonMark, so this can never be exact.
 //! The job is to get close enough that the remaining diffs are countable, and
-//! to know precisely where the dialects part ways.
+//! to know where the dialects part ways.
 
 use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
 use comrak::{format_html, parse_document, Arena, Options};
@@ -11,13 +11,12 @@ use comrak::{format_html, parse_document, Arena, Options};
 pub fn options() -> Options<'static> {
     let mut o = Options::default();
 
-    // kramdown's `auto_ids` is ON by default: `## Foo` -> <h2 id="foo">.
+    // kramdown's `auto_ids` is on by default: `## Foo` -> <h2 id="foo">.
     // Without this every heading in the corpus diffs.
     //
     // comrak also injects an `<a class="anchor">` inside each heading, which
-    // kramdown did not. **We keep it, deliberately** (2026-07-21): 226 of
-    // them across 44 posts, each carrying an aria-label, which is a heading
-    // affordance the old Jekyll site never had and we want.
+    // kramdown does not. Keep it: 226 of them across 44 posts, each carrying an
+    // aria-label, a heading affordance worth the diff against Jekyll.
     o.extension.header_id_prefix = Some(String::new());
 
     // kramdown runs smartypants by default: quotes -> curly, -- -> en dash.
@@ -29,7 +28,8 @@ pub fn options() -> Options<'static> {
     o.extension.footnotes = true;
     o.extension.description_lists = true;
 
-    // 20 years of hand-written HTML in markdown; kramdown passes it through.
+    // 20 years of hand-written HTML in markdown, and kramdown passes it
+    // through.
     o.render.r#unsafe = true;
 
     o
@@ -42,21 +42,22 @@ const DEFAULT_LANG: &str = "text";
 
 /// Rewrite every code block into Jekyll's Rouge markup.
 ///
-/// This is the AST escape hatch from : we replace the node with a raw
-/// `HtmlBlock` rather than teach comrak's formatter a new shape. Neither of
-/// comrak's two relevant adapters can do this job:
+/// The AST escape hatch: replace the node with a raw `HtmlBlock` rather than
+/// teach comrak's formatter a new shape. Neither of comrak's two relevant
+/// adapters can do this job:
 ///
 ///  * `CodefenceRendererAdapter` is a map keyed by language and only fires
 ///    when the info string is non-empty (html.rs:513). Our corpus is 88%
-///    *indented* code blocks, whose info is "", only 7 posts use fences at
+///    indented code blocks, whose info is "", and only 7 posts use fences at
 ///    all, so it would never fire where it matters.
 ///  * `SyntaxHighlighterAdapter` does fire for empty info and could open the
 ///    two wrapper divs, but comrak then hardcodes `</code></pre>`
 ///    (html.rs:566) with no hook to close them.
 ///
-/// A block with a real language gets token spans from `crate::highlight`, the
-/// four classes the theme colours (`k`/`s`/`c1`/`n`), not Rouge's full Pygments
-/// set. Inline code and `text` blocks stay plain, as they are on the reference.
+/// A block with a real language gets token spans from `crate::highlight`: the
+/// four classes the theme colours (`k`, `s`, `c1`, `n`), a subset of Rouge's
+/// Pygments set. Inline code and `text` blocks stay plain, as they are on the
+/// reference.
 pub fn rouge_code_blocks<'a>(root: &'a AstNode<'a>) {
     for node in root.descendants() {
         let repl = {
@@ -75,10 +76,9 @@ pub fn rouge_code_blocks<'a>(root: &'a AstNode<'a>) {
                         ),
                     }))
                 }
-                // Backtick spans get the same treatment, minus the wrappers.
+                // Backtick spans get the same treatment without the wrappers.
                 // A hand-written `<code>` in the source is an HtmlInline node,
-                // not this one, so it passes through untouched, which is what
-                // kramdown does with it too.
+                // so it passes through untouched, as it does under kramdown.
                 NodeValue::Code(nc) => Some(NodeValue::HtmlInline(format!(
                     "<code class=\"language-{DEFAULT_LANG} highlighter-rouge\">{}</code>",
                     crate::highlight::escape_plain(&nc.literal)
@@ -107,21 +107,21 @@ pub fn render(src: &str) -> String {
     to_html(root, &opts)
 }
 
-/// A rendered document as its top-level block sequence. `whole` is the
-/// exact `render()` output, documents and the feed use it unchanged, so the
-/// byte oracle survives. `blocks` is the same tree formatted per top-level
-/// child; a summary is a literal *prefix* of the document.
+/// A rendered document as its top-level block sequence. `whole` is the exact
+/// `render()` output, which documents and the feed use unchanged. `blocks` is
+/// the same tree formatted per top-level child, so a summary is a literal
+/// prefix of the document.
 ///
-/// The invariant `concat(blocks) == whole` holds for 326/327 posts, the
-/// exception is footnotes, whose definitions comrak relocates at parse time
-/// The
-/// corpus test below pins the exception set.
+/// `concat(blocks) == whole` holds for 326 of 327 posts. The exception is
+/// footnotes, whose definitions comrak relocates at parse time. The corpus test
+/// below pins the exception set.
 pub struct Doc {
     pub whole: String,
     /// Each top-level block's HTML, in order.
     pub blocks: Vec<String>,
-    /// Head fragments from the widgets this body used, deduped. Set by the body
-    /// pass after expansion; the renderer merges them into the page head.
+    /// Head fragments from the widgets this body used, deduped. The body pass
+    /// fills this after expansion, and the renderer merges them into the page
+    /// head.
     pub heads: Vec<String>,
 }
 
@@ -129,18 +129,14 @@ pub fn render_doc(src: &str) -> Doc {
     render_doc_with(src, &|_, _| Ok(None)).expect("no-op resolver cannot fail")
 }
 
-/// `render_doc` with a citation resolver:
-/// every markdown link's and image's destination is offered to `resolve`;
-/// `Ok(Some(url))` rewrites it, `Ok(None)` leaves it, and an error aborts the
-/// render, a broken source reference is a build error naming the file, not a
-/// shipped 404.
+/// `render_doc` with a citation resolver. Every markdown link's and image's
+/// destination is offered to `resolve`. `Ok(Some(url))` rewrites it, `Ok(None)`
+/// leaves it, and an error aborts the render, so a broken source reference is a
+/// build error naming the file.
 ///
-/// **Links and images are offered separately**, tagged with which they are.
-/// They were not before: the AST pass visited `Link` and skipped `Image`, so
-/// `![](x.png)` reached no resolver at all, and stage B's raw-HTML twin
-/// declined `img[src]` to keep the two paths equal. Both now offer both, and
-/// what the two forms MEAN is `links::resolve`'s to say, an authored link
-/// demands a route, an embed takes the strong address.
+/// Links and images are offered separately, tagged with which they are.
+/// `links::resolve` decides what each form means: an authored link demands a
+/// route, and an embed takes the strong address.
 pub fn render_doc_with(
     src: &str,
     resolve: &dyn Fn(crate::markup::Cite, &str) -> anyhow::Result<Option<String>>,
@@ -162,12 +158,11 @@ pub fn render_doc_with(
                     img.url = url;
                 }
             }
-            // Raw HTML embedded in markdown (`<img src=…>`, `<a href=…>`, an
-            // `<iframe>`) is an opaque Html node comrak never descends into, so
-            // its citations bypassed the resolver, a relative `<img src>` in a
-            // markdown body shipped a 404. Run the literal through the same
-            // raw-HTML rewriter the non-markdown path uses (`render_source`),
-            // so both paths offer both forms (the doc above).
+            // Raw HTML embedded in markdown (`<img src=...>`, `<a href=...>`,
+            // an `<iframe>`) is an opaque Html node comrak never descends into,
+            // so its citations would bypass the resolver and a relative
+            // `<img src>` would ship a 404. Run the literal through the same
+            // raw-HTML rewriter the non-markdown path uses (`render_source`).
             comrak::nodes::NodeValue::HtmlBlock(ref mut block) => {
                 block.literal = crate::rewrite::resolve_links(&block.literal, resolve)?;
             }
@@ -201,13 +196,13 @@ pub fn render_source(
 }
 
 impl Doc {
-    /// A truncated projection of the document: blocks kept until either
-    /// budget runs out, plus whether anything was cut (the `truncated` fact
-    /// the theme gates the ★ on).
+    /// A truncated projection of the document: blocks kept until either budget
+    /// runs out, plus whether anything was cut, the `truncated` fact the theme
+    /// gates its more-marker on.
     ///
-    /// Mechanism only: policy is the field expression on the view
-    /// (`truncate_chars(truncate_blocks(content, n), m)`).
-    /// Composes the two wrappers the expression language exposes.
+    /// Mechanism only. Policy is the field expression on the view
+    /// (`truncate_chars(truncate_blocks(content, n), m)`), composing the two
+    /// wrappers the expression language exposes.
     pub fn truncate(&self, max_blocks: Option<usize>, max_chars: Option<usize>) -> (String, bool) {
         let mut c = grackle_db::Content::new(self.blocks.clone());
         if let Some(n) = max_blocks {
@@ -224,9 +219,8 @@ impl Doc {
 pub use grackle_model::Heading;
 
 impl Doc {
-    /// The document's headings, extracted from the same rendered bytes
-    /// that ship, link and target cannot desync, the search-wasm
-    /// argument applied to anchors.
+    /// The document's headings, extracted from the same rendered bytes that
+    /// ship, so a link and its target cannot desync.
     pub fn headings(&self) -> Vec<Heading> {
         grackle_db::Content::new(self.blocks.clone())
             .headings()
@@ -244,8 +238,8 @@ impl Doc {
 mod link_tests {
     use super::*;
 
-    /// row/view links: the resolver rewrites destinations, leaves
-    /// what it returns None for, and its errors abort the render.
+    /// The resolver rewrites destinations, leaves what it answers `None` for,
+    /// and its errors abort the render.
     #[test]
     fn resolver_rewrites_and_fails_loud() {
         let doc = render_doc_with("[a](x.md) and [b](https://e.com/)", &|_, href| {
@@ -265,7 +259,7 @@ mod link_tests {
         let Err(e) = err else {
             panic!("a resolver error must fail the render")
         };
-        // The resolver's own message must survive, not just some error.
+        // The resolver's own message survives to the top.
         assert!(format!("{e:#}").contains("no such source"), "{e:#}");
     }
 }
@@ -290,8 +284,8 @@ mod tests {
         assert!(render("<div class=\"x\">hi</div>").contains(r#"<div class="x">"#));
     }
 
-    /// The sync property: every extracted heading's id appears in the
-    /// block it came from, links target what actually shipped.
+    /// Every extracted heading's id appears in the block it came from, so links
+    /// target what shipped.
     #[test]
     fn headings_extract_in_sync_with_emitted_ids() {
         let d = render_doc("## Alpha & Beta\n\ntext\n\n### Gamma \"quoted\"\n\n## Delta");
@@ -339,7 +333,8 @@ mod block_tests {
 
     #[test]
     fn char_budget_counts_text_not_markup() {
-        // A rouge code block is markup-heavy; the budget sees only its text.
+        // A rouge code block is markup-heavy, and the budget sees only its
+        // text.
         let d = render_doc("    code\n\nnext");
         let (html, _) = d.truncate(None, Some(30));
         assert!(

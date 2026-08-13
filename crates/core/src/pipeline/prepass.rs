@@ -15,14 +15,14 @@ use crate::store::split_front_matter;
 use crate::tags;
 use crate::theme;
 
-/// A row's other axis forms as `rel="alternate"`. One entry per member
-/// route of the same row that is NOT this route, a member points at its
-/// siblings, `rel="canonical"` names the one that counts. A form whose URL
-/// extension is in `[media_types]` (the md twin) carries that `type`; a
-/// same-format restyle (a theme member) carries none, being the same
-/// representation elsewhere.
+/// A row's other axis forms as `rel="alternate"`. One entry per member route
+/// of the same row other than this one, so a member points at its siblings and
+/// `rel="canonical"` names the one that counts. A form whose URL extension is
+/// in `[media_types]` (the md twin) carries that `type`. A same-format restyle
+/// (a theme member) carries none, being the same representation elsewhere.
 ///
-/// Empty for a row on no axis, so a page with one form announces nothing.
+/// Returns an empty vec for a row on no axis, so a page with one form
+/// announces nothing.
 pub(crate) fn axis_alternates(
     db: &SiteDb,
     site_url: &str,
@@ -41,8 +41,8 @@ pub(crate) fn axis_alternates(
         .map(|o| crate::model::Alternate {
             href: format!("{site_url}{}", o.url),
             hreflang: None,
-            // `type` only when the form's media type is not the ordinary HTML,
-            // then the alternate is a genuinely different representation.
+            // `type` only where the form's media type differs from ordinary
+            // HTML, which makes it a genuinely different representation.
             media_type: alt_media_type(&o.url, media_types),
         })
         .collect()
@@ -66,8 +66,8 @@ pub(crate) fn head_alternates<'a>(
                 .into_iter()
                 .map(|m| crate::render::ExpandMember {
                     row: m.row,
-                    // Self must name THIS route (hreflang lists the page you are
-                    // on); twins keep the row's canonical URL.
+                    // Self must name this route, since hreflang lists the page
+                    // you are on. Twins keep the row's canonical URL.
                     url: if m.current { r.url.as_str() } else { m.url },
                     member: m.member,
                 })
@@ -106,10 +106,10 @@ fn where_pool<'a>(
         .collect()
 }
 
-/// `require = true` on a `where` expand: once routes materialize the pool
-/// must be non-empty, so a site that demands its feed link fails loudly
-/// instead of shipping heads without it. The axis half (an undeclared axis)
-/// refuses at load, in `compile_metas`.
+/// `require = true` on a `where` expand: once routes materialize the pool must
+/// be non-empty, so a site that demands its feed link fails the build rather
+/// than shipping heads without it. `compile_metas` refuses an undeclared axis
+/// at load.
 pub(crate) fn check_required_expands(metas: &crate::render::Metas, db: &SiteDb) -> Result<()> {
     for d in &metas.tags {
         let crate::render::Decl::Expand {
@@ -136,9 +136,9 @@ pub(crate) fn check_required_expands(metas: &crate::render::Metas, db: &SiteDb) 
     Ok(())
 }
 
-/// The media type a member URL advertises as a `rel="alternate"` `type`, or
-/// `None` for an ordinary HTML page (a restyle names no type, it is the same
-/// representation). Keyed off the URL's extension against `[media_types]`.
+/// The media type a member URL advertises as a `rel="alternate"` `type`, from
+/// the URL's extension against `[media_types]`. Returns `None` for an ordinary
+/// HTML page, since a restyle is the same representation.
 pub(crate) fn alt_media_type(
     url: &str,
     media_types: &std::collections::BTreeMap<String, String>,
@@ -148,9 +148,9 @@ pub(crate) fn alt_media_type(
 }
 
 /// The site-icon candidates, in the order a browser should prefer them.
-/// SVG leads because it is the one that scales; `.ico` stays in the list even
-/// though browsers probe `/favicon.ico` on their own, because a site whose
-/// only icon is an `.ico` should still say so out loud.
+/// SVG leads because it scales. `.ico` stays in the list even though browsers
+/// probe `/favicon.ico` on their own, so a site whose only icon is an `.ico`
+/// still declares it.
 const ICON_URLS: &[&str] = &[
     "/favicon.svg",
     "/favicon.png",
@@ -160,17 +160,16 @@ const ICON_URLS: &[&str] = &[
 ];
 
 /// The site icon: the first candidate a row occupies, under `baseurl` like
-/// every other published asset. Empty when the tree has none, and empty is
-/// what makes every consumer drop its tag.
+/// every other published asset. Returns an empty string when the tree has
+/// none, which makes every consumer drop its tag.
 ///
-/// **A URL convention, not a filename lookup**, which is why this needs no
-/// config key. An icon that lives somewhere else in the tree is pinned with an
-/// ordinary named object route, `match = "brand/icon-v3.png"`,
-/// `route = "/favicon.png"`, and this finds it at the URL, not the path.
+/// A URL convention, so this needs no config key. An icon living elsewhere in
+/// the tree is pinned with an ordinary named object route
+/// (`match = "brand/icon-v3.png"`, `route = "/favicon.png"`), and this finds it
+/// at the URL.
 ///
 /// Nothing here publishes the row. The `<link>` this feeds is a citation, and
-/// `materialize_referenced` publishes what the chrome cites, the case its own
-/// doc comment already named.
+/// `materialize_referenced` publishes what the chrome cites.
 pub(crate) fn site_icon(cfg: &Config, db: &SiteDb) -> String {
     ICON_URLS
         .iter()
@@ -179,9 +178,8 @@ pub(crate) fn site_icon(cfg: &Config, db: &SiteDb) -> String {
         .unwrap_or_default()
 }
 
-/// Declared theme names vs the registry, before render.
-/// Name half only, subtheme tokens are CSS fodder. Themeless rows skip
-/// (site default already checked in `load_all`).
+/// Check every declared theme spec against the registry. `load_all` already
+/// checked the site default, and a themeless row has nothing to check.
 pub(crate) fn check_theme_names(cfg: &Config, db: &SiteDb, themes: &theme::Themes) -> Result<()> {
     // `check_spec` covers both halves: the name against the registry, the
     // subtheme tokens against the theme's `[subthemes]` declaration (a theme
@@ -213,19 +211,17 @@ pub(crate) fn check_theme_names(cfg: &Config, db: &SiteDb, themes: &theme::Theme
     Ok(())
 }
 
-/// **Renditions**: collect the demand, run the transform once
-/// per distinct ask, publish under `/static/`, and hand the render passes a map
-/// from ask -> output so each citation reaches the rendition it asked for.
+/// Collect the demand for renditions, run the transform once per distinct ask,
+/// publish under `/static/`, and hand the render passes a map from ask ->
+/// output so each citation reaches the rendition it asked for.
 ///
-/// The asks come from citations, which is the model's whole claim about
-/// renditions: `{% image %}` in post bodies and in rendered page bodies alike
-/// (`code/legacy/*` pages use the tag too), image-typed schema fields, and the
-/// members a gallery arranges. Nothing is declared and nothing is eager, an
-/// image nothing cites gets no rendition, and an image two pages cite at two
-/// widths gets two.
+/// The asks come from citations: `{% image %}` in post bodies and in rendered
+/// page bodies alike, image-typed schema fields, and the members a gallery
+/// arranges. Nothing is declared and nothing is eager, so an image nothing
+/// cites gets no rendition, and an image two pages cite at two widths gets two.
 ///
-/// The cache is content-addressed by the same law the address is (input bytes +
-/// parameters), so a warm build only reads and hashes each source; a cold one
+/// The cache is content-addressed the same way the URL is (input bytes plus
+/// parameters), so a warm build only reads and hashes each source. A cold one
 /// decodes, resizes and re-encodes.
 pub(crate) fn thumbs_pass(
     cfg: &Config,
@@ -238,12 +234,12 @@ pub(crate) fn thumbs_pass(
     for p in db.rows.iter().filter(|p| cfg.body_held(p)) {
         asks.extend(tags::image_asks(&crate::store::read_body(&p.path)?));
     }
-    // Image-typed schema fields, covers and the like, render too:
-    // they are what heroes and cards show. No tag wrote these, so they
-    // ask for the engine's default rendition.
+    // Image-typed schema fields (covers and the like) render too, since heroes
+    // and cards show them. No tag wrote these, so they ask for the engine's
+    // default rendition.
     for p in db.rows.iter() {
-        // An absolute url names something outside the site (load.rs leaves it
-        // alone for the same reason): there is no file here to transform.
+        // An absolute url names something outside the site, so there is no
+        // file here to transform.
         asks.extend(
             p.images
                 .values()
@@ -264,7 +260,7 @@ pub(crate) fn thumbs_pass(
                 }
             }
         }
-        // Gallery members (object-backed views) render too, the gallery pass
+        // Gallery members (object-backed views) render too: the gallery pass
         // shows renditions and links originals, same as {% image %}.
         if let Some(view) = &r.view {
             if view_base_collection(cfg, view).is_some_and(|c| c.is_objects()) {
@@ -281,7 +277,7 @@ pub(crate) fn thumbs_pass(
     let mut published: HashSet<String> = HashSet::new();
     for t in thumbs.values() {
         // Two asks that produced identical bytes share one address and one
-        // artifact, the untransformed-twin rule, one transform along.
+        // artifact.
         if published.insert(t.address.clone()) {
             let bytes = std::fs::read(&t.cache_path)
                 .with_context(|| format!("reading thumb {}", t.cache_path.display()))?;
@@ -292,19 +288,18 @@ pub(crate) fn thumbs_pass(
     Ok(thumbs)
 }
 
-/// The link graph, both directions, from one scan. `linked_from` inverts the
-/// citations (who points here); `links_to` keeps them forward (where this
+/// The link graph, both directions, from one scan. The first map inverts the
+/// citations (who points here), `links_to` keeps them forward (where this
 /// points). The derived relation `related` reads these to avoid re-showing a
-/// page you already linked. Both are the citation view of the graph: listing
-/// splice links are not citations, so both skip the splice. On-demand
-/// publishing still scans with `cited_urls` and must see splice links.
+/// page you already linked. Both take the citation view of the graph and skip
+/// a listing splice. On-demand publishing scans with `cited_urls` instead,
+/// because it must see splice links.
 pub(crate) fn backlinks_map(
     db: &SiteDb,
     bodies: &HashMap<&grackle_db::Key, Doc>,
     page_bodies: &HashMap<String, PageBody>,
     site_url: &str,
 ) -> (HashMap<String, Vec<Backlink>>, HashMap<String, Vec<String>>) {
-    // `rendered` is true for every post, so one predicate serves both.
     let is_target: HashSet<&str> = db
         .rows
         .iter()
@@ -312,8 +307,8 @@ pub(crate) fn backlinks_map(
         .map(|p| p.url.as_str())
         .collect();
 
-    // The axis is legitimately mixed: an undated row is allowed. Only the body
-    // map differs by origin, posts hold their body, pages are re-read.
+    // An undated row is allowed. Only the body map differs by origin: posts
+    // hold their body, pages are re-read.
     let mut sources: Vec<(&str, String, Option<chrono::NaiveDate>, &str)> = Vec::new();
     for p in &db.rows {
         // An unqueryable row appears in nobody's backlink box.
@@ -343,8 +338,8 @@ pub(crate) fn backlinks_map(
             }
         }
     }
-    // Newest citation first, undated last, the same ordering `order` gives
-    // the posts table, so a reader meets both lists the same way.
+    // Newest citation first, undated last, the same ordering `order` gives the
+    // posts table, so a reader meets both lists the same way.
     for v in map.values_mut() {
         v.sort_by(|a, b| {
             b.2.cmp(&a.2)
@@ -396,7 +391,7 @@ mod alternates_tests {
             alt_media_type("/favicon.ico", &types),
             Some("image/x-icon".into())
         );
-        // A restyle at a directory URL is the same representation, no type.
+        // A restyle at a directory URL is the same representation.
         assert_eq!(alt_media_type("/ledger/notes/one/", &types), None);
         assert_eq!(alt_media_type("/page.html", &types), None);
     }

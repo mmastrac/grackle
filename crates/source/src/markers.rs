@@ -65,7 +65,8 @@ impl Markers {
         Ok(m)
     }
 
-    /// Same key from two markers in one directory is an error; disjoint keys compose.
+    /// Same key from two markers in one directory is an error. Disjoint keys
+    /// compose.
     fn fold(
         &mut self,
         dir: &Path,
@@ -198,7 +199,7 @@ mod tests {
         assert_eq!(d.get("hidden").and_then(|v| v.as_bool()), Some(true));
     }
 
-    /// One marker file's payload, as `[markers] ".x" = { … }` would spell it.
+    /// One marker file's payload, as `[markers] ".x" = { ... }` would spell it.
     fn payload(pairs: &[(&str, toml::Value)]) -> Defaults {
         pairs
             .iter()
@@ -231,7 +232,7 @@ mod tests {
                 (".noindex", payload(&[("noindex", true.into())])),
             ],
         )
-        .expect("disjoint keys are composition, not conflict");
+        .expect("disjoint keys compose");
         let d = m.defaults_for(Path::new("_posts/2003/x.md"));
         assert_eq!(d.get("hidden").and_then(|v| v.as_bool()), Some(true));
         assert_eq!(d.get("noindex").and_then(|v| v.as_bool()), Some(true));
@@ -281,8 +282,8 @@ mod tests {
         );
     }
 
-    /// Agreement is not a conflict (the schema merge's line, applied here): the walk's
-    /// order is unobservable when both files write the same value.
+    /// Agreement is legal, as in the schema merge: the walk's order is
+    /// unobservable when both files write the same value.
     #[test]
     fn two_markers_agreeing_on_a_key_is_legal() {
         let m = fold_all(
@@ -297,8 +298,8 @@ mod tests {
         assert_eq!(d.get("noindex").and_then(|v| v.as_bool()), Some(true));
     }
 
-    /// The law that stays: levels are ordered, so a deeper marker overriding
-    /// a shallower one is not a collision even for the same key.
+    /// Levels are ordered, so a deeper marker overriding a shallower one is
+    /// nearest-wins even for the same key.
     #[test]
     fn the_same_key_at_two_levels_is_still_nearest_wins() {
         let mut m = Markers::default();

@@ -67,7 +67,7 @@ fn compile_one(
     // The walk family is adjacency in the pool's order, so the pool must
     // have one: a set's declared order, or a collection's path order (the
     // order the engine always has). A derived pool is another row's
-    // neighbour list — nothing to walk.
+    // neighbour list, with nothing to walk.
     let mut fields = filter.referenced_fields();
     if let Some(rk) = &rank {
         fields.extend(rk.referenced_fields());
@@ -85,7 +85,7 @@ fn compile_one(
             walked.join("/"),
         );
     }
-    // A floor cuts a number; an ordering key has none to cut.
+    // A floor cuts a number, and an ordering key has none to cut.
     if rc.min_rank.is_some() && rank.as_ref().is_some_and(|r| !r.numeric()) {
         anyhow::bail!(
             "min_rank needs a numeric rank, but this rank is an ordering \
@@ -112,7 +112,8 @@ fn compile_one(
     })
 }
 
-/// Absent `from` means the collection itself; filtered pools come from explicit set names.
+/// Absent `from` means the collection itself. A filtered pool comes from an
+/// explicit set name.
 fn resolve_pool(cfg: &Config, db: &SiteDb, cname: &str, from: Option<&str>) -> Result<Pool> {
     let Some(name) = from else {
         return Ok(Pool::Collection(cname.to_string()));
@@ -220,7 +221,7 @@ mod tests {
     /// The base.toml posts-collection neighbour defaults, for tests that need
     /// them without merging the full base config.
     ///
-    /// Relation tables MUST come before `[views.…]`: TOML attaches
+    /// Relation tables must come before `[views.*]`: TOML attaches
     /// `[collections.relations.*]` to the last `[[collections]]` only while
     /// that array entry is still open.
     const POSTS_DEFAULTS: &str = r#"
@@ -280,23 +281,20 @@ order_by = "-date"
         rels.iter().map(|r| r.name.as_str()).collect()
     }
 
-    /// The full error chain (`{:#}`), so a wrapped root cause, a bad field
-    /// under a `collection … relation …` context, is visible.
+    /// The full error chain (`{:#}`), so a root cause wrapped under a
+    /// `collection ... relation ...` context stays visible.
     fn err(extra: &str) -> String {
         format!("{:#}", compile(extra).unwrap_err())
     }
 
-    /// `extends = "none"` with no relation blocks is truly empty, the engine
-    /// mints nothing.
     #[test]
     fn extends_none_mints_no_relations() {
         let rels = compile("").unwrap();
         assert!(rels.is_empty(), "expected no relations, got {rels:?}");
     }
 
-    /// The base config is where the four live now: an empty site that inherits
-    /// it gets them on posts (and `linked_from` on the tree), with nothing
-    /// compiled in Rust.
+    /// The base config declares the four: a site inheriting it gets them on
+    /// posts, and `linked_from` on the tree, with nothing compiled in Rust.
     #[test]
     fn inheriting_base_ships_posts_and_tree_relations() {
         let cfg = Config::from_toml("root=\".\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n")
@@ -334,7 +332,7 @@ order_by = "-date"
         assert!(pos("related") > pos("later"), "{ns:?}");
     }
 
-    /// The walk family reads an order; a derived pool (another row's
+    /// The walk family reads an order. A derived pool (another row's
     /// neighbour list) has none, and the error says what does.
     #[test]
     fn walk_names_over_a_derived_pool_are_a_load_error() {
@@ -389,7 +387,7 @@ order_by = "-date"
         assert!(e.contains("must be a number"), "{e}");
     }
 
-    /// `min_rank` cuts a numeric score; an ordering key has none to cut.
+    /// `min_rank` cuts a numeric score. An ordering key has none to cut.
     #[test]
     fn min_rank_on_an_ordering_rank_is_a_load_error() {
         let e = err("[collections.relations.x]\nfrom=\"posts\"\n\
@@ -437,10 +435,10 @@ where = "!draft && !hidden"
 
     /// The engine composes no predicate of its own. The
     /// `!candidate.draft && !candidate.hidden` guarantee lives in the base
-    /// config's `published` set, not in engine code naming those fields.
+    /// config's `published` set.
     ///
-    /// Mutation-checked by restoring the injection, which makes this fail and
-    /// `a_relation_over_a_set_reads_only_what_it_declared` fail with it.
+    /// Mutation check: restore the injection and this fails, along with
+    /// `a_relation_over_a_set_reads_only_what_it_declared`.
     #[test]
     fn the_engine_ands_nothing_onto_a_declared_predicate() {
         let refs = relation(&compile(POSTS_DEFAULTS).unwrap(), "earlier")
@@ -466,8 +464,8 @@ where = "!draft && !hidden"
         assert_eq!(refs, vec!["candidate.date.year".to_string()]);
     }
 
-    /// Absent `from` means the collection itself, never a hard-coded set
-    /// name. The base writes `from = "published"` explicitly.
+    /// Absent `from` means the collection itself. The base writes
+    /// `from = "published"` explicitly.
     #[test]
     fn absent_from_is_the_collection_itself() {
         let rels =
@@ -482,8 +480,8 @@ where = "!draft && !hidden"
         );
     }
 
-    /// With an explicit `from = "published"`, the pool is that set, and the
-    /// filtering it does is its own, `earlier` still reads only the date.
+    /// With an explicit `from = "published"`, the pool is that set and does
+    /// its own filtering, so `earlier` still reads only the date.
     #[test]
     fn a_published_set_needs_no_fallback_filter() {
         let refs = relation(&compile(POSTS_DEFAULTS).unwrap(), "earlier")

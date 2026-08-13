@@ -1,7 +1,7 @@
 //! The filter language for views.
 //!
-//! Deliberately tiny: a predicate over row fields, not SQL. Anything fancier
-//! should be a named Rust generator instead of growing this.
+//! A predicate over row fields. Anything fancier should be a named Rust
+//! generator instead of growing this.
 //!
 //! ```text
 //! !draft && !hidden
@@ -12,13 +12,12 @@
 //! *
 //! ```
 //!
-//! Expressions are parsed and **type-checked against a schema at load time**,
-//! so a typo (`!drafts`) is a startup error naming the view, not a filter that
-//! silently matches everything.
+//! Expressions are parsed and type-checked against a schema at load time, so
+//! a typo (`!drafts`) is a startup error naming the view.
 //!
-//! Functions are the extension point. A field, a literal and a call are one
-//! thing, an operand, so a call goes anywhere a field does, nests, and is
-//! type-checked by the same pass. Adding one is an entry in `FUNCS`.
+//! Functions are the extension point. A field, a literal and a call are all
+//! operands, so a call goes anywhere a field does, nests, and type-checks in
+//! the same pass. Adding one is an entry in `FUNCS`.
 
 use anyhow::{anyhow, bail, Result};
 use std::collections::BTreeMap;
@@ -29,18 +28,17 @@ pub enum Type {
     Bool,
     Int,
     /// A real number, produced by arithmetic and the score functions
-    /// (`rank`). Absent from the row schemas: no column is a double. It
-    /// exists only as the type of a computed expression.
+    /// (`rank`). No row column is a double. It exists only as the type of a
+    /// computed expression.
     Double,
     /// Includes dates, which are ISO-8601 and so order correctly as strings.
     Str,
     List,
-    /// Rendered prose as a block sequence. Internal to field
-    /// expressions, not a schema column. Carries the `truncated` fact when
-    /// a `truncate_*` wrapper cuts.
+    /// Rendered prose as a block sequence, internal to field expressions.
+    /// Carries the `truncated` fact when a `truncate_*` wrapper cuts.
     Content,
-    /// A heading tree from `outline(content, max)`. Internal to
-    /// field expressions; the part layer turns it into `outline_entry` maps.
+    /// A heading tree from `outline(content, max)`, internal to field
+    /// expressions. The part layer turns it into `outline_entry` maps.
     Outline,
     /// A row's declared embedding, from `embed(text)`. Internal to field
     /// expressions and opaque: no operator or function accepts it, so the
@@ -48,22 +46,21 @@ pub enum Type {
     /// owns the text -> vector cache. The vector never enters the language.
     Embedding,
     /// An ordering key from `rank(value)`: the value to order by plus a
-    /// direction, unary minus flips the direction. Only a relation's
-    /// `rank` accepts it — an ordering exists to BE a rank, so it takes no
-    /// arithmetic and no comparisons. This is how "nearest by date" is a
-    /// one-liner: dates are ISO strings, strings order, `rank(x)` says
-    /// biggest-wins and `-rank(x)` smallest-wins.
+    /// direction, which unary minus flips. Only a relation's `rank` accepts
+    /// it, so it takes no arithmetic and no comparisons. Dates are ISO
+    /// strings and strings order, so `rank(x)` is biggest-wins and `-rank(x)`
+    /// smallest-wins.
     Rank,
-    /// A CEL map literal (`{"a": 1}`). Keys are int/bool/string; values are
-    /// whatever the language already types.
+    /// A CEL map literal (`{"a": 1}`). Keys are int, bool or string. Values
+    /// are whatever the language already types.
     Map,
-    /// Matches any typed value. Only used as a function parameter (e.g.
-    /// `to_json`); never a schema column.
+    /// Matches any typed value. Only used as a function parameter
+    /// (`to_json`).
     Any,
 }
 
 impl Type {
-    /// Int and Double are the arithmetic types; `+ - *` and comparisons mix
+    /// Int and Double are the arithmetic types. `+ - *` and comparisons mix
     /// them, promoting Int to Double.
     fn is_numeric(self) -> bool {
         matches!(self, Type::Int | Type::Double)
@@ -105,9 +102,9 @@ impl Block {
     }
 }
 
-/// Rendered or authored prose for field expressions: HTML blocks,
-/// markdown source, or plain text, plus whether a `truncate_*` wrapper cut.
-/// Bound as `content` when evaluating `fields.NAME`; not a row column.
+/// Rendered or authored prose for field expressions: HTML blocks, markdown
+/// source, or plain text, plus whether a `truncate_*` wrapper cut. Bound as
+/// `content` when evaluating `fields.NAME`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Content {
     pub body: ContentBody,
@@ -130,8 +127,8 @@ impl Content {
         }
     }
 
-    /// Tag each HTML fragment (Doc / comrak top-level children). Does not
-    /// re-split, one fragment stays one block so truncate prefixes match.
+    /// Tag each HTML fragment (Doc / comrak top-level children). One fragment
+    /// stays one block, so truncate prefixes match.
     pub fn from_fragments(frags: Vec<String>) -> Self {
         Self::html(frags.into_iter().map(block_from_fragment).collect())
     }
@@ -141,7 +138,8 @@ impl Content {
         Self::html(html_to_blocks(html))
     }
 
-    /// Alias for [`Self::from_fragments`]; call sites that mint from `Doc.blocks`.
+    /// Alias for [`Self::from_fragments`], for call sites building from
+    /// `Doc.blocks`.
     pub fn new(blocks: Vec<String>) -> Self {
         Self::from_fragments(blocks)
     }
@@ -168,7 +166,7 @@ impl Content {
         }
     }
 
-    /// Concatenated HTML when this is HTML content; otherwise empty.
+    /// Concatenated HTML when this is HTML content, otherwise empty.
     pub fn html_string(&self) -> String {
         match &self.body {
             ContentBody::Html { blocks } => blocks.iter().map(|b| b.html.as_str()).collect(),
@@ -184,19 +182,19 @@ impl Content {
         }
     }
 
-    /// Keep the first `n` blocks. HTML only; `None` if not HTML.
+    /// Keep the first `n` blocks. Returns `None` unless this is HTML.
     pub fn truncate_blocks(&self, n: usize) -> Option<Self> {
         self.truncate_with(Some(n), None)
     }
 
     /// Keep blocks from the start until visible text would exceed `n`.
-    /// HTML only; `None` if not HTML.
+    /// Returns `None` unless this is HTML.
     pub fn truncate_chars(&self, n: usize) -> Option<Self> {
         self.truncate_with(None, Some(n))
     }
 
     /// Keep a prefix of blocks bounded by a block count and/or a char budget
-    /// (see `cut_prefix`). HTML only; `None` if not HTML.
+    /// (see `cut_prefix`). Returns `None` unless this is HTML.
     fn truncate_with(&self, max_blocks: Option<usize>, max_chars: Option<usize>) -> Option<Self> {
         let ContentBody::Html { blocks } = &self.body else {
             return None;
@@ -211,7 +209,7 @@ impl Content {
     }
 
     /// Blocks whose tag is in `tags` (case-insensitive), each as one-block
-    /// Content. Markdown renders first; text chunks on blank lines.
+    /// Content. Markdown renders first, and text chunks on blank lines.
     pub fn filter_blocks(&self, tags: &[&str]) -> Vec<Content> {
         let want = tag_set(tags);
         self.blocks_for_filter()
@@ -225,7 +223,8 @@ impl Content {
     }
 
     /// Content keeping only blocks whose tag is in `tags` (case-insensitive),
-    /// in document order. Markdown renders first; text chunks on blank lines.
+    /// in document order. Markdown renders first, and text chunks on blank
+    /// lines.
     pub fn keep_blocks(&self, tags: &[&str]) -> Content {
         let want = tag_set(tags);
         let all = self.blocks_for_filter();
@@ -256,8 +255,8 @@ impl Content {
         heading_tree(&self.headings(), 2, max)
     }
 
-    /// Coerce to HTML. Markdown renders and chunks (div-drill); text fails;
-    /// HTML is identity.
+    /// Coerce to HTML. Markdown renders and chunks (div-drill), text returns
+    /// `None`, and HTML is identity.
     pub fn as_html(&self) -> Option<Self> {
         match &self.body {
             ContentBody::Html { .. } => Some(self.clone()),
@@ -274,7 +273,7 @@ impl Content {
         }
     }
 
-    /// Coerce to markdown. Only identity; HTML and text fail.
+    /// Coerce to markdown. Identity for markdown, `None` for HTML and text.
     pub fn as_markdown(&self) -> Option<Self> {
         match &self.body {
             ContentBody::Markdown(_) => Some(self.clone()),
@@ -282,7 +281,8 @@ impl Content {
         }
     }
 
-    /// Coerce to plain text. HTML strips tags; markdown renders then strips.
+    /// Coerce to plain text. HTML strips tags, and markdown renders then
+    /// strips.
     pub fn as_text(&self) -> Option<Self> {
         match &self.body {
             ContentBody::Text(_) => Some(self.clone()),
@@ -307,8 +307,8 @@ impl Content {
         Some(s.split_whitespace().count() as i64)
     }
 
-    /// `href` values from `<a>` tags, document order. Markdown renders first;
-    /// plain text yields an empty list.
+    /// `href` values from `<a>` tags, document order. Markdown renders first.
+    /// Plain text yields an empty list.
     pub fn links(&self) -> Vec<String> {
         match self.html_for_scan() {
             Some(html) => attr_values(&html, "a", "href"),
@@ -316,8 +316,8 @@ impl Content {
         }
     }
 
-    /// `src` values from `<img>` tags, document order. Markdown renders first;
-    /// plain text yields an empty list.
+    /// `src` values from `<img>` tags, document order. Markdown renders
+    /// first. Plain text yields an empty list.
     pub fn images(&self) -> Vec<String> {
         match self.html_for_scan() {
             Some(html) => attr_values(&html, "img", "src"),
@@ -355,7 +355,7 @@ fn block_from_fragment(html: String) -> Block {
     Block { tag, html }
 }
 
-/// Blank-line paragraphs -> `<p>…</p>` blocks (markdown-style text chunking).
+/// Blank-line paragraphs become `<p>...</p>` blocks (markdown-style chunking).
 fn text_to_blocks(src: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut cur = String::new();
@@ -389,7 +389,8 @@ fn escape_text(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Walk HTML; drill through wrapper `div`s; emit one [`Block`] per other element.
+/// Walk HTML. Drill through wrapper `div`s and emit one [`Block`] per other
+/// element.
 fn html_to_blocks(html: &str) -> Vec<Block> {
     let mut out = Vec::new();
     collect_html_blocks(html, &mut out);
@@ -398,7 +399,7 @@ fn html_to_blocks(html: &str) -> Vec<Block> {
 
 /// `i` advanced past the char starting there. The scanners below slice
 /// `html[i..]`, which panics off a char boundary, so every step through
-/// prose (which is UTF-8, not ASCII) must be a whole char.
+/// prose (which is UTF-8) must be a whole char.
 fn next_char(html: &str, i: usize) -> usize {
     i + html[i..].chars().next().map_or(1, char::len_utf8)
 }
@@ -488,7 +489,7 @@ fn is_void_tag(tag: &str) -> bool {
     )
 }
 
-/// Outer element starting at `start` (must be `<`); returns (tag, end_index).
+/// Outer element starting at `start` (must be `<`). Returns (tag, end_index).
 fn take_element(html: &str, start: usize) -> Option<(String, usize)> {
     let tag = opening_tag(&html[start..])?;
     let after_lt = start + 1;
@@ -539,7 +540,7 @@ fn element_inner(outer: &str) -> Option<&str> {
     Some(&outer[open_end..close_start])
 }
 
-/// Values of `attr` on opening tags named `tag` (`<a href=…>`, `<img src=…>`).
+/// Values of `attr` on opening tags named `tag` (`<a href=..>`, `<img src=..>`).
 fn attr_values(html: &str, tag: &str, attr: &str) -> Vec<String> {
     let needle = format!("<{tag}");
     let attr_eq = format!("{attr}=");
@@ -573,8 +574,8 @@ fn quoted_attr(open: &str, attr_eq: &str) -> Option<String> {
     Some(body[..end].to_string())
 }
 
-/// Fixed minimal comrak options for `as_html(markdown(…))` in the language
-/// crate, not the site's full kramdown stand-in (that stays in core).
+/// Fixed minimal comrak options for `as_html(markdown(...))` in the language
+/// crate. The site's full kramdown stand-in stays in core.
 fn render_markdown(src: &str) -> String {
     let mut opts = comrak::Options::default();
     opts.extension.strikethrough = true;
@@ -637,7 +638,8 @@ fn unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// Nest headings by level; a jump (h2 -> h4) nests under the nearest shallower.
+/// Nest headings by level. A jump (h2 to h4) nests under the nearest
+/// shallower heading.
 pub fn heading_tree(hs: &[Heading], min: u8, max: u8) -> Vec<OutlineNode> {
     fn build(hs: &[&Heading], i: &mut usize, parent: u8) -> Vec<OutlineNode> {
         let mut out = Vec::new();
@@ -664,7 +666,7 @@ pub fn heading_tree(hs: &[Heading], min: u8, max: u8) -> Vec<OutlineNode> {
 }
 
 /// Block index where a budget cuts: walk from the start, stop at the first
-/// limit. `max_chars` counts visible text (outside tags); the block that
+/// limit. `max_chars` counts visible text (outside tags). The block that
 /// would exceed it is dropped whole, but at least one block is always kept.
 fn cut_prefix(blocks: &[Block], max_blocks: Option<usize>, max_chars: Option<usize>) -> usize {
     let mut cut = blocks.len();
@@ -716,15 +718,15 @@ pub enum Value {
     Content(Content),
     Outline(Vec<OutlineNode>),
     /// The declared text of a row's embedding, wrapped by `embed()`. The
-    /// text, not the vector: it is the cache identity the embed pass hashes,
-    /// and keeping the wrapper opaque is what stops an expression from
-    /// observing whether the vector behind it is fresh or stale.
+    /// embed pass hashes this text as the cache identity, and the opaque
+    /// wrapper stops an expression from observing whether the vector behind
+    /// it is fresh or stale.
     Embedding(String),
     /// An ordering key from `rank(value[, dim])`: `(dimension, key,
-    /// reversed)` entries, sorted by dimension. Dimension 0 is primary,
-    /// 1 the first tiebreak; `+` merges keys with disjoint dimensions,
-    /// and minus flips every direction — a mirrored lexicographic order
-    /// is exactly each component mirrored.
+    /// reversed)` entries, sorted by dimension. Dimension 0 is primary, 1 the
+    /// first tiebreak. `+` merges keys with disjoint dimensions, and minus
+    /// flips every direction, since a mirrored lexicographic order is each
+    /// component mirrored.
     Rank(Vec<(u32, Value, bool)>),
     /// CEL map: key/value pairs in literal order. Keys are int/bool/string.
     Map(Vec<(Value, Value)>),
@@ -768,8 +770,8 @@ impl Value {
         }
     }
 
-    /// This value as an `f64`, for arithmetic and ranking. Int widens; a
-    /// non-number (including `Null`, so a missing field) is not a score.
+    /// This value as an `f64`, for arithmetic and ranking. Int widens. A
+    /// non-number, including the `Null` of a missing field, returns `None`.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::Int(i) => Some(*i as f64),
@@ -780,14 +782,14 @@ impl Value {
 
     /// A total order over values, for sorting.
     ///
-    /// Distinct from what comparison in a FILTER does, deliberately. There,
-    /// `Null` compares equal to nothing, a row with no date matches neither
-    /// `date > x` nor `date < x`. Here it has to land somewhere, and it lands
-    /// last: an undated row sorts after every dated one.
+    /// Comparison in a filter differs: there `Null` compares equal to
+    /// nothing, so a row with no date matches neither `date > x` nor
+    /// `date < x`. Here `Null` lands last, so an undated row sorts after
+    /// every dated one.
     ///
-    /// Last regardless of direction, which is why reversing is not simply
-    /// `Ordering::reverse` on the result. Descending by date means the newest
-    /// first and the undated still at the end, not the undated first.
+    /// It lands last in both directions, which is why reversing is not
+    /// `Ordering::reverse` on the result. Descending by date puts the newest
+    /// first and leaves the undated at the end.
     pub fn order(&self, other: &Value, desc: bool) -> std::cmp::Ordering {
         use std::cmp::Ordering::*;
         let ord = match (self, other) {
@@ -799,7 +801,7 @@ impl Value {
             (Value::Double(x), Value::Double(y)) => x.total_cmp(y),
             (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
             (Value::List(x), Value::List(y)) => cmp_str_lists(x, y),
-            // Content is not a sort key; mixed types cannot arise for columns.
+            // Content is not a sort key. Mixed types cannot arise for columns.
             _ => Equal,
         };
         if desc {
@@ -895,11 +897,9 @@ impl Lit {
     }
 }
 
-/// The arithmetic operators, for `rank` expressions. Division was once
-/// left out so "can this divide by zero" could never be a config's
-/// question — but the language already had the answer: a zero divisor is
-/// a missing input, and a missing input is Null (the pair goes unranked,
-/// the text says nothing). CEL has `/` and `%`; now so does this.
+/// The arithmetic operators, for `rank` expressions. A zero divisor is a
+/// missing input and evaluates to Null, so the pair goes unranked and the
+/// text says nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ArithOp {
     Add,
@@ -920,10 +920,10 @@ impl ArithOp {
         }
     }
 
-    /// Integer arithmetic when both sides are Int, `None` on overflow or a
-    /// zero divisor — the missing-input Null, not a panic. Division is
-    /// absent on purpose: `3 / 2` is 1.5 here, not CEL's truncating 1,
-    /// because a config ratio (`score / 100`) means the fraction.
+    /// Integer arithmetic when both sides are Int. Returns `None` on overflow
+    /// or a zero divisor. Division always goes through f64, because a config
+    /// ratio (`score / 100`) means the fraction: `3 / 2` is 1.5 here where
+    /// CEL truncates to 1.
     fn apply_int(self, a: i64, b: i64) -> Option<i64> {
         match self {
             ArithOp::Add => a.checked_add(b),
@@ -945,10 +945,8 @@ impl ArithOp {
     }
 }
 
-/// Something that produces a value: a field, a literal, or a call.
-///
-/// Calls nest, because there is no reason for `under(dir(path), "x")` to be a
-/// special case, an operand is an operand.
+/// Something that produces a value: a field, a literal, or a call. Calls
+/// nest, so `under(dir(path), "x")` is no special case.
 #[derive(Debug, Clone)]
 enum Operand {
     Field(String),
@@ -958,7 +956,7 @@ enum Operand {
     Neg(Box<Operand>),
     /// Arithmetic, for `rank`: `similarity(self, candidate) - 0.01 * gap`.
     Arith(Box<Operand>, ArithOp, Box<Operand>),
-    /// CEL map literal: `{key: value, …}`.
+    /// CEL map literal: `{key: value, ...}`.
     Map(Vec<(Operand, Operand)>),
     /// CEL list index: `links(content)[0]`. Out of range is Null at eval.
     Index(Box<Operand>, Box<Operand>),
@@ -982,23 +980,21 @@ enum Expr {
 /// A function the language can call. The signature drives type checking and
 /// `eval` drives evaluation, so adding one is a single entry here.
 ///
-/// Deliberately a fixed table rather than a registry callers extend: the
-/// function set is part of the language, and a filter that parses against one
-/// caller's vocabulary and not another's is not a language.
+/// A fixed table rather than a registry callers extend: the function set is
+/// part of the language, so every caller parses against the same vocabulary.
 pub struct Func {
     name: &'static str,
     params: &'static [Type],
     /// When set, further arguments of this type are allowed after `params`
     /// (at least one required). Used by `filter_blocks` / `keep_blocks`.
     rest: Option<Type>,
-    /// When set, ONE more argument of this type may follow `params` —
-    /// optional, unlike `rest`'s at-least-one. Used by `rank(value[, dim])`.
+    /// When set, one optional argument of this type may follow `params`,
+    /// where `rest` requires at least one. Used by `rank(value[, dim])`.
     opt: Option<Type>,
     returns: Type,
     /// Whatever the function can work out once, at parse time, from its
-    /// literal arguments. A glob is a regex; compiling one per row per filter
-    /// is not a trade worth making, and a pattern that varies per row is not
-    /// a thing anyone wants.
+    /// literal arguments. A glob compiles to a regex here rather than once
+    /// per row per filter.
     prepare: fn(&[Operand]) -> Result<Prepared>,
     /// Evaluate against argument values, with access to the `Ctx` for the
     /// score functions that need data no argument carries (embedding vectors,
@@ -1006,35 +1002,35 @@ pub struct Func {
     eval: fn(&Prepared, &[Value], &dyn Ctx) -> Value,
 }
 
-/// The out-of-band data the score functions read. `self` and
-/// `candidate` reach a function as their URLs (a `Str` argument); the ctx
-/// turns a URL into a vector, a date, whatever the function needs. Kept a
-/// trait so the language crate stays free of the embedding machinery, the
-/// engine supplies the real implementation at build time, and view filters,
-/// which call no score function, pass `NoCtx`.
+/// The out-of-band data the score functions read. `self` and `candidate`
+/// reach a function as their URLs (a `Str` argument), and the ctx turns a URL
+/// into a vector, a date, whatever the function needs.
+///
+/// A trait, so the language crate stays free of the embedding machinery. The
+/// engine supplies the real implementation at build time, and view filters
+/// pass `NoCtx`.
 pub trait Ctx {
     /// Cosine similarity of two rows' body embeddings, by URL. `None` when
-    /// either row has no vector, the pair simply does not rank.
+    /// either row has no vector, so the pair does not rank.
     fn similarity(&self, _a: &str, _b: &str) -> Option<f64> {
         None
     }
-    /// Whole-years between two rows' dates, by URL; `None` when either is
+    /// Whole years between two rows' dates, by URL. `None` when either is
     /// undated.
     fn year_gap(&self, _a: &str, _b: &str) -> Option<f64> {
         None
     }
 }
 
-/// The context for an expression that calls no score function, every view
-/// filter, and every relation still on the built-in embedding order.
+/// The context for an expression that calls no score function: every view
+/// filter, and every relation on the built-in embedding order.
 pub struct NoCtx;
 impl Ctx for NoCtx {}
 
-/// The two URL arguments a row-pair score function receives, or `None` if
-/// either is not a string (which the type checker forbids, so this only
-/// guards against a bug). A `None` result, here or from the ctx, makes the
-/// pair unrankable rather than a crash, the same "missing input drops the
-/// candidate" the filters already have.
+/// The two URL arguments a row-pair score function receives. Returns `None`
+/// when either is not a string, which the type checker forbids, so this only
+/// guards against a bug. `None` here or from the ctx leaves the pair
+/// unrankable, the same missing-input rule the filters have.
 fn url_pair(args: &[Value]) -> Option<(&str, &str)> {
     match (args.first(), args.get(1)) {
         (Some(Value::Str(a)), Some(Value::Str(b))) => Some((a, b)),
@@ -1042,8 +1038,7 @@ fn url_pair(args: &[Value]) -> Option<(&str, &str)> {
     }
 }
 
-/// The first argument as a string, `None` if absent or not a `Str`, the
-/// shape every single-string constructor shares.
+/// The first argument as a string, `None` when absent or not a `Str`.
 fn str_arg(args: &[Value]) -> Option<&str> {
     match args.first() {
         Some(Value::Str(s)) => Some(s),
@@ -1079,7 +1074,7 @@ fn eval_year_gap(_: &Prepared, args: &[Value], ctx: &dyn Ctx) -> Value {
         .map_or(Value::Null, Value::Double)
 }
 
-/// Edit distance between two strings, pure, no ctx. Wears a minus sign in a
+/// Edit distance between two strings, with no ctx. Takes a minus sign in a
 /// `rank` (`-levenshtein(...)`) because bigger always wins.
 fn eval_levenshtein(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     url_pair(args).map_or(Value::Null, |(a, b)| Value::Int(levenshtein(a, b) as i64))
@@ -1088,8 +1083,8 @@ fn eval_levenshtein(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
 /// The root-relative path of an absolute URL: everything from the first `/`
 /// after the authority, `/` when the URL stops at the authority. Input
 /// without a scheme is already a path and passes through, so the function
-/// is idempotent. The result keeps any deployment prefix — it is the href a
-/// browser resolves, not a route key.
+/// is idempotent. The result keeps any deployment prefix: the href a browser
+/// resolves.
 fn eval_relative(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     let Some(s) = str_arg(args) else {
         return Value::Null;
@@ -1105,14 +1100,14 @@ fn eval_relative(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
 }
 
 /// Wrap a scalar as an ordering key: bigger wins, and `-rank(x)` makes
-/// smaller win. The value itself is what orders — a date is an ISO string
-/// and strings order — so no arithmetic reconstruction of "comparable"
-/// is ever needed. The second argument is the dimension: 0 (the default)
-/// is primary, 1 the first tiebreak, so `rank(a) + -rank(b, 1)` orders by
-/// `a` and breaks ties by smallest `b`. Null stays Null — the unrankable
-/// candidate drops, and a sparse tiebreak field spells its own fallback
-/// (`rank(title ? title : "", 1)`). A key passes through unchanged, so
-/// double-wrapping cannot go wrong.
+/// smaller win. The value itself orders, so a date works as the ISO string it
+/// already is.
+///
+/// The second argument is the dimension: 0 (the default) is primary, 1 the
+/// first tiebreak, so `rank(a) + -rank(b, 1)` orders by `a` and breaks ties
+/// by smallest `b`. Null stays Null, dropping the candidate, and a sparse
+/// tiebreak field spells its own fallback (`rank(title ? title : "", 1)`). A
+/// key passes through unchanged, so double-wrapping is safe.
 fn eval_rank(prep: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     let dim = match prep {
         Prepared::Dim(d) => *d,
@@ -1140,15 +1135,15 @@ fn prepare_rank(args: &[Operand]) -> Result<Prepared> {
     }
 }
 
-/// Wrap the evaluated text as the row's embedding declaration. Null when
-/// the text is (a row with nothing to say embeds as nothing); the model
-/// never runs here — the embed pass hashes the text and owns the cache.
+/// Wrap the evaluated text as the row's embedding declaration. Empty text
+/// gives Null, so a row with nothing to say embeds as nothing. The model
+/// never runs here: the embed pass hashes the text and owns the cache.
 fn eval_embed(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     str_arg(args).map_or(Value::Null, |s| Value::Embedding(s.to_string()))
 }
 
-/// String elements of a list, `", "`-joined; non-strings skip. The list
-/// spelling of "say it as text", `keywords = 'join(tags)'`.
+/// String elements of a list, `", "`-joined, as in `keywords = 'join(tags)'`.
+/// Non-strings are skipped.
 fn eval_join(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     match args.first() {
         Some(v @ Value::List(_)) => Value::Str(v.as_str_list().join(", ")),
@@ -1156,9 +1151,9 @@ fn eval_join(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     }
 }
 
-/// Content as a plain string: text passes through, HTML strips tags,
-/// markdown renders then strips. The Content -> Str bridge `as_text`
-/// (Content -> Content) deliberately is not.
+/// Content as a plain string: text passes through, HTML strips tags, and
+/// markdown renders then strips. This is the Content to Str bridge, where
+/// `as_text` stays Content to Content.
 fn eval_plain(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     content_arg(args)
         .and_then(|c| c.as_text())
@@ -1289,8 +1284,9 @@ fn eval_to_json(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     }
 }
 
-/// JSON encoding of a language value. Map keys become strings (JSON objects
-/// have no int/bool keys); Content/Outline are opaque placeholders.
+/// JSON encoding of a language value. Map keys become strings, since JSON
+/// objects have no int or bool keys. Content and Outline are opaque
+/// placeholders.
 fn value_to_json(v: &Value) -> String {
     serde_json::to_string(&value_to_json_value(v)).unwrap_or_else(|_| "null".into())
 }
@@ -1330,13 +1326,12 @@ fn map_key_json(k: &Value) -> String {
     }
 }
 
-/// The closed set of things a function may precompute. Small on purpose: it
-/// is a cache, not a second value type.
+/// The closed set of things a function may precompute. A cache, kept small.
 #[derive(Debug, Clone)]
 enum Prepared {
     None,
     Glob(globset::GlobMatcher),
-    /// `rank(value, n)`: the ordering dimension, settled at parse — 0 is
+    /// `rank(value, n)`: the ordering dimension, settled at parse. 0 is
     /// primary (the default), 1 the first tiebreak, and so on.
     Dim(u32),
 }
@@ -1361,11 +1356,10 @@ impl fmt::Debug for Func {
 
 /// Is `p` at or below `base`, comparing whole path segments?
 ///
-/// Segment-wise is the entire point. `recipes` must not claim `recipes-old`,
-/// which a string prefix would, and which is why this is a function rather
-/// than something spelled with `>=`. Reflexive: `recipes` is under `recipes`,
-/// so a directory's own index page belongs to it. An empty base is the root
-/// and holds everything.
+/// Segments, so `recipes` does not claim `recipes-old` the way a string
+/// prefix would. Reflexive: `recipes` is under `recipes`, so a directory's
+/// own index page belongs to it. An empty base is the root and holds
+/// everything.
 fn path_under(p: &str, base: &str) -> bool {
     let base = base.trim_matches('/');
     if base.is_empty() {
@@ -1376,8 +1370,9 @@ fn path_under(p: &str, base: &str) -> bool {
 }
 
 impl Func {
-    /// A function with no parse-time preparation and no rest args, every
-    /// entry below except `under`/`glob`, which carry their own `eval`/`prepare`.
+    /// A function with no parse-time preparation and no rest args: every
+    /// entry below except `under` and `glob`, which carry their own
+    /// `prepare`.
     const fn simple(
         name: &'static str,
         params: &'static [Type],
@@ -1425,8 +1420,8 @@ const FUNCS: &[Func] = &[
         prepare: no_prep,
         eval: |_, args, _| match (&args[0], &args[1]) {
             (Value::Str(p), Value::Str(base)) => Value::Bool(path_under(p, base)),
-            // A null path is under nothing, which is what a row with no path
-            // should mean rather than an error at query time.
+            // A null path is under nothing, rather than an error at query
+            // time.
             _ => Value::Bool(false),
         },
     },
@@ -1449,11 +1444,10 @@ const FUNCS: &[Func] = &[
             _ => Value::Bool(false),
         },
     },
-    // The score functions. `self` and `candidate` reach them as their
-    // URLs (Str), which the ctx resolves to a vector or a date. Registered
-    // in the one shared table: a view filter *could* name them, but its
-    // single-row schema has no `self`/`candidate`, so the argument would not
-    // resolve, the language is one, the environment gates the reach.
+    // The score functions. `self` and `candidate` reach them as their URLs
+    // (Str), which the ctx resolves to a vector or a date. One shared table:
+    // a view filter can name them, but its single-row schema has no
+    // `self`/`candidate`, so the argument fails to resolve.
     Func::simple(
         "embedding_similarity",
         &[Type::Str, Type::Str],
@@ -1472,14 +1466,14 @@ const FUNCS: &[Func] = &[
         Type::Int,
         eval_levenshtein,
     ),
-    // In head environments `url` binds absolute; this recovers the
-    // root-relative path when an expression wants one. Idempotent on input
-    // that is already a path.
+    // In head environments `url` binds absolute. This recovers the
+    // root-relative path when an expression wants one, and is idempotent on
+    // input that is already a path.
     Func::simple("relative", &[Type::Str], Type::Str, eval_relative),
-    // field derivers: wrappers on Content. Compose for both budgets
-    // (`truncate_chars(truncate_blocks(content, 4), 700)`) rather than a
-    // map-literal options bag. Facts ride on the value (`truncated`).
-    // HTML-only; coerce with as_html first when the source is markdown.
+    // Field derivers: wrappers on Content. They compose for both budgets
+    // (`truncate_chars(truncate_blocks(content, 4), 700)`) instead of taking
+    // an options bag, and carry `truncated` on the value. HTML only: coerce
+    // with as_html first when the source is markdown.
     Func::simple(
         "truncate_blocks",
         &[Type::Content, Type::Int],
@@ -1492,8 +1486,8 @@ const FUNCS: &[Func] = &[
         Type::Content,
         eval_truncate_chars,
     ),
-    // heading ToC: max level is positional (3 ≡ today's h2-h3 window);
-    // min stays 2 so the page title is never an entry. HTML only.
+    // Heading ToC: max level is positional (3 gives an h2-h3 window). Min is
+    // 2, so the page title is never an entry. HTML only.
     Func::simple(
         "outline",
         &[Type::Content, Type::Int],
@@ -1520,7 +1514,7 @@ const FUNCS: &[Func] = &[
     // the text and nothing else.
     Func::simple("embed", &[Type::Str], Type::Embedding, eval_embed),
     // The ordering key: `rank = "rank(candidate.date)"` is nearest-wins
-    // without arithmetic; unary minus flips direction, and `+` composes
+    // without arithmetic. Unary minus flips direction, and `+` composes
     // disjoint dimensions (`rank(a) + -rank(b, 1)`: a primary, b tiebreak).
     Func {
         name: "rank",
@@ -1548,10 +1542,10 @@ const FUNCS: &[Func] = &[
         Type::Content,
         eval_keep_blocks,
     ),
-    // Position by identity, 0-based; Null when absent. With total list
-    // indexing (out of range is Null) this makes neighbour arithmetic
-    // total: `list[index_of(list, self) + 1]` is Null at the boundary,
-    // never an error — and an empty part deletes its element.
+    // Position by identity, 0-based, Null when absent. With out-of-range
+    // indexing also Null, neighbour arithmetic is total: `list[index_of(list,
+    // self) + 1]` is Null at the boundary, and an empty part deletes its
+    // element.
     Func::simple("index_of", &[Type::List, Type::Any], Type::Int, |_, args, _| {
         match (&args[0], &args[1]) {
             (Value::List(items), needle) if !matches!(needle, Value::Null) => items
@@ -1617,7 +1611,6 @@ fn lex(src: &str) -> Result<Vec<Tok>> {
         let c = b[i];
         match c {
             c if c.is_whitespace() => i += 1,
-            // Single-character punctuation tokens, one per char.
             '(' | ')' | '{' | '}' | '[' | ']' | ',' | '?' | ':' | '*' | '+' | '/' | '%' => {
                 out.push(match c {
                     '(' => Tok::LParen,
@@ -1636,9 +1629,9 @@ fn lex(src: &str) -> Result<Vec<Tok>> {
                 });
                 i += 1;
             }
-            // Always an operator token; a negative literal is unary minus over
-            // a number, folded by the parser. Context-free is the point, the
-            // lexer never has to guess whether `-` continues an operand.
+            // Always an operator token. A negative literal is unary minus
+            // over a number, folded by the parser, so the lexer never guesses
+            // whether `-` continues an operand.
             '-' => {
                 out.push(Tok::Minus);
                 i += 1;
@@ -1705,9 +1698,9 @@ fn lex(src: &str) -> Result<Vec<Tok>> {
                 while i < b.len() && b[i].is_ascii_digit() {
                     i += 1;
                 }
-                // A `.` is a fraction only when a digit follows: `0.01` is a
-                // float, but `2.foo` is not (and does not arise). Without the
-                // digit check a trailing dot would swallow a field access.
+                // A `.` is a fraction only when a digit follows, so `0.01` is
+                // a float and `2.foo` is not. Without the digit check a
+                // trailing dot would swallow a field access.
                 let is_float =
                     b.get(i) == Some(&'.') && b.get(i + 1).is_some_and(|d| d.is_ascii_digit());
                 if is_float {
@@ -1792,9 +1785,9 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr> {
         // A leading `(` is ambiguous: a boolean group (`(draft || hidden)`)
         // or a parenthesised arithmetic operand under a comparison
-        // (`(a + b) > c`). Try the operand shape first — it only stands when
-        // a comparison follows the group, so `(draft)` alone still lands in
-        // the boolean branch below.
+        // (`(a + b) > c`). Try the operand shape first. It only stands when a
+        // comparison follows the group, so `(draft)` alone still lands in the
+        // boolean branch below.
         if matches!(self.peek(), Some(Tok::LParen)) {
             let start = self.pos;
             if let Ok(left) = self.parse_arith() {
@@ -1838,9 +1831,9 @@ impl Parser {
             _ => {}
         }
         // Everything else is an operand, then optionally a comparison or a
-        // membership test. A bare operand standing alone is a truthiness test
-        // (`!draft`, `description`), but only a field or call can be one; a
-        // lone literal is the `"rust"` -without-`in` mistake.
+        // membership test. A bare field or call standing alone is a
+        // truthiness test (`!draft`, `description`). A lone literal is the
+        // `"rust"` without `in` mistake.
         let left = self.parse_arith()?;
         match self.peek().cloned() {
             Some(Tok::Cmp(op)) => {
@@ -1866,7 +1859,7 @@ impl Parser {
     }
 
     /// Arithmetic, lowest precedence first: `+`/`-`, then `*`/`/`/`%`, then
-    /// unary minus, then an atom. Present for `rank`; a boolean filter
+    /// unary minus, then an atom. Present for `rank`. A boolean filter
     /// reaches it too, so `year >= 2020` runs `2020` through here as a bare
     /// atom.
     fn parse_arith(&mut self) -> Result<Operand> {
@@ -1941,7 +1934,7 @@ impl Parser {
         Ok(base)
     }
 
-    /// CEL map literal: `{k: v, …}`. Trailing commas are allowed.
+    /// CEL map literal: `{k: v, ...}`. Trailing commas are allowed.
     fn parse_map(&mut self) -> Result<Operand> {
         let mut entries = Vec::new();
         if self.eat(&Tok::RBrace) {
@@ -2019,9 +2012,9 @@ impl Parser {
 }
 
 /// Edit distance. Registered as a CEL function (`-levenshtein(a, b)` ranks
-/// relations) and used by every "did you mean" this engine offers,
-/// unknown field, unknown function, and now an unknown link query key that
-/// looks like an axis. `pub` so that stays one implementation.
+/// relations) and used by every "did you mean" this engine offers: unknown
+/// field, unknown function, unknown link query key. `pub` so that stays one
+/// implementation.
 pub fn levenshtein(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut prev: Vec<usize> = (0..=b.len()).collect();
@@ -2137,13 +2130,12 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
             }
             Ok(func.returns)
         }
-        // Arithmetic is numbers only, and Int mixed with Double is Double,
-        // the one promotion, so `candidate.date` (dropped) never quietly
-        // stringifies into a score. A non-number is the error a rank typo
-        // makes: `rank = "title"`.
+        // Arithmetic is numbers only, and Int mixed with Double promotes to
+        // Double. A non-number is the error a rank typo makes:
+        // `rank = "title"`.
         Operand::Neg(o) => {
             let t = operand_type(o, schema)?;
-            // Minus on an ordering key flips its direction — the
+            // Minus on an ordering key flips its direction, the
             // `-levenshtein(...)` idiom generalized to non-numbers.
             if t == Type::Rank {
                 return Ok(Type::Rank);
@@ -2155,16 +2147,14 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
         }
         Operand::Arith(a, op, b) => {
             let (at, bt) = (operand_type(a, schema)?, operand_type(b, schema)?);
-            // `+` also concatenates strings, as CEL's does. The head needs it
-            // and nothing else in
-            // the language wanted it, which is why it arrived late.
+            // `+` also concatenates strings, as CEL's does.
             if at == Type::Str && bt == Type::Str && *op == ArithOp::Add {
                 return Ok(Type::Str);
             }
-            // …and composes ordering keys: `rank(a) + -rank(b, 1)` is
-            // a-then-b. Disjoint dimensions are checked by `Rank::parse`,
-            // which makes the addition commutative — the dimension, not
-            // the operand order, says which key is primary.
+            // `+` also composes ordering keys: `rank(a) + -rank(b, 1)` is
+            // a-then-b. `Rank::parse` checks that the dimensions are
+            // disjoint, so the addition is commutative and the dimension says
+            // which key is primary.
             if at == Type::Rank && bt == Type::Rank && *op == ArithOp::Add {
                 return Ok(Type::Rank);
             }
@@ -2173,9 +2163,9 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
                     bail!("`{side}` is {t}, but `{}` needs numbers", op.as_str());
                 }
             }
-            // Division is always Double — `3 / 2` means 1.5 in a config,
-            // not CEL's truncating 1. The others keep Int when both sides
-            // are Int.
+            // Division is always Double: `3 / 2` means 1.5 in a config, where
+            // CEL truncates to 1. The others keep Int when both sides are
+            // Int.
             Ok(
                 if *op == ArithOp::Div || at == Type::Double || bt == Type::Double {
                     Type::Double
@@ -2214,8 +2204,8 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
             if it != Type::Int {
                 bail!("list index `{idx}` is {it}, but must be int");
             }
-            // Element type is not tracked (string lists and Content lists
-            // share `list`); the field's declared return type checks the use.
+            // Element type is untracked, since string lists and Content lists
+            // share `list`. The field's declared return type checks the use.
             Ok(Type::Any)
         }
         Operand::Cond(cond, then, otherwise) => {
@@ -2236,9 +2226,9 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
     }
 }
 
-/// The two sides of a comparison must be the same kind, both numbers (Int
-/// and Double mix), or the identical scalar type. A list on either side is
-/// the `in`-not-`==` mistake; ordering a bool is meaningless.
+/// The two sides of a comparison must both be numbers (Int and Double mix) or
+/// the identical scalar type. A list on either side means the author wanted
+/// `in`. Ordering a bool is meaningless.
 fn check_cmp(l: &Operand, op: Op, r: &Operand, schema: &Schema) -> Result<()> {
     let (lt, rt) = (operand_type(l, schema)?, operand_type(r, schema)?);
     if lt == Type::List || rt == Type::List {
@@ -2253,8 +2243,8 @@ fn check_cmp(l: &Operand, op: Op, r: &Operand, schema: &Schema) -> Result<()> {
     }
     let ok = lt == rt || (lt.is_numeric() && rt.is_numeric());
     if !ok {
-        // Keep the original single-literal wording when the right side is a
-        // literal, which is what the corpus and the tests write.
+        // Use the single-literal wording when the right side is a literal,
+        // which is what the corpus and the tests write.
         if let Operand::Lit(_) = r {
             bail!("`{l}` is {lt}, but it is compared to a {rt} literal");
         }
@@ -2299,8 +2289,8 @@ pub struct Filter {
 }
 
 impl Filter {
-    /// Both, or nothing. Lets a caller narrow a declared filter with one it
-    /// derived, without either having to know the other's source text.
+    /// Conjoin two filters. A caller can narrow a declared filter with one it
+    /// derived, without either knowing the other's source text.
     pub fn and(self, other: Filter) -> Filter {
         Filter {
             ast: Expr::And(Box::new(self.ast), Box::new(other.ast)),
@@ -2343,7 +2333,7 @@ impl Filter {
     }
 
     /// Evaluate with a `Ctx`, so a `where` that calls a score function
-    /// (rare, but nothing forbids it) resolves. Relations use this.
+    /// resolves. Relations use this.
     pub fn eval_ctx(&self, row: &impl Row, ctx: &dyn Ctx) -> bool {
         eval(&self.ast, row, ctx)
     }
@@ -2355,13 +2345,13 @@ impl Filter {
 #[derive(Debug, Clone)]
 pub struct Rank {
     op: Operand,
-    /// Ordering-key expression (`rank(...)`), not a numeric score.
+    /// True for an ordering-key expression (`rank(...)`).
     keyed: bool,
 }
 
-/// One pair's rank value: a numeric score (bigger wins), or an ordering
-/// key from `rank(...)`. The two never mix within one relation — the
-/// expression typed as one or the other at load.
+/// One pair's rank value: a numeric score (bigger wins), or an ordering key
+/// from `rank(...)`. The expression types as one or the other at load, so a
+/// relation only ever sees one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Score {
     Num(f64),
@@ -2373,19 +2363,18 @@ pub enum Score {
 }
 
 impl Score {
-    /// The `sort_by` ordering that puts the best candidate first: bigger
-    /// numbers first; keys dimension by dimension — biggest wrapped value
-    /// first upright, smallest first reversed — falling through to the
-    /// next dimension on a tie.
+    /// The `sort_by` ordering that puts the best candidate first. Bigger
+    /// numbers come first. Keys compare dimension by dimension, biggest
+    /// wrapped value first upright and smallest first reversed, falling
+    /// through to the next dimension on a tie.
     pub fn best_first(&self, other: &Self) -> std::cmp::Ordering {
         match (self, other) {
             (Score::Num(a), Score::Num(b)) => b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal),
             (Score::Key { entries: a }, Score::Key { entries: b }) => {
-                // One expression produces one shape, so entries pair up; a
-                // conditional CAN yield different shapes per branch, so a
-                // dimension one side lacks reads as Null there and loses
-                // regardless of direction — the Null-last rule every sort
-                // here has — keeping the comparison total.
+                // One expression produces one shape, so entries pair up. A
+                // conditional can yield different shapes per branch, so a
+                // dimension one side lacks reads as Null there and loses in
+                // either direction, which keeps the comparison total.
                 let dims: std::collections::BTreeSet<u32> =
                     a.iter().chain(b).map(|(d, _, _)| *d).collect();
                 for d in dims {
@@ -2411,12 +2400,12 @@ impl Score {
                 }
                 std::cmp::Ordering::Equal
             }
-            // One expression, one variant; a mixed pair cannot arise.
+            // One expression, one variant. A mixed pair cannot arise.
             _ => std::cmp::Ordering::Equal,
         }
     }
 
-    /// The numeric score, for `min_rank` and display; a key has none.
+    /// The numeric score, for `min_rank` and display. A key has none.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Score::Num(x) => Some(*x),
@@ -2425,11 +2414,11 @@ impl Score {
     }
 }
 
-/// The ordering dimensions an operand can produce, refusing a collision:
-/// `+` composes DISJOINT dimensions, so `rank(a) + rank(b)` (both primary)
-/// is a load error naming the level to give one of them. A conditional's
-/// branches never collide with each other — only one evaluates — but their
-/// union flows up so an addition around the conditional is still checked.
+/// The ordering dimensions an operand can produce, refusing a collision. `+`
+/// composes disjoint dimensions, so `rank(a) + rank(b)` (both primary) is a
+/// load error naming the level to give one of them. A conditional's branches
+/// cannot collide with each other, since only one evaluates, but their union
+/// flows up so an addition around the conditional is still checked.
 fn rank_dims(op: &Operand) -> Result<Vec<(u32, String)>> {
     Ok(match op {
         Operand::Call(f, _, prep) if f.name == "rank" && f.returns == Type::Rank => {
@@ -2485,7 +2474,7 @@ impl Rank {
         }
         let mut p = Parser { toks, pos: 0 };
         // The field-operand grammar, so a conditional ranks too:
-        // `year > 2020 ? 1.0 : 0.5` is a score with a fact in it.
+        // `year > 2020 ? 1.0 : 0.5`.
         let op = parse_field_operand(&mut p)?;
         if p.pos != p.toks.len() {
             bail!("trailing tokens after a complete expression");
@@ -2506,15 +2495,15 @@ impl Rank {
         })
     }
 
-    /// A numeric score, not an ordering key. `min_rank` only means
-    /// something against a number.
+    /// True when the rank is a numeric score. `min_rank` only means something
+    /// against a number.
     pub fn numeric(&self) -> bool {
         !self.keyed
     }
 
     /// The score, or `None` when an input was missing (an undated row in
-    /// `year_gap`, a row with no vector), an unrankable pair, dropped before
-    /// the window rather than sorted to an arbitrary end.
+    /// `year_gap`, a row with no vector). An unrankable pair drops before the
+    /// window.
     pub fn eval(&self, row: &impl Row, ctx: &dyn Ctx) -> Option<Score> {
         match operand_value(&self.op, row, ctx) {
             Value::Rank(entries) => Some(Score::Key { entries }),
@@ -2531,12 +2520,10 @@ impl Rank {
 }
 
 /// A `text` expression: a string per row, for places where the answer is a
-/// string rather than a yes/no or a score. `[html.head.meta]` is why this
-/// exists.
+/// string. `[html.head.meta]` is why this exists.
 ///
-/// The grammar is [`FieldExpr`]'s — one string-typed field operand, so a
-/// conditional nests on its else branch exactly as it does in a computed
-/// field:
+/// The grammar is [`FieldExpr`]'s: one string-typed field operand, so a
+/// conditional nests on its else branch as it does in a computed field:
 ///
 /// ```text
 /// noindex ? "noindex,follow" : ""     # CEL conditional
@@ -2544,9 +2531,8 @@ impl Rank {
 /// description                         # bare operand
 /// ```
 ///
-/// Templates forbid control flow, so a fragment wanting `if` means a missing
-/// fact. Expressions are where conditionals belong. Spelled as CEL's
-/// `a ? b : c` so the "valid CEL" contract stays free.
+/// Templates forbid control flow, so conditionals live in expressions.
+/// Spelled as CEL's `a ? b : c` so the "valid CEL" contract stays free.
 ///
 /// An empty result means absent: an empty meta value emits no tag.
 #[derive(Debug, Clone)]
@@ -2572,7 +2558,7 @@ impl Text {
         Ok(Text { op })
     }
 
-    /// The string, or `""` when the value is Null, an absent field says
+    /// The string, or `""` when the value is Null, so an absent field says
     /// nothing rather than printing "null".
     pub fn eval(&self, row: &impl Row) -> String {
         match operand_value(&self.op, row, &NoCtx) {
@@ -2603,8 +2589,8 @@ pub struct FieldExpr {
 
 impl FieldExpr {
     /// Parse and infer the return type from the row schema. The type is a
-    /// property of the expression, not of the field's name, which is what
-    /// lets `[schema.fields]` carry any name the site cares to compute.
+    /// property of the expression, so `[schema.fields]` can carry any name
+    /// the site cares to compute.
     pub fn infer(src: &str, schema: &Schema) -> Result<Self> {
         let toks = lex(src)?;
         if toks.is_empty() {
@@ -2619,10 +2605,10 @@ impl FieldExpr {
         Ok(FieldExpr { op, returns })
     }
 
-    /// Parse, then require the inferred type to be `want`. For the engine's
-    /// own fixed-type field uses, a card `summary` is content, a widget
-    /// argument is a string, where the surrounding code knows the shape it
-    /// needs. The open `[schema.fields]` bag uses [`infer`] instead.
+    /// Parse, then require the inferred type to be `want`, for the engine's
+    /// own fixed-type field uses: a card `summary` is content, a widget
+    /// argument is a string. The open `[schema.fields]` bag uses [`infer`]
+    /// instead.
     pub fn parse(src: &str, schema: &Schema, want: Type) -> Result<Self> {
         let e = Self::infer(src, schema)?;
         if e.returns != Type::Any && e.returns != want {
@@ -2653,7 +2639,8 @@ impl FieldExpr {
     }
 }
 
-/// `cond ? then : else`, right-associative on the else branch; else a bare arith operand.
+/// `cond ? then : else`, right-associative on the else branch, or a bare
+/// arith operand.
 fn parse_field_operand(p: &mut Parser) -> Result<Operand> {
     let start = p.pos;
     if let Ok(cond) = p.parse_or() {
@@ -2733,7 +2720,7 @@ fn collect_fields_operand(o: &Operand, out: &mut Vec<String>) {
 
 fn cmp_values(a: &Value, op: Op, b: &Value) -> bool {
     use std::cmp::Ordering;
-    // Numbers compare across Int/Double; everything else compares within its
+    // Numbers compare across Int/Double. Everything else compares within its
     // own type.
     let ord = match (a, b) {
         (Value::Null, _) | (_, Value::Null) => {
@@ -2771,8 +2758,8 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
             let vals: Vec<Value> = args.iter().map(|a| operand_value(a, row, ctx)).collect();
             (func.eval)(prep, &vals, ctx)
         }
-        // A missing input propagates as Null: `-year_gap(...)` on an undated
-        // pair is unrankable, not zero. Minus on an ordering key flips its
+        // A missing input propagates as Null, so `-year_gap(...)` on an
+        // undated pair is unrankable. Minus on an ordering key flips its
         // direction instead of negating anything.
         Operand::Neg(o) => match operand_value(o, row, ctx) {
             Value::Rank(entries) => Value::Rank(
@@ -2789,11 +2776,9 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
         Operand::Arith(a, op, b) => {
             let (l, r) = (operand_value(a, row, ctx), operand_value(b, row, ctx));
             // String `+` concatenates (checked at parse time). A Null side
-            // reads as empty rather than poisoning the whole expression:
-            // `"title: " + title` on an untitled row still says "title: ",
-            // the same "an absent field says nothing" the text sinks have.
-            // Null + Null stays Null — that is numeric absence (an unrankable
-            // score), and a chain of concats hits a Str side first anyway.
+            // reads as empty, so `"title: " + title` on an untitled row still
+            // says "title: ". Null + Null stays Null, which is numeric
+            // absence. A chain of concats hits a Str side first anyway.
             if matches!(op, ArithOp::Add) {
                 match (&l, &r) {
                     (Value::Str(x), Value::Str(y)) => return Value::Str(format!("{x}{y}")),
@@ -2804,8 +2789,8 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
                 }
             }
             // Two Ints stay an Int, matching what the checker typed the
-            // expression as; overflow and `% 0` are Null. Division always
-            // goes through f64 — `3 / 2` means 1.5 in a config.
+            // expression as. Overflow and `% 0` are Null. Division always
+            // goes through f64, so `3 / 2` is 1.5.
             if let (Value::Int(x), Value::Int(y)) = (&l, &r) {
                 if !matches!(op, ArithOp::Div) {
                     return op.apply_int(*x, *y).map_or(Value::Null, Value::Int);
@@ -2814,9 +2799,9 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
             match (l.as_f64(), r.as_f64()) {
                 (Some(x), Some(y)) => {
                     let v = op.apply(x, y);
-                    // `x / 0` and `x % 0` are missing inputs, not scores:
-                    // Null drops the pair from a rank instead of letting a
-                    // NaN scramble the order.
+                    // `x / 0` and `x % 0` are missing inputs. Null drops the
+                    // pair from a rank instead of letting a NaN scramble the
+                    // order.
                     if v.is_finite() {
                         Value::Double(v)
                     } else {
@@ -2862,10 +2847,10 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
     }
 }
 
-/// `rank + rank`: disjoint dimensions merge into one composite key. A
-/// Null side is a missing input and Nulls the whole key — an unrankable
-/// candidate, not a shorter one. A colliding dimension was refused at
-/// load; Null here keeps eval total if one ever slips through.
+/// `rank + rank`: disjoint dimensions merge into one composite key. A Null
+/// side is a missing input and Nulls the whole key, so the candidate is
+/// unrankable. A colliding dimension is refused at load, and Null here keeps
+/// eval total if one slips through.
 fn merge_ranks(l: Value, r: Value) -> Value {
     let (Value::Rank(a), Value::Rank(b)) = (l, r) else {
         return Value::Null;
@@ -2980,8 +2965,8 @@ mod tests {
         assert!(!ok(r#"under(path, "books")"#).eval(&r));
     }
 
-    /// The reason this is a function and not a `starts_with` on strings: a
-    /// sibling directory sharing a name prefix is not a child.
+    /// A sibling directory sharing a name prefix is not a child, which is why
+    /// this is a function rather than a `starts_with`.
     #[test]
     fn under_compares_whole_segments() {
         let r = TestRow {
@@ -3045,14 +3030,13 @@ mod tests {
         );
     }
 
-    /// `glob` is typed like every other registered function, which is
-    /// what a view's retired `match` key bought by dissolving into `where`
-    /// The path scope is now checked by the same pass, against
-    /// the same vocabulary, and both ways of getting it wrong say so.
+    /// `glob` is typed like every other registered function: the path scope
+    /// checks in the same pass, against the same vocabulary, and both ways of
+    /// getting it wrong say so.
     #[test]
     fn glob_is_typed_like_any_other_function() {
-        // Wrong TYPE: the error names both what the parameter wants and what
-        // the argument is.
+        // Wrong type: the error names what the parameter wants and what the
+        // argument is.
         let e = err(r#"glob(year, "recipes/**")"#);
         assert!(
             e.contains("`glob` argument 1 is string, but `year` is int"),
@@ -3219,8 +3203,8 @@ mod tests {
 
     // text expressions, for the places the answer is a string
 
-    /// CEL's own conditional, which is the whole reason `Text` exists: the
-    /// engine stopped knowing that a robots meta says "noindex".
+    /// CEL's own conditional, which is why `Text` exists: the engine does not
+    /// know that a robots meta says "noindex".
     #[test]
     fn a_conditional_picks_a_branch() {
         let t = Text::parse(r#"draft ? "noindex,follow" : """#, &schema()).unwrap();
@@ -3248,8 +3232,8 @@ mod tests {
     fn a_text_expression_is_checked_at_load() {
         let e = |s: &str| Text::parse(s, &schema()).unwrap_err().to_string();
         assert!(e("year").contains("must be a string"), "{}", e("year"));
-        // A numeric conditional types fine as an operand; it is the TEXT
-        // sink that refuses it, naming the type it saw.
+        // A numeric conditional types fine as an operand. The text sink
+        // refuses it, naming the type it saw.
         assert!(e("draft ? 1 : 2").contains("must be a string"));
         assert!(e("draft ? \"a\" : 2").contains("branches must match"));
         assert!(e("draft ? \"a\"").contains("needs `:`"));
@@ -3257,8 +3241,8 @@ mod tests {
         assert!(e("").contains("cannot be empty"));
     }
 
-    /// A conditional nests on its else branch in a text expression, the
-    /// same right-associative chain a computed field has always had.
+    /// A conditional nests on its else branch in a text expression, the same
+    /// right-associative chain a computed field has.
     #[test]
     fn a_text_conditional_nests_on_its_else_branch() {
         let t = Text::parse(r#"draft ? "d" : hidden ? "h" : title"#, &schema()).unwrap();
@@ -3270,9 +3254,8 @@ mod tests {
         assert_eq!(t.eval(&hidden), "h");
     }
 
-    /// String `+` concatenates, as CEL's does. The head needed it
-    /// (`date + "T00:00:00+00:00"`, `site.url + "/"`) and nothing else in
-    /// the language had.
+    /// String `+` concatenates, as CEL's does. The head needs it:
+    /// `date + "T00:00:00+00:00"`, `site.url + "/"`.
     #[test]
     fn plus_concatenates_strings() {
         let t = Text::parse(r#"title + "!" + path"#, &schema()).unwrap();
@@ -3280,7 +3263,7 @@ mod tests {
             t.eval(&TestRow::default()),
             "Hello!recipes/pasta/carbonara.md"
         );
-        // Still numbers-only for the other operators, and still typed.
+        // The other operators stay numbers-only, and stay typed.
         let e = Text::parse(r#"title - "x""#, &schema())
             .unwrap_err()
             .to_string();
@@ -3298,9 +3281,8 @@ mod tests {
     }
 
     /// `relative` recovers the root-relative path of an absolute URL, the
-    /// escape hatch for the head's absolute `url` binding. A bare path
-    /// passes through and so does its own output: no double application
-    /// can go wrong.
+    /// escape hatch for the head's absolute `url` binding. A bare path passes
+    /// through, and so does its own output, so double application is safe.
     #[test]
     fn relative_recovers_the_path() {
         let t = |src: &str| {
@@ -3368,8 +3350,8 @@ mod tests {
         s
     }
 
-    /// A ctx that knows one similarity and one year-gap, keyed loosely, just
-    /// enough to prove the plumbing carries data into a score function.
+    /// A ctx that knows one similarity and one year gap, enough to prove the
+    /// plumbing carries data into a score function.
     struct FakeCtx;
     impl Ctx for FakeCtx {
         fn similarity(&self, a: &str, b: &str) -> Option<f64> {
@@ -3382,7 +3364,7 @@ mod tests {
 
     #[test]
     fn floats_lex_and_arithmetic_types() {
-        // `0.01` is a float; `year` stays int; the sum is a double.
+        // `0.01` is a float, `year` stays int, and the sum is a double.
         let s = pair_schema();
         assert!(Rank::parse("self.year + 0.01", &s).is_ok());
         assert!(Rank::parse("candidate.year", &s).is_ok());
@@ -3408,7 +3390,7 @@ mod tests {
             },
         );
         // `candidate == candidate` similarity is None in FakeCtx, so the pair
-        // is unrankable, the whole expression is None, not a partial score.
+        // is unrankable and the whole expression is None.
         assert_eq!(rk.unwrap().eval(&r, &FakeCtx), None);
 
         // A distinct pair ranks: 0.8 - 0.01*3 = 0.77.
@@ -3499,10 +3481,9 @@ mod tests {
         assert!(e.contains("needs numbers"), "{e}");
     }
 
-    /// `rank(value)` makes the value itself the rank: biggest wins
-    /// upright, the minus sign flips to smallest-wins. Dates are ISO
-    /// strings and order as strings, so the neighbour relations are
-    /// exactly this — no arithmetic reconstruction of "comparable".
+    /// `rank(value)` makes the value itself the rank: biggest wins upright,
+    /// and the minus sign flips to smallest-wins. Dates are ISO strings and
+    /// order as strings, so the neighbour relations are exactly this.
     #[test]
     fn rank_orders_by_the_value_itself() {
         use std::cmp::Ordering;
@@ -3518,16 +3499,16 @@ mod tests {
             |src: &str, d: &'static str| Rank::parse(src, &s).unwrap().eval(&R(d), &NoCtx).unwrap();
         let old = eval("rank(candidate.date)", "2020-01-01");
         let new = eval("rank(candidate.date)", "2021-05-02");
-        // Best-first: the later date wins upright (nearest earlier post)…
+        // Best-first: the later date wins upright (nearest earlier post).
         assert_eq!(new.best_first(&old), Ordering::Less);
         assert_eq!(old.best_first(&new), Ordering::Greater);
-        // …and the earlier date wins reversed (nearest later post).
+        // The earlier date wins reversed (nearest later post).
         let old = eval("-rank(candidate.date)", "2020-01-01");
         let new = eval("-rank(candidate.date)", "2021-05-02");
         assert_eq!(old.best_first(&new), Ordering::Less);
-        // A tie is a tie — the caller's total order (source path) settles it.
+        // The caller's total order (source path) settles a tie.
         assert_eq!(old.best_first(&old.clone()), Ordering::Equal);
-        // An absent value is unrankable: dropped, never sorted arbitrarily.
+        // An absent value is unrankable and drops.
         struct N;
         impl Row for N {
             fn field(&self, _: &str) -> Value {
@@ -3539,10 +3520,9 @@ mod tests {
         assert!(!rk.numeric());
     }
 
-    /// `+` composes ordering keys by dimension: 0 decides, 1 breaks its
-    /// ties. The dimension, not the operand order, says which is primary,
-    /// so the addition is commutative; a missing tiebreak input Nulls the
-    /// whole key (the candidate drops, same as any missing rank input).
+    /// `+` composes ordering keys by dimension: 0 decides, 1 breaks its ties.
+    /// The dimension says which is primary, so the addition is commutative. A
+    /// missing tiebreak input Nulls the whole key, dropping the candidate.
     #[test]
     fn rank_addition_composes_tiebreaks_by_dimension() {
         use std::cmp::Ordering;
@@ -3573,8 +3553,8 @@ mod tests {
             let apple = eval("2020-01-01", "Apple");
             let zebra = eval("2020-01-01", "Zebra");
             assert_eq!(apple.best_first(&zebra), Ordering::Less, "{src}");
-            // A missing tiebreak input drops the candidate whole; the
-            // fallback is spelled in config when wanted.
+            // A missing tiebreak input drops the candidate whole. Config
+            // spells the fallback when one is wanted.
             assert!(rk.eval(&R("2020-01-01", ""), &NoCtx).is_none(), "{src}");
         }
     }
@@ -3601,8 +3581,8 @@ mod tests {
         assert!(e.contains("literal dimension"), "{e}");
         let e = Rank::parse("rank(a, \"x\")", &s).unwrap_err().to_string();
         assert!(e.contains("literal dimension"), "{e}");
-        // A conditional's branches never collide with each other — only
-        // one evaluates — but an addition around it is still checked.
+        // A conditional's branches cannot collide, since only one evaluates,
+        // but an addition around it is still checked.
         Rank::parse("n > 0 ? rank(a) : rank(b)", &s).unwrap();
         let e = Rank::parse("(n > 0 ? rank(a) : rank(b, 1)) + rank(a, 1)", &s)
             .unwrap_err()
@@ -3629,10 +3609,9 @@ mod tests {
         Rank::parse("rank(rank(title))", &s).expect("wrapping is idempotent");
     }
 
-    /// `/` and `%`, the arithmetic CEL has that this language lacked.
-    /// Division is always a double — a config ratio means the fraction —
-    /// where the others keep two Ints an Int; a zero divisor is Null, the
-    /// unrankable pair, never a NaN loose in a sort order.
+    /// `/` and `%`. Division is always a double, since a config ratio means
+    /// the fraction, where the others keep two Ints an Int. A zero divisor is
+    /// Null, so no NaN reaches a sort order.
     #[test]
     fn division_and_remainder() {
         let s = Schema::new();
@@ -3644,9 +3623,9 @@ mod tests {
         assert_eq!(t("to_json(7 % 0)"), "null");
     }
 
-    /// A conditional ranks: the score wears a fact, the same grammar a
-    /// computed field has. Mixed Int/Double branches promote like the rest
-    /// of the numeric surface, and parens group where CEL says they do.
+    /// A conditional ranks, with the same grammar a computed field has. Mixed
+    /// Int/Double branches promote like the rest of the numeric surface, and
+    /// parens group where CEL says they do.
     #[test]
     fn a_conditional_and_a_quotient_rank() {
         let mut s = Schema::new();
@@ -3667,7 +3646,7 @@ mod tests {
 
     /// A parenthesised operand on the left of a comparison is ordinary CEL
     /// and parses: the group is an operand when a comparison follows it, and
-    /// a boolean group otherwise — `(draft || hidden)` keeps its meaning.
+    /// a boolean group otherwise, so `(draft || hidden)` keeps its meaning.
     #[test]
     fn parenthesised_left_of_a_comparison_parses() {
         let mut s = Schema::new();
@@ -3687,8 +3666,8 @@ mod tests {
         assert!(Filter::parse("(a + b) > 4", &s).unwrap().eval(&R));
         assert!(!Filter::parse("(a + b) > 5", &s).unwrap().eval(&R));
         assert!(Filter::parse("(a + b) * a > 9", &s).unwrap().eval(&R));
-        // A grouped bool is still a bool: ordering it is the type error it
-        // always was, not a parse error.
+        // A grouped bool is still a bool: ordering it is a type error rather
+        // than a parse error.
         let e = Filter::parse("(d) > 3", &s).unwrap_err().to_string();
         assert!(
             e.contains("ordering comparisons are not meaningful") || e.contains("compared"),
@@ -3698,8 +3677,8 @@ mod tests {
 
     #[test]
     fn search_similarity_is_no_longer_registered() {
-        // Unwired until it has an implementation, a config naming it is a
-        // load error, not a silently empty group.
+        // Unwired until it has an implementation, so a config naming it is a
+        // load error.
         let mut s = Schema::new();
         s.insert("self.url", Type::Str);
         s.insert("candidate", Type::Str);
@@ -3719,12 +3698,11 @@ mod tests {
                 Value::Int(2)
             }
         }
-        // 2 + 2*2 = 6, not 8, `*` binds tighter.
+        // 2 + 2*2 = 6 because `*` binds tighter.
         assert_eq!(
             Rank::parse("x + x * x", &s).unwrap().eval(&R, &NoCtx),
             Some(Score::Num(6.0))
         );
-        // parens override.
         assert_eq!(
             Rank::parse("(x + x) * x", &s).unwrap().eval(&R, &NoCtx),
             Some(Score::Num(8.0))
@@ -4048,10 +4026,10 @@ mod tests {
         );
     }
 
-    /// The embedding declaration: `embed()` wraps the evaluated text,
-    /// `join` says a list as text, `plain` says content as text, and a Null
-    /// side of `+` reads as empty — so an untitled, untagged row still
-    /// embeds rather than silently dropping out of similarity.
+    /// The embedding declaration: `embed()` wraps the evaluated text, `join`
+    /// says a list as text, `plain` says content as text, and a Null side of
+    /// `+` reads as empty, so an untitled, untagged row still embeds rather
+    /// than dropping out of similarity.
     #[test]
     fn an_embedding_field_wraps_its_declared_text() {
         let mut s = field_schema();
@@ -4095,8 +4073,8 @@ mod tests {
         );
     }
 
-    /// Opaque means opaque: no operator takes an embedding, and a text sink
-    /// refuses one — the embed pass is the only consumer.
+    /// No operator takes an embedding and a text sink refuses one. The embed
+    /// pass is the only consumer.
     #[test]
     fn an_embedding_is_accepted_nowhere() {
         let mut s = field_schema();
@@ -4113,8 +4091,8 @@ mod tests {
         assert!(e.contains("is string, but"), "{e}");
     }
 
-    /// `plain` walks real prose, which is UTF-8: a multi-byte char must not
-    /// break the block scanner's stride (pinned: this panicked once).
+    /// `plain` walks real prose, which is UTF-8. A multi-byte char broke the
+    /// block scanner's stride and panicked.
     #[test]
     fn plain_survives_multibyte_prose() {
         let t = Text::parse(r#"plain(markdown("a — b, *c*"))"#, &Schema::new())

@@ -1,6 +1,6 @@
-//! Strong addresses: hash URLs from input bytes + transform params, not output.
+//! Strong addresses: hash URLs from the input bytes and transform params.
 
-/// Variant for untransformed embeds; distinct from rendition variants.
+/// Variant for untransformed embeds, distinct from rendition variants.
 pub const IDENTITY: &str = "identity-v1";
 
 /// Fixed `/static` prefix for hash-addressed outputs.
@@ -36,11 +36,9 @@ pub fn ext_of(path: &std::path::Path) -> String {
 mod tests {
     use super::*;
 
-    /// The law, as an assertion rather than as prose: the address is a
-    /// function of (bytes, variant) and of nothing else, not of a path, not
-    /// of any output. Two different files holding one byte string are one
-    /// address, which is the untransformed-twin rule and the dedupe claim at
-    /// once.
+    /// The address is a function of (bytes, variant) and nothing else. Two
+    /// files holding one byte string share one address, which is the
+    /// untransformed-twin rule and the dedupe claim at once.
     #[test]
     fn the_address_is_the_bytes_and_the_parameters() {
         let a = address(b"same bytes", IDENTITY, "png");
@@ -53,7 +51,8 @@ mod tests {
             a,
             address(b"same bytes", "fit640x600-jpg85-pngbest-v1", "png")
         );
-        // …and the bytes are, so a changed input is simply a different key.
+        // The bytes are part of the key too, so a changed input is a
+        // different key.
         assert_ne!(a, address(b"other bytes", IDENTITY, "png"));
     }
 

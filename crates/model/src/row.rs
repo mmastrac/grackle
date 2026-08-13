@@ -25,13 +25,13 @@ pub struct Row {
     pub slug: String,
     /// Filename without extension.
     pub stem: String,
-    /// Absent on a titleless page; posts always have one.
+    /// Absent on a titleless page. Posts always have one.
     pub title: Option<String>,
     /// Theme that renders this row.
     pub theme: Option<String>,
-    /// Serialization shell (`html`, `raw`, …).
+    /// Serialization shell (`html`, `raw`, ...).
     pub shell: Option<String>,
-    /// Declared schema fields (lists, flags, strings, …).
+    /// Declared schema fields (lists, flags, strings, ...).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, filter::Value>,
     /// Provider overlay, keyed by qualified name (`git.commit`). Filled at load
@@ -57,7 +57,7 @@ pub struct Row {
     pub rendered: bool,
     /// File carried front matter (block or sidecar).
     pub front_mattered: bool,
-    /// Identity came from a sidecar `.toml`, not an in-file block.
+    /// Identity came from a sidecar `.toml` beside the file.
     pub sidecar: bool,
     /// Publishes only when something references it.
     pub on_demand: bool,
@@ -75,7 +75,7 @@ pub struct Row {
     pub width: Option<u32>,
     /// Pixel height when this is an image.
     pub height: Option<u32>,
-    /// Owned by a landing view; no standalone route.
+    /// A landing view owns this row, so it gets no standalone route.
     #[serde(skip)]
     pub claimed: bool,
     /// Axes the route rule spends.
@@ -98,7 +98,7 @@ impl Row {
         parse_date_str(self.string(name)?)
     }
 
-    /// Declared bool field; false when absent.
+    /// Declared bool field. False when absent.
     pub fn flag(&self, name: &str) -> bool {
         matches!(self.fields.get(name), Some(filter::Value::Bool(true)))
     }
@@ -168,7 +168,7 @@ impl filter::Row for Row {
                 V::Str(s.to_string_lossy().to_lowercase())
             }),
             other => match other.split_once('.') {
-                // Metadata namespaces. `.file.*` is filesystem, `.image.*` the
+                // Metadata namespaces: `.file.*` is filesystem, `.image.*` the
                 // decoded header (`Null` off images).
                 Some(("file", "size")) => V::Int(self.size as i64),
                 Some(("image", "width")) => self.width.map_or(V::Null, |w| V::Int(w as i64)),

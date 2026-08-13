@@ -1,17 +1,15 @@
 //! The two shapes an index over a row store comes in.
 //!
-//! Callers supply the keys; these supply the collision rule and the grouping.
-//! Nothing here knows what a row is, so a key function that yields nothing for
-//! a row simply leaves it out of that index — which is how a posts-only or
-//! default-locale-only index says so.
+//! Callers supply the keys. These supply the collision rule and the grouping.
+//! A key function that yields nothing for a row leaves it out of that index,
+//! which is how a posts-only or default-locale-only index says so.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
 use crate::key::{Key, Keyed};
 
-/// Two rows claimed one key in a unique index. The claimants are named by
-/// their own keys, so the caller can render them however its domain does.
+/// Two rows claimed one key in a unique index.
 #[derive(Debug)]
 pub struct Collision<K> {
     pub key: K,
@@ -41,7 +39,7 @@ pub fn unique<R: Keyed, K: Eq + Hash + Clone>(
 /// A non-unique index: a row joins the list of every key it yields.
 ///
 /// One function covers both arities because `Option<K>` and `Vec<K>` are both
-/// `IntoIterator` — a single-keyed index returns `Some(k)`, a list-valued one
+/// `IntoIterator`: a single-keyed index returns `Some(k)`, a list-valued one
 /// (tags) returns the list, and a row that belongs nowhere returns `None`.
 /// Ordered, because several of these are walked in key order.
 pub fn multi<R: Keyed, K: Ord, I: IntoIterator<Item = K>>(
@@ -61,7 +59,7 @@ pub fn multi<R: Keyed, K: Ord, I: IntoIterator<Item = K>>(
 mod tests {
     use super::*;
 
-    /// A row is a name and an optional group; its key is the name.
+    /// A row is a name and an optional group. Its key is the name.
     struct Fixture(&'static str, Option<&'static str>, Key);
 
     impl Fixture {
@@ -104,7 +102,7 @@ mod tests {
         assert_eq!(
             m[&"x"],
             vec![Key::new("a"), Key::new("c")],
-            "the groupless row is absent, not grouped"
+            "the groupless row is absent"
         );
     }
 }

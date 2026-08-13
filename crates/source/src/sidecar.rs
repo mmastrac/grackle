@@ -9,11 +9,12 @@ use crate::store::FrontMatter;
 
 const SUFFIX: &str = ".toml";
 
-/// Lexical companion path; existence is the caller's check.
+/// Lexical companion path. The caller checks existence.
 fn companion(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_str()?;
     let stem = name.strip_suffix(SUFFIX)?;
-    // `.toml` alone speaks for nothing; `.schema.toml` speaks for `.schema`.
+    // `.toml` alone speaks for nothing, and `.schema.toml` speaks for
+    // `.schema`.
     (!stem.is_empty()).then(|| path.with_file_name(stem))
 }
 
@@ -73,8 +74,8 @@ impl Sidecars {
 mod tests {
     use super::*;
 
-    /// The lexical half of the pair rule. The existence half is what the
-    /// fixtures test; this is what says which names are even candidates.
+    /// The lexical half of the pair rule: which names are candidates at all.
+    /// The fixtures test the existence half.
     #[test]
     fn a_sidecar_speaks_for_the_name_it_extends() {
         assert_eq!(
@@ -117,8 +118,8 @@ mod tests {
             front.extra.get("date").and_then(|v| v.as_str()),
             Some("2020-01-02")
         );
-        // tags travels in `extra` with the other declared fields; schema
-        // validate coerces the list.
+        // `tags` travels in `extra` with the other declared fields, and
+        // schema validation coerces the list.
         assert_eq!(front.extra.len(), 4);
         assert!(front.extra.contains_key("tags"));
         assert_eq!(

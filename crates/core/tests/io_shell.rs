@@ -1,43 +1,40 @@
 //! One shell axis, answering on a whole site.
 //!
-//! A site rendered once, for the same reason `io_facts.rs` is a site: what
-//! this asserts is a **set membership**, which routes a fold selected when it
-//! filtered on `shell`, and every mechanism between the declaration and the
-//! answer is a different file. The base's rule defaults write the field, the
-//! cascade types it, the row route copies it, the view route mints it, and the
-//! filter reads it; a unit test on any one of those passes against an engine
-//! where the next one never happened.
+//! These assert which routes a fold selected when it filtered on `shell`, and
+//! every mechanism between the declaration and the answer sits in a different
+//! file: the base's rule defaults write the field, the cascade types it, the
+//! row route copies it, the view route mints it, and the filter reads it. A
+//! unit test on any one of those passes against an engine where the next one
+//! never happened.
 //!
-//! Two gaps close here, on a site exactly like this one: `shell == "html"`
-//! selected **0** rows (absent is Null and Null matches nothing) and
-//! `shell == "atom"` selected **0** routes (a view's serialization was a
-//! declaration, not a field). Both probes are below.
+//! On a site like this one, `shell == "html"` once selected no rows (absent is
+//! Null and Null matches nothing) and `shell == "atom"` selected no routes (a
+//! view's serialization was a declaration rather than a field).
 
 use std::path::PathBuf;
 
 mod support;
 use support::sitemap_urls as urls;
 
-/// One corpus with every shape the axis has an opinion about, under the BASE
-/// config, which is the subject as much as the rows are, since the defaults
-/// that make `shell` answerable ship in `base.toml` rather than in Rust.
+/// One corpus with every shape the axis has an opinion about, under the base
+/// config, which is as much the subject as the rows are: the defaults that
+/// make `shell` answerable ship in `base.toml` rather than in Rust.
 ///
-/// - a post, and a post with no block (the caret draft's shape), the posts
+/// - a post, and a post with no block (the caret draft's shape); the posts
 ///   rule declares `html` for both;
-/// - a front-mattered page, and a front-mattered `index.md`, the second is
-///   the interesting one: the index rule wins its route and declares no shell,
-///   so its `html` comes from the front-matter rule matching alongside;
-/// - a static `.html`, a static `index.html` and a `.txt`, the catch-all
-///   declares `raw`, and the static index proves the index rule was right to
-///   stay silent (half the files it routes are byte copies);
+/// - a front-mattered page, and a front-mattered `index.md`. The index rule
+///   wins the second's route and declares no shell, so its `html` comes from
+///   the front-matter rule matching alongside;
+/// - a static `.html`, a static `index.html` and a `.txt`. The catch-all
+///   declares `raw`, and the static index shows why the index rule stays
+///   silent, since half the files it routes are byte copies;
 /// - the base's own feed and blog listing, which answer `atom` and `html`
 ///   without either being written anywhere.
 ///
-/// The site declares where its images land and nothing else about them (the
-/// base routes none), which sharpens the census below rather than blunting
-/// it, the ADDRESS comes from the site's rule and the shell still comes from
-/// the base's, because rule defaults accumulate from every matching rule while
-/// the address is decided once by the first that answers.
+/// The site declares where its images land and nothing else about them, since
+/// the base routes none. The address comes from the site's rule and the shell
+/// from the base's, because rule defaults accumulate from every matching rule
+/// while the first rule to answer decides the address.
 fn site(who: &str) -> PathBuf {
     let files = [
         (
@@ -73,27 +70,24 @@ fn site(who: &str) -> PathBuf {
     support::site("io-shell", who, &files)
 }
 
-/// `shell == "html"` selects the documents AND the listings, and nothing else.
+/// `shell == "html"` selects the documents and the listings, and nothing else.
 ///
-/// The listings are the half that could not be reached at all: `/`, `/blog/`
-/// and the probe routes are view routes with no source file, and before this
-/// they answered Null to every shell question. A view that declares no fold IS the
-/// HTML shell, so it says so.
+/// `/`, `/blog/` and the probe routes are view routes with no source file, and
+/// they once answered Null to every shell question. A view that declares no
+/// fold is the HTML shell and says so.
 ///
 /// Mutations, each restored:
 ///
 /// - delete `defaults = { shell = "html" }` from the base's front-matter rule
-///   and `/about/` and `/guide/` leave the set, loudly, since they are still
-///   *rendered* as HTML documents (the `_` arm in `build.rs` catches them),
-///   which is the point: the fact goes quiet while the bytes do not move. They
-///   land in `!shell` instead, which the fourth probe pins.
-/// - delete it from the posts rule and both posts leave.
+///   and `/about/` and `/guide/` leave the set while still rendering as HTML
+///   documents (the `_` arm in `build.rs` catches them), so the fact goes
+///   quiet while the bytes stay put. They land in `!shell` instead, which the
+///   fourth probe pins;
+/// - delete it from the posts rule and both posts leave;
 /// - delete the `shell` line from `view_fields` and `/` and `/blog/` leave.
 ///
-/// The probe routes are absent from their own answer, and that is the column
-/// being honest rather than a filter someone wrote: each probe is a
-/// `shell = "sitemap"` fold, so it leaves through the sitemap shell and says
-/// so. Before this, nothing about a route could tell you that.
+/// Each probe is a `shell = "sitemap"` fold, so it leaves through the sitemap
+/// shell and is absent from its own answer.
 #[test]
 fn the_html_shell_selects_documents_and_listings() {
     let dir = site("html");
@@ -128,36 +122,32 @@ fn the_raw_shell_is_the_byte_copies_static_indexes_included() {
     );
 }
 
-/// The second gap, closed: a view route answers the serialization
-/// it leaves through, so the feed is findable by what it IS rather than by the
-/// name someone gave the route.
+/// A view route answers the serialization it leaves through, so the feed is
+/// findable by what it is rather than by the name someone gave the route.
 ///
 /// Mutation: drop the `unwrap_or(VIEW_DEFAULT)` and mint Null for an
-/// undeclared view instead, this still passes, and
-/// `the_html_shell_selects_documents_and_listings` is the one that fails. Both
-/// halves of the column both matter.
+/// undeclared view instead. This test still passes and
+/// `the_html_shell_selects_documents_and_listings` fails, so both halves of
+/// the column matter.
 #[test]
 fn a_feed_route_answers_atom() {
     let dir = site("atom");
     assert_eq!(urls(&dir, "/atom-probe.xml"), ["/atom.xml"]);
 }
 
-/// **The census, and the remaining gap closed**. An objects-collection row
-/// "never takes a rule default at all": the loader built
-/// it from `Default::default()`, so no cascade ran over it and a `defaults =
-/// { shell = … }` on the base's objects rule would have been read by nobody,
-/// every image on every site answered Null, 838 of them on grack.com.
+/// An objects-collection row took no rule default at all: the loader built it
+/// from `Default::default()`, so no cascade ran over it and nobody read a
+/// `defaults = { shell = ... }` on the base's objects rule. Every image on
+/// every site answered Null, 838 of them on grack.com.
 ///
-/// There is one row constructor now, so the base's objects rule declares `raw`
-/// and the image takes it exactly as a `.txt` takes the catch-all's. The Null
-/// set is empty on this site, which is the small statement of what the corpus
-/// census says at scale (grack.com: 838 Null -> 0, everything former-object
-/// `raw`).
+/// With one row constructor the base's objects rule declares `raw` and the
+/// image takes it as a `.txt` takes the catch-all's. The Null set is empty on
+/// this site, and on grack.com those 838 Null rows are now `raw`.
 ///
-/// Mutation: restore the object branch in `walk_site`, the image drops out of
-/// the raw set and back into the null one, on both assertions. (The other
-/// direction, deleting the base rule's `defaults` line, does the same and says
-/// the same thing about the config half.)
+/// Mutation: restore the object branch in `walk_site` and the image drops out
+/// of the raw set and back into the null one, failing both assertions.
+/// Deleting the base rule's `defaults` line does the same from the config
+/// side.
 #[test]
 fn a_former_object_row_answers_the_shell_its_rule_declares() {
     let dir = site("null");
@@ -173,9 +163,9 @@ fn a_former_object_row_answers_the_shell_its_rule_declares() {
         Vec::<String>::new(),
         "nothing on this site resolves no shell at all: {null:?}"
     );
-    // An all-outputs fold answers the column too, its route carried no
-    // fields AT ALL before this, so without its `view_fields` call the four
-    // probes would be sitting in the null set above.
+    // An all-outputs fold answers the column too. Without its `view_fields`
+    // call its route carries no fields, and the four probes sit in the null
+    // set above.
     for probe in ["/html.xml", "/raw.xml", "/atom-probe.xml", "/null.xml"] {
         assert!(
             !raw.contains(&probe.to_string()),
@@ -185,19 +175,17 @@ fn a_former_object_row_answers_the_shell_its_rule_declares() {
 }
 
 /// A per-member route is one output, and the member decides which shell it
-/// left through. The
-/// column has to agree with the bytes, or a fold over the route pool would
-/// describe the canonical form twice.
+/// left through. The column has to agree with the bytes, or a fold over the
+/// route pool would describe the canonical form twice.
 ///
-/// `light_html` is declared first so it is the canonical member, because an
-/// all-outputs fold sees canonical members only (an alternate is not a
-/// second document). The row itself takes `html` from the base's front-matter rule,
-/// so the two disagree and the probe can tell which one answered.
+/// `light_html` is declared first so it is the canonical member, since an
+/// all-outputs fold sees canonical members alone. The row itself takes `html`
+/// from the base's front-matter rule, so the two disagree and the probe can
+/// tell which one answered.
 ///
 /// Mutation: delete the `m.field == "shell"` correction in `load.rs`'s route
-/// constructor and the member answers the ROW's `html`, it joins the html set
-/// while rendering the light tier, which is the column lying about the file it
-/// names.
+/// constructor and the member answers the row's `html`, joining the html set
+/// while rendering the light tier.
 #[test]
 fn an_axis_member_answers_its_own_shell() {
     let dir = std::env::temp_dir().join("grackle-io-shell-axis");
@@ -225,6 +213,6 @@ fn an_axis_member_answers_its_own_shell() {
     assert_eq!(
         urls(&dir, "/html.xml"),
         Vec::<String>::new(),
-        "the row wears `html` and the member does not — the member answers"
+        "the row wears `html` and the member does not, so the member answers"
     );
 }

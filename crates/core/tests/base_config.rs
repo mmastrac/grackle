@@ -1,11 +1,10 @@
-//! The base config's falsifier.
+//! Tests for the base config.
 //!
-//! `examples/raw` is the base config spelled out under `extends = "none"`, and
+//! `examples/raw` is the base config spelled out under `extends = "none"`.
 //! `examples/minimal` is an empty file over the same content tree. If the two
-//! stop agreeing, either the compiled base changed without its printed copy or
-//! the merge is not doing what the printed copy says, and both failures are
-//! invisible by inspection, because the whole point of the base is that you
-//! never see it.
+//! stop agreeing, either the compiled base changed without its printed copy, or
+//! the merge does not do what the printed copy says. Neither failure is visible
+//! by inspection, since a site never sees the base.
 
 use std::path::{Path, PathBuf};
 
@@ -23,7 +22,6 @@ fn urls(config: &Path) -> Vec<String> {
     u
 }
 
-/// The empty config and the spelled-out one produce the same site.
 #[test]
 fn an_empty_config_and_the_printed_base_agree() {
     let inherited = urls(&examples().join("minimal/grackle.toml"));
@@ -34,9 +32,8 @@ fn an_empty_config_and_the_printed_base_agree() {
     );
 }
 
-/// The claim that makes worth having: zero lines of config is a whole
-/// site. Asserted by URL rather than by count so that it fails when a route
-/// silently stops materializing, not only when the base shrinks.
+/// Checks URLs rather than a count, so one route that stops materializing
+/// fails the test.
 #[test]
 fn zero_lines_of_config_is_a_whole_site() {
     let u = urls(&examples().join("minimal/grackle.toml"));
@@ -52,10 +49,8 @@ fn zero_lines_of_config_is_a_whole_site() {
     }
 }
 
-/// The base's second rule: it may not mint a URL the author did not ask for.
-/// A site with no `_posts/` never asked for an empty `/blog/` or a feed with
-/// no entries, so the inherited routes with nothing to show stand down, while
-/// `/about/` and the sitemap, which have something to say, do not.
+/// The base never adds a URL for content that does not exist: a site with no
+/// `_posts/` gets no `/blog/` and no feed.
 #[test]
 fn an_inherited_route_with_nothing_to_show_does_not_materialize() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-posts");
@@ -74,10 +69,9 @@ fn an_inherited_route_with_nothing_to_show_does_not_materialize() {
     }
 }
 
-/// `draft` is a declared field, not engine vocabulary. Under the base it
-/// is there because `base.toml` declares it; under `extends = "none"` a site
-/// that never declared it cannot filter on it, and the error names the knowns
-/// instead of the filter quietly matching everything.
+/// `base.toml` declares `draft`, so a site inheriting the base can filter on
+/// it. Under `extends = "none"` a site that never declared it cannot, and the
+/// load error names the field.
 #[test]
 fn the_flag_family_is_the_sites_vocabulary_not_the_engines() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-flags");
@@ -89,7 +83,7 @@ fn the_flag_family_is_the_sites_vocabulary_not_the_engines() {
     urls(&dir.join("grackle.toml")); // inherits [schema]; parses.
 
     // A second directory, with no content: the filter is type-checked at load
-    // whether or not any row exists, so the assertion is about vocabulary.
+    // whether or not any row exists.
     let bare = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-flags-bare");
     std::fs::create_dir_all(&bare).unwrap();
     let alone = format!(
@@ -104,8 +98,6 @@ fn the_flag_family_is_the_sites_vocabulary_not_the_engines() {
     assert!(e.contains("unknown field `draft`"), "{e}");
 }
 
-/// `extends = "none"` means none: the stock setup is the site's own file and
-/// nothing else. Mutation-checked when written by deleting the key.
 #[test]
 fn extends_none_inherits_nothing() {
     let cfg = grackle_source::config::Config::from_toml(
@@ -117,19 +109,14 @@ fn extends_none_inherits_nothing() {
     assert!(cfg.markers.is_empty(), "{:?}", cfg.markers.keys());
 }
 
-// ------------------------------------------------- `config --effective` (B3)
+// ------------------------------------------------------ `config --effective`
 //
-// No golden file, deliberately. `examples/raw` is already the printed base and
-// it is a document a person edits and argues with; a machine-generated second
-// copy would have to be re-blessed on every `base.toml` edit, and a golden
-// nobody reads is a test that asserts the code does what the code does
-// (fixtures.rs says this out loud). What follows asserts the things a golden
-// would have been consulted FOR, and none of them churn: the text is TOML, and
-// the two example sites that have an absolute answer about provenance give it.
+// No reference file: `examples/raw` is already the printed base, and a
+// generated second copy would need re-blessing on every `base.toml` edit. The
+// tests below assert what such a file would be consulted for, and none of it
+// churns: the output is TOML, and the two example sites with an absolute
+// answer about provenance give it.
 
-/// Every config in the repo prints, and prints TOML. Comments are TOML's own,
-/// so "valid with the comments stripped" needs no stripping, the parser does
-/// it, which is also the only definition of stripping that cannot be wrong.
 #[test]
 fn every_sites_effective_config_parses_back() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -150,13 +137,9 @@ fn every_sites_effective_config_parses_back() {
     }
 }
 
-/// The claim is built on, seen instead of inferred: an empty
-/// `grackle.toml` is a whole config, and every line of it says `base`,
-/// except the three keys neither file writes, which say `default`.
-///
-/// This is the golden test's job without the golden's churn: it fails if the
-/// merge starts attributing the base's own values to the site, and it does not
-/// care what the base config happens to contain today.
+/// Every line of the empty site's effective config is labelled `base`, except
+/// the keys neither file writes, which are labelled `default`. Fails if the
+/// merge starts attributing the base's own values to the site.
 #[test]
 fn the_empty_sites_effective_config_is_entirely_inherited() {
     let path = examples().join("minimal/grackle.toml");
@@ -181,28 +164,22 @@ fn the_empty_sites_effective_config_is_entirely_inherited() {
     );
 }
 
-/// Every top-level field `Config` gives a value to when NEITHER file writes
-/// one is in minimal's effective config, the guard `engine_defaults()`'s doc
-/// comment has promised since B3 and did not have (batch review
-/// 2 finding 2: deleting `("extends", …)` passed the whole suite).
+/// Every field with an engine default appears in minimal's effective config.
 ///
-/// `engine_defaults()` is the one hand-maintained list in `--effective`. It
-/// does not COPY the defaults, it calls the very functions each field's
-/// `#[serde(default = "…")]` names, but a NEW defaulted field still has to be
-/// added to it, and nothing said so out loud. This is what says so: a key with
-/// an engine default that nobody adds is a key that prints nowhere, on the one
-/// site where "nowhere" is the whole output.
+/// `engine_defaults()` is the one hand-maintained list in `--effective`, and a
+/// new defaulted field has to be added to it by hand. Deleting an entry from
+/// that list once passed the whole suite: a defaulted field missing from it
+/// prints nowhere, and minimal is the site where nowhere is the whole output.
 #[test]
 fn every_defaulted_scalar_is_printed() {
     let defaulted = defaulted_scalars();
     assert!(
         defaulted.len() >= 2,
-        "the extraction found almost nothing — has `Config` moved? {defaulted:?}"
+        "the extraction found almost nothing. Has `Config` moved? {defaulted:?}"
     );
     let path = examples().join("minimal/grackle.toml");
     let printed = grackle_source::config::Config::effective(&path, None).unwrap();
-    // Top level only: everything before the first table header, which is
-    // where a key of `Config`'s own can appear.
+    // A key of `Config`'s own appears before the first table header.
     let top: Vec<&str> = printed
         .lines()
         .take_while(|l| !l.starts_with('['))
@@ -213,23 +190,21 @@ fn every_defaulted_scalar_is_printed() {
         assert!(
             top.contains(&key.as_str()),
             "`{key}` has an engine default and the empty site's effective config \
-             never mentions it — add it to `engine_defaults()`. Printed:\n{printed}"
+             never mentions it. Add it to `engine_defaults()`. Printed:\n{printed}"
         );
     }
 }
 
 /// The defaulted set, read off `Config`'s own text rather than restated here.
 ///
-/// `#[serde(default = "…")]` names a function that RETURNS a value, which is
-/// exactly the set `engine_defaults()` must call; plain `#[serde(default)]` is
-/// an empty container (`[sets]`, `[markers]`, …), which has no value to print
-/// and is absent from an effective config on purpose.
+/// `#[serde(default = "...")]` names a function that returns a value, which is
+/// what `engine_defaults()` must call. A plain `#[serde(default)]` is an empty
+/// container such as `[sets]`, with no value to print, so an effective config
+/// leaves it out.
 fn defaulted_scalars() -> Vec<String> {
     defaulted_scalars_in(include_str!("../../source/src/config/types.rs"))
 }
 
-/// The extraction itself, over any source text, which is what lets the
-/// spellings it must refuse be exhibited rather than described.
 fn defaulted_scalars_in(src: &str) -> Vec<String> {
     let body = src
         .split_once("pub struct Config {")
@@ -242,9 +217,9 @@ fn defaulted_scalars_in(src: &str) -> Vec<String> {
     for line in body.lines().map(str::trim) {
         if line.starts_with("#[serde(default = \"") {
             armed = true;
-            // The one-line spelling, `#[serde(default = "…", rename = "…")]`,
-            // arms the extraction here, so it must arm the refusal here too,
-            // the `else if` below never sees it (batch review 3, finding 7).
+            // The one-line spelling `#[serde(default = "f", rename = "n")]`
+            // arms the extraction here, so it must arm the refusal here too.
+            // The `else if` below never sees it.
             renamed |= line.contains("rename");
         } else if line.starts_with("#[serde(") && line.contains("rename") {
             renamed = true;
@@ -255,7 +230,7 @@ fn defaulted_scalars_in(src: &str) -> Vec<String> {
             if armed {
                 assert!(
                     !renamed,
-                    "a defaulted field is renamed, and this reads RUST names: {line}"
+                    "a defaulted field is renamed, and this reads Rust names: {line}"
                 );
                 let name = line.trim_start_matches("pub ").split(':').next().unwrap();
                 out.push(name.to_string());
@@ -266,16 +241,12 @@ fn defaulted_scalars_in(src: &str) -> Vec<String> {
     out
 }
 
-/// A synthetic `Config`, so the extractor's own arms can be exercised without
-/// waiting for someone to write these lines in the real one. `{ATTRS}` is the
-/// attribute block under test.
+/// A synthetic `Config` whose one field carries `attrs`, so the extractor's
+/// arms can be exercised without those lines existing in the real `Config`.
 fn synthetic(attrs: &str) -> String {
     format!("pub struct Config {{\n    {attrs}\n    pub extends: String,\n}}\n")
 }
 
-/// What the extraction is FOR: a default that names a function is collected at
-/// its Rust name; a bare `#[serde(default)]` is an empty container with no
-/// value to print; a rename with no default is nobody's business here.
 #[test]
 fn the_extractor_collects_defaults_that_name_a_function() {
     assert_eq!(
@@ -286,11 +257,9 @@ fn the_extractor_collects_defaults_that_name_a_function() {
     assert!(defaulted_scalars_in(&synthetic("#[serde(rename = \"inherits\")]")).is_empty());
 }
 
-/// One attribute carrying both keys must be refused: the `if` arm that
-/// watches for `default` would otherwise arm extraction and skip the
-/// `else if` that watches for `rename`, so a renamed field would be
-/// collected and then reported missing from an effective config that prints
-/// it under its TOML name.
+/// The `if` arm watching for `default` skips the `else if` watching for
+/// `rename`, so without the refusal a renamed field is collected under its
+/// Rust name and then reported missing from a config that prints its TOML name.
 #[test]
 #[should_panic(expected = "a defaulted field is renamed")]
 fn a_default_and_a_rename_on_one_line_is_refused() {
@@ -299,8 +268,6 @@ fn a_default_and_a_rename_on_one_line_is_refused() {
     ));
 }
 
-/// Its two-line twin, which the assert already caught, kept beside it so the
-/// pair says the refusal is about the FIELD, not about a line.
 #[test]
 #[should_panic(expected = "a defaulted field is renamed")]
 fn a_default_and_a_rename_on_two_lines_is_refused() {
@@ -309,9 +276,8 @@ fn a_default_and_a_rename_on_two_lines_is_refused() {
     ));
 }
 
-/// And its mirror: `examples/raw` inherits nothing, so nothing may be
-/// attributed to the base. The pair is what proves the comments track the
-/// merge rather than the shape of the file.
+/// `examples/raw` inherits nothing, so no line of its effective config may be
+/// attributed to the base.
 #[test]
 fn the_uninheriting_sites_effective_config_is_entirely_its_own() {
     let path = examples().join("raw/grackle.toml");
@@ -331,17 +297,12 @@ fn the_uninheriting_sites_effective_config_is_entirely_its_own() {
     }
 }
 
-/// The preamble asserted a projection without ever checking
-/// there was one, so `--effective --profile nosuch` explained the effect of a
-/// profile that does not exist, while `build --profile nosuch` refuses the
-/// same name outright. One lookup against the merged `[profiles]` table.
+/// The preamble claimed a projection without checking there was one, so
+/// `--effective --profile nosuch` explained the effect of a profile that does
+/// not exist, while `build --profile nosuch` refuses the same name outright.
 ///
-/// It keeps printing, deliberately: the merge below is what was asked for and
-/// is unaffected by a name that names nothing, the projection is the part
-/// that would not have happened.
-///
-/// Mutation check: drop the `known.contains` test and the unknown name reads
-/// as a projection again, which is the whole finding.
+/// The config still prints, deliberately. The merge is what was asked for and
+/// a name that names nothing does not change it; only the projection is gone.
 #[test]
 fn an_unknown_profile_is_named_in_the_effective_preamble() {
     // field-notes declares a `drafts` profile.
@@ -361,7 +322,6 @@ fn an_unknown_profile_is_named_in_the_effective_preamble() {
         !printed.contains("Projected through"),
         "it must not also claim a projection"
     );
-    // And it printed the config anyway.
     let back: toml::Value = toml::from_str(&printed).expect("still TOML");
     assert!(back.as_table().expect("a table").contains_key("site"));
 
@@ -371,38 +331,31 @@ fn an_unknown_profile_is_named_in_the_effective_preamble() {
     assert!(!ok.contains("names no profile"));
 }
 
-/// `--effective --profile NAME` prints the projected config, and the overlay
-/// is one more writer in the same traced merge, so a key the profile wrote
-/// reads `# profile NAME` exactly as a key the site wrote reads `# site`. There
-/// is no second traversal and no after-the-fact diff, so the provenance cannot
-/// disagree with the projection the build ran.
+/// `--effective --profile NAME` prints the projected config. The overlay is
+/// one more writer in the same traced merge, so a key the profile wrote reads
+/// `# profile NAME` just as a key the site wrote reads `# site`. One traversal
+/// covers both, so the provenance cannot disagree with the projection.
 ///
-/// A set is a definition, so the comment sits on the header and none of its
-/// keys carry one: you never inherit half of one, which is why the drafts
+/// A set is a definition, so the provenance comment sits on its header and its
+/// keys carry none. A site inherits a whole set, which is why the drafts
 /// profile restates `published` in full.
-///
-/// Mutation check: delete the `project` call in `effective_toml` and the
-/// profile's `where` is missing from the output entirely; give the overlay pass
-/// a `far` provenance (`Trace::layer` keeping `Some(Prov::Base)`) and every key
-/// the profile did not write is re-labelled `base`, erasing the merge below.
 #[test]
 fn the_effective_config_shows_the_projection() {
     let path = examples().join("field-notes/grackle.toml");
     let plain = grackle_source::config::Config::effective(&path, None).unwrap();
     let drafts = grackle_source::config::Config::effective(&path, Some("drafts")).unwrap();
-    assert!(!plain.contains("# profile"), "no profile, no such class");
+    assert!(
+        !plain.contains("# profile"),
+        "without a profile there is no profile class"
+    );
 
-    // The value the projection actually runs on, not a note about one.
     assert!(plain.contains(r#"where = "!draft && !hidden""#));
     assert!(drafts.contains(r#"where = "!hidden""#));
-    // Whole definition, one comment, on the header.
     let line = drafts
         .lines()
         .find(|l| l.starts_with("[views.published]"))
         .expect("the projected set");
     assert!(line.contains("# profile drafts, whole"), "{line}");
-    // The set's own keys, scoped to its block: a definition's keys carry no
-    // provenance comment, only its header does.
     let block: Vec<&str> = drafts
         .lines()
         .skip_while(|l| !l.starts_with("[views.published]"))
@@ -416,12 +369,11 @@ fn the_effective_config_shows_the_projection() {
             .unwrap_or_else(|| panic!("{key} in [views.published]"));
         assert!(
             !line.contains('#'),
-            "a definition's keys say nothing: {line}"
+            "a definition's keys carry no provenance comment: {line}"
         );
     }
-    // Everything the profile did not write keeps what the merge UNDERNEATH
-    // decided, the overlay has no farther writer to attribute, because that
-    // question was already answered one layer down.
+    // A key the overlay did not write keeps the provenance the merge below
+    // gave it.
     let untouched = |text: &str| -> Vec<String> {
         text.lines()
             .filter(|l| l.starts_with("url = ") || l.starts_with("[markers."))
@@ -444,10 +396,9 @@ fn the_effective_config_shows_the_projection() {
     assert!(drafts.contains(legend), "the legend names the class");
     assert!(!plain.contains(legend), "and only when there is one");
 
-    // Rung 0 is not overlay: it prints under `[profiles]`, where it is written.
+    // Rung 0 prints under `[profiles]`, where it is written.
     assert!(drafts.contains("[profiles.drafts.force]"));
     assert!(drafts.contains("[profiles.drafts.force] is NOT part of that overlay"));
 
-    // Still TOML, still round-trips.
     toml::from_str::<toml::Value>(&drafts).expect("the projected config parses back");
 }

@@ -1,9 +1,8 @@
 //! Render the database to a set of URL -> bytes outputs.
 //!
-//! `render_site` produces the whole site in memory, keyed by URL. Both clients
-//! consume it: `build` writes the map to disk (AOT), and `serve` holds it
-//! resident and answers requests from it, the "no output directory in dev"
-//! the design calls for. One render path, two materializations.
+//! `render_site` produces the whole site in memory, keyed by URL. `build`
+//! writes the map to disk (AOT). `serve` holds it resident and answers
+//! requests from it, so dev needs no output directory.
 
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap};
@@ -90,7 +89,6 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
         icon: &icon,
     };
     let profile = cfg.profile.as_deref();
-    // `[html.head.meta]` / `[html.*.attribute]`, compiled once.
     let metas = render::compile_metas(cfg, &db.declared)?;
     let attrs = render::compile_attrs(cfg, &db.declared)?;
     let mut stats = Stats::default();
@@ -100,13 +98,10 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
 
     let thumbs = prepass::thumbs_pass(cfg, db, &root, &mut out_map, &mut stats)?;
 
-    // An image field's published URL: the thumbnail's when
-    // the pass generated one, else the original under baseurl. This is the
-    // presentation `fill_from_fields` delegates so it need not know either.
-    // themes: every directory under themes/, loaded once. All
-    // theme errors, malformed fragment, unknown slot, arity violation,
-    // surface here, before anything renders. Theme is chosen per ROW.
-    // Part vocabulary is derived from fragments + declared field schemas.
+    // Every theme directory under themes/, loaded once. Theme errors
+    // (malformed fragment, unknown slot, arity violation) surface here, before
+    // anything renders. Part vocabulary comes from fragments plus declared
+    // field schemas.
     let fields = part_fields_from_cfg(cfg);
     let themes = theme::Themes::load_all(
         &root.join("themes"),
@@ -117,21 +112,18 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
     )
     .context("loading themes")?;
     prepass::check_theme_names(cfg, db, &themes)?;
-    // A `.slots/` file whose stem names no slot any loaded theme places
-    // fills nothing, silently. Said here rather than in the source loader
-    // because the knowledge is here, the slot names come from the themes,
-    // which only exist once `load_all` has run. A warning, not an error;
-    // `slots::unknown_stems` carries the reasoning. `serve` rebuilds the
-    // world through this function on every change, so a fixed name stops
-    // being reported on the next save (the config warnings' convention, one crate over).
+    // A `.slots/` file whose stem names no slot any loaded theme places fills
+    // nothing, silently. The check lives here because slot names come from the
+    // themes, which only exist once `load_all` has run. It warns rather than
+    // failing the build. See `slots::unknown_stems`.
     {
         let locales: Vec<&str> = match cfg.pairing_axis() {
             Some((_, a)) => a.values.iter().map(String::as_str).collect(),
             None => Vec::new(),
         };
         crate::slots::check_chrome_fills(themes.fills(), &root)?;
-        // `chrome` is not an identity slot, it is the cluster override,
-        // consumed at theme load, but it lives in `.slots/` like one.
+        // `chrome` is the cluster override, consumed at theme load, but it
+        // lives in `.slots/` like an identity slot.
         let mut known = themes.identity_slots();
         known.push("chrome");
         for w in crate::slots::unknown_stems(themes.fills(), &known, &locales) {
@@ -145,18 +137,15 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
     let bodies = bodies::render_bodies(cfg, db, &thumbs, &linkspace)?;
     let page_bodies = bodies::render_page_bodies(cfg, db, &site, &themes, &thumbs, &linkspace)?;
 
-    // ---- the link graph: scan every rendered body once, posts and
-    // pages alike, and invert. Backlinks are one more relations axis; the
-    // scan reads the same bytes that ship, so link and index cannot desync.
+    // The link graph: scan every rendered body once, posts and pages alike,
+    // and invert. The scan reads the same bytes that ship, so link and index
+    // cannot desync.
     let (backlinks, links_to) = prepass::backlinks_map(db, &bodies, &page_bodies, &cfg.site.url);
 
-    // related posts: cache-only load, fresh vectors where the
-    // cache has them, STALE ones where a post's text changed (it keeps its
-    // old embedding until reprocessed), None for never-seen posts. Whatever
-    // is pending goes back to the caller via Stats: `build` embeds it
-    // before rendering (published output is always fresh), `serve` embeds
-    // on a background thread and re-renders on completion. Ranking policy
-    // ([related]: min score, year penalty/cap) is config.
+    // Related posts: cache-only load. Fresh vectors where the cache has them,
+    // stale ones where a post's text changed, None for never-seen posts.
+    // Pending work goes back to the caller via Stats: `build` embeds before
+    // rendering, `serve` embeds on a background thread and re-renders.
     let loaded = match crate::embed::load(db, cfg, &root.join("_cache/embeddings")) {
         Ok(l) => l,
         Err(e) => {
@@ -170,12 +159,10 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
     };
     stats.embed_pending = loaded.pending;
 
-    // The relation engine, declared neighbour queries evaluated per row,
-    // with the embedding vectors and the link graph in hand. Replaces the
-    // hardcoded similar/adjacency/linked-from axes; `[related]`'s knobs are
-    // now grack.com's `related` rank expression. Evaluated for every rendered
-    // row up front into an owned map, so the engine's borrow of `db` ends
-    // before the render passes need `&mut db` again.
+    // The relation engine: declared neighbour queries evaluated per row, with
+    // the embedding vectors and the link graph in hand. Evaluated for every
+    // rendered row up front into an owned map, so the engine's borrow of `db`
+    // ends before the render passes need `&mut db` again.
     let rel_groups: HashMap<String, Vec<crate::relate::Group>> = {
         let relate = crate::relate::Engine::new(
             cfg,

@@ -6,8 +6,8 @@ use std::path::Path;
 use crate::pipeline::types::Stats;
 use crate::store::split_front_matter;
 
-/// `@charset` is only legal as the very first thing in a stylesheet, and
-/// grass emits one per compilation unit, two of which now go INSIDE layer
+/// `@charset` is legal only as the very first thing in a stylesheet, and
+/// grass emits one per compilation unit, two of which sit inside layer
 /// blocks. Strip them there and write one at the top of the file.
 pub(crate) fn strip_charset(css: &str) -> &str {
     css.strip_prefix("@charset \"UTF-8\";\n").unwrap_or(css)
@@ -16,8 +16,8 @@ pub(crate) fn strip_charset(css: &str) -> &str {
 /// Inline `@import`s, compile with grass, and push the result into the theme
 /// layer, or, on failure, report and record it. `ctx_path` names the source
 /// in the error. Reported so `serve` shows it immediately, and recorded so
-/// `build` can refuse: the CSS half of a theme is not the lenient one, and a
-/// stylesheet that silently failed to compile looks deployable and is wrong.
+/// `build` can refuse: a stylesheet that silently failed to compile looks
+/// deployable.
 fn compile_theme_layer_fragment(
     text: &str,
     ctx_path: &Path,
@@ -66,12 +66,11 @@ pub(crate) fn css_pass(
         (false, false) => (None, true),
     };
 
-    // The full cascade order declares, not just the layers used today.
-    // `post` (per-post CSS) is unbuilt; declaring it now is free and makes
-    // this statement the authority on the order, so whoever builds it slots
-    // in rather than discovering that an undeclared layer sorts last by
-    // accident. `reset` is the base's own reset partial, which currently
-    // ships inside `base`.
+    // The declaration lists every layer, including ones nothing emits into
+    // yet. `post` (per-post CSS) is unbuilt; declaring it now fixes the order
+    // so whoever builds it slots in rather than finding that an undeclared
+    // layer sorts last. `reset` is the base's own reset partial, which ships
+    // inside `base`.
     let mut css = format!(
         "@charset \"UTF-8\";\n@layer reset, base, theme, overlay, post;\n\
          @layer base {{\n{}\n}}\n",
@@ -80,18 +79,15 @@ pub(crate) fn css_pass(
     // The theme layer's contents, in order: the theme's own sheet, then the
     // CSS its `root.html` head declared. Collected rather than appended
     // straight to `css` so the layer block is emitted once, and only when
-    // something reached it, a theme with neither writes no `@layer theme`
-    // at all, exactly as before this item.
+    // something reached it: a theme with neither writes no `@layer theme`.
     let mut theme_layer: Vec<String> = Vec::new();
-    // Every partial ANY of the theme's CSS sources pulled in, both passes
-    // pooled. The orphaned-tokens question below is about the theme as a
-    // whole, "does anything the theme compiles read this file?", and a
-    // per-pass list can only answer it for one file.
+    // Every partial any of the theme's CSS sources pulled in, both passes
+    // pooled. The orphaned-tokens check below asks whether anything the theme
+    // compiles reads a file, which a per-pass list cannot answer.
     let mut imported: Vec<String> = Vec::new();
-    // A tokens-only theme (`_tokens.scss`, no `theme.scss`) reads its tokens
-    // by BEING them: `own` is the partial itself, so no `@import` names it
-    // and none could. It is the one shape where the file is fully alive and
-    // the import list is empty.
+    // A tokens-only theme (`_tokens.scss`, no `theme.scss`) compiles the
+    // partial itself, so no `@import` names it. That is the one shape where
+    // the file is live and the import list is empty.
     let tokens_only = own.as_deref() == Some(tokens.as_path());
     if let Some(src) = own {
         let text = std::fs::read_to_string(&src)?;
@@ -105,20 +101,16 @@ pub(crate) fn css_pass(
             stats,
         )?;
     }
-    // The theme root's head styles, through the SAME pipeline as
+    // The theme root's head styles go through the same pipeline as
     // `theme.scss`: `@import` inlining, then grass, with the theme directory
     // on the load path.
     //
-    // **Compiled, not passed through**, by decision. A `root.html` head is
-    // authored as CSS in an HTML file, and plain CSS is valid SCSS, so
-    // compiling costs a pass over a few lines and buys the author the two
-    // things the rest of the theme already has: nesting, and
+    // Compiling rather than passing through costs a pass over a few lines and
+    // buys the author what the rest of the theme has: nesting, and
     // `@import "tokens";` reaching the theme's own partial or the engine
-    // base's. The alternative, verbatim, would have made one file in a
-    // theme the file where the theme's own vocabulary does not work, which is
-    // the kind of exception that is only ever discovered by hitting it.
-    // A style that does not compile is the same event as a `theme.scss` that
-    // does not: reported, recorded, and a publishing build refuses.
+    // base's. Passing it through verbatim would leave one file in a theme
+    // where the theme's own vocabulary does not work. A style that fails to
+    // compile is reported and recorded, and a publishing build refuses.
     if !head_style.is_empty() {
         let root_html = theme_dir.join("root.html");
         compile_theme_layer_fragment(
@@ -130,16 +122,13 @@ pub(crate) fn css_pass(
             stats,
         )?;
     }
-    // A `_tokens.scss` nobody imports is the dead-file trap again, one arm
-    // along: the sheet compiles, the tokens are simply never read, and the
-    // only symptom is a theme that ignores its own palette. Worth a word, not
-    // a failure, because a theme may legitimately keep a partial it does not
-    // use yet.
+    // A `_tokens.scss` nobody imports compiles fine and is never read, so the
+    // only symptom is a theme that ignores its own palette. A warning rather
+    // than a failure, because a theme may keep a partial it does not use yet.
     //
-    // Asked here, of the whole theme's imports (theme sheet and head alike),
-    // so a tokens-only theme and a head-only `@import` are not false
-    // alarms. The case that fires is a `theme.scss` beside a `_tokens.scss`
-    // that nothing in the theme pulls in.
+    // Asked of the whole theme's imports, theme sheet and head alike, so a
+    // tokens-only theme and a head-only `@import` raise no false alarm. What
+    // fires is a `theme.scss` beside a `_tokens.scss` that nothing pulls in.
     if tokens.exists() && !tokens_only && !imported.iter().any(|s| s == "tokens") {
         let w = format!(
             "{} has a _tokens.scss that nothing imports — add `@import \
@@ -155,10 +144,9 @@ pub(crate) fn css_pass(
             theme_layer.join("\n")
         ));
     }
-    // rung 1: the site's own sheet, above every theme's. Appended to each
-    // theme's stylesheet rather than served separately, because it must apply
-    // whichever theme is active, that is the whole guarantee, that a knob set
-    // here survives a theme SWITCH and not merely a theme update.
+    // Rung 1: the site's own sheet, above every theme's. Appended to each
+    // theme's stylesheet rather than served separately, so it applies
+    // whichever theme is active and a knob set here survives a theme switch.
     if let Some(o) = overlay {
         css.push_str(&format!("@layer overlay {{\n{}\n}}\n", strip_charset(o)));
     }
@@ -169,18 +157,16 @@ pub(crate) fn css_pass(
 /// The site's own stylesheets: every `.style.scss` in the tree, compiled once
 /// and handed to every theme's sheet.
 ///
-/// The root file is rung 1 of the ladder, the cheapest real customization
-/// there is: `:root { --accent: … }` in a file the site owns, landing in the
-/// `overlay` layer above theme CSS. Because the token names are a cross-theme
-/// contract, an override written here survives switching themes, not just
-/// updating one, which is what makes this a rung below "derive a theme"
-/// rather than a worse way to do it.
+/// The root file is rung 1 of the ladder: `:root { --accent: ... }` in a file
+/// the site owns, landing in the `overlay` layer above theme CSS. The token
+/// names are a cross-theme contract, so an override written here survives
+/// switching themes.
 ///
-/// A subtree's file compiles inside `[data-scope~="dir"]` — scoping is
+/// A subtree's file compiles inside `[data-scope~="dir"]`. Scoping is
 /// mandatory because listings mix subtrees, and every rendered row carries
-/// its scope chain. `style_dirs` arrives outermost first, then lexical, so
-/// at equal specificity (an attribute selector weighs the same as a class)
-/// a deeper subtree wins by source order.
+/// its scope chain. `style_dirs` arrives outermost first, then lexical, so at
+/// equal specificity (an attribute selector weighs the same as a class) a
+/// deeper subtree wins by source order.
 pub(crate) fn site_overlay(
     root: &Path,
     style_dirs: &[std::path::PathBuf],
@@ -194,9 +180,9 @@ pub(crate) fn site_overlay(
             Err(_) => continue,
         };
         let scope = dir.to_string_lossy().replace('\\', "/");
-        // The root file stays unscoped, so `:root` works there — the point of
-        // rung 1. A subtree's is wrapped in its scope selector; SCSS nesting
-        // does the scoping.
+        // The root file stays unscoped, so `:root` works there. A subtree's
+        // is wrapped in its scope selector, and SCSS nesting does the
+        // scoping.
         let scss = if scope.is_empty() {
             text
         } else {
@@ -204,10 +190,10 @@ pub(crate) fn site_overlay(
         };
         match grass::from_string(scss, &grass::Options::default().load_path(root.join(dir))) {
             Ok(css) => {
-                // `:root` in a scoped sheet compiles to `[data-scope~=…] :root`,
-                // which matches nothing, ever — an invisible failure, so it is
-                // a loud one instead. Site-wide custom properties belong in
-                // the root file.
+                // `:root` in a scoped sheet compiles to
+                // `[data-scope~=...] :root`, which matches nothing, so the
+                // failure is reported instead of silent. Site-wide custom
+                // properties belong in the root file.
                 if !scope.is_empty() && css.contains(":root") {
                     let e = format!(
                         "{}: `:root` inside a scoped .style.scss never applies \
@@ -234,11 +220,11 @@ pub(crate) fn site_overlay(
 
 /// Resolve `@import "name"` textually against `_sass/_name.scss`, recursively.
 ///
-/// `grass` rejects a **nested** `@import` ("this at-rule is not allowed here"),
+/// `grass` rejects a nested `@import` ("this at-rule is not allowed here"),
 /// but `_sass/_post.scss:240` has one, `pre > code { @import "rouge"; }`, to
 /// scope Rouge's syntax classes. libsass (what Jekyll uses) allows it, so the
-/// site is legal input that grass will not take. Inlining first gives grass the
-/// flattened source it wants without touching the site's sass.
+/// site is legal input that grass will not take. Inlining first gives grass
+/// the flattened source it wants without touching the site's sass.
 pub(crate) fn inline_imports(src: &str, load: &Path, seen: &mut Vec<String>) -> Result<String> {
     let mut out = String::with_capacity(src.len() * 2);
     for line in src.lines() {
@@ -305,9 +291,8 @@ mod css_pass_tests {
     }
 
     /// The smallest theme worth having: retune the palette, inherit every
-    /// rule. It regressed once, a directory holding only `_tokens.scss`
-    /// shipped a stylesheet that never read the file, silently, so the
-    /// property is worth an assertion rather than a convention.
+    /// rule. A directory holding only `_tokens.scss` once shipped a
+    /// stylesheet that never read the file.
     #[test]
     fn a_theme_of_only_tokens_is_compiled() {
         let css = compile_as(
@@ -322,11 +307,10 @@ mod css_pass_tests {
         assert!(css.contains("border-left"), "and inherits the skins too");
     }
 
-    /// The heading ladder is unconditional, a theme never loses it by
-    /// writing a stylesheet. This is the fix for the ladder's one growth
-    /// cliff, and it is safe because the ladder reads only tokens (a theme
-    /// retunes it through `--size`/`--scale`) and was measured inert under
-    /// the one theme with a complete type sheet of its own.
+    /// The heading ladder is unconditional: a theme never loses it by writing
+    /// a stylesheet. The ladder reads only tokens, which a theme retunes
+    /// through `--size`/`--scale`, and measured inert under the one theme
+    /// with a complete type sheet of its own.
     #[test]
     fn every_theme_keeps_the_heading_ladder() {
         for files in [
@@ -337,15 +321,14 @@ mod css_pass_tests {
             let css = compile_as(&format!("ladder-{}", files.len()), &files);
             assert!(
                 css.contains("text-wrap: balance"),
-                "the ladder is not a thing a theme can lose by accident: {css}"
+                "a theme cannot lose the ladder by accident: {css}"
             );
         }
     }
 
-    /// The decorative half still waits to be asked for. Measured: applied
-    /// under grack.com the skins move a paragraph 19px and the blog listing
-    /// 61px, because a theme with its own opinions about a blockquote will
-    /// fight them, which is exactly what the ladder does NOT do.
+    /// The skins ship only when asked for. Measured under grack.com, applying
+    /// them moves a paragraph 19px and the blog listing 61px, because a theme
+    /// with its own blockquote rules fights them.
     #[test]
     fn a_theme_with_a_sheet_is_not_given_the_skins() {
         let css = compile_as(
@@ -359,9 +342,8 @@ mod css_pass_tests {
         );
     }
 
-    /// cascade order, declared in full even though `overlay` and
-    /// `post` have nothing to emit into them yet: the declaration is what
-    /// makes the order authoritative rather than an accident of which
+    /// The cascade order is declared in full, including `overlay` and `post`,
+    /// which nothing emits into yet, so the order does not depend on which
     /// layers happen to exist.
     #[test]
     fn the_full_cascade_order_is_declared() {
@@ -373,10 +355,9 @@ mod css_pass_tests {
         );
     }
 
-    /// The reset must keep a long code line from scrolling the whole page,
-    /// even for a theme that imports no typography at all, same class of
-    /// bug as an image that overflows its column, and `vanilla` is the
-    /// theme that would otherwise ship it.
+    /// The reset keeps a long code line from scrolling the whole page, even
+    /// for a theme that imports no typography. `vanilla` is the theme that
+    /// would otherwise ship that bug.
     #[test]
     fn a_wide_code_block_never_scrolls_the_page() {
         let bare = compile_as("pre-bare", &[]);
@@ -393,9 +374,8 @@ mod css_pass_tests {
 
     /// Positional sheets: the root file stays unscoped, a subtree's compiles
     /// inside its scope selector, outermost first so the deeper file wins by
-    /// source order. A scoped `:root` is a recorded stylesheet error and its
-    /// block is dropped — the invisible failure made loud, and a publishing
-    /// build refuses on it.
+    /// source order. A scoped `:root` is a recorded stylesheet error, its
+    /// block is dropped, and a publishing build refuses on it.
     #[test]
     fn positional_style_scopes_and_refuses_scoped_root() {
         use std::path::PathBuf;

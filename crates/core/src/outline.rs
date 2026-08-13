@@ -1,12 +1,10 @@
-//! Section trees: a `.section` marker roots a subtree
-//! unit, and every rendered row beneath it carries the section's page tree
-//! with itself marked current, the downward walk that complements the
-//! breadcrumbs' upward one.
+//! Section trees: a `.section` marker roots a subtree, and every rendered row
+//! beneath it carries the section's page tree with itself marked current. This
+//! is the downward walk that complements the breadcrumbs' upward one.
 //!
-//! Labels come from page titles; an index-less directory is an unlinked
-//! label. Ordering is declared (`order:`
-//! front matter), else lexical by label, the -audit rule that
-//! lexical-by-luck is not a contract, made explicit per node.
+//! Labels come from page titles, and a directory with no index page is an
+//! unlinked label. Ordering is declared per node with `order:` front matter,
+//! else lexical by label.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,8 +15,8 @@ use grackle_model::Heading;
 
 pub use grackle_model::OutlineNode as Node;
 
-/// The nearest section root governing `rel`, if any, the same
-/// nearest-wins ascent as markers, buckets and slot fills.
+/// The nearest section root that contains `rel`, by the same nearest-wins
+/// ascent as markers, buckets and slot fills. `None` when no root contains it.
 pub fn nearest<'a>(sections: &'a [PathBuf], rel: &Path) -> Option<&'a Path> {
     sections
         .iter()
@@ -27,8 +25,8 @@ pub fn nearest<'a>(sections: &'a [PathBuf], rel: &Path) -> Option<&'a Path> {
         .map(PathBuf::as_path)
 }
 
-/// A building directory node: named children plus its own identity, which
-/// arrives when (if) its index page is seen.
+/// A directory node under construction: named children plus its own identity,
+/// which arrives if its index page is seen.
 #[derive(Default)]
 struct Dir {
     url: Option<String>,
@@ -74,15 +72,14 @@ impl Dir {
 
 /// The section tree rooted at `root` (a root-relative directory): the
 /// root's own index first, then the nested pages and directories beneath.
-/// Derived once per section per build; `current` moves per page in
-/// `to_parts`.
+/// Derived once per section per build. `current` moves per page in `to_parts`.
 pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>) -> Vec<Node> {
     let mut top = Dir::default();
     let mut root_index: Option<Node> = None;
 
-    // A section tree keeps the pairing-axis canonical like every other
-    // derived set, a twin shares its original's logical rel and would
-    // otherwise collide with it node-for-node.
+    // A section tree keeps the pairing-axis canonical like every other derived
+    // set. A twin shares its original's logical rel and would otherwise collide
+    // with it node-for-node.
     for p in db.rows.iter().filter(|p| {
         p.rendered
             && match pairing_keep {
@@ -113,7 +110,7 @@ pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>
                     children: Vec::new(),
                 });
             } else {
-                // The index page IS its directory's identity.
+                // The index page is its directory's identity.
                 let d = top.at(dirs);
                 d.url = Some(p.url.clone());
                 d.title = Some(label);
@@ -136,11 +133,10 @@ pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>
     out
 }
 
-/// The docs sidebar: the CURRENT page's heading outline grafted under
-/// its own entry in a section tree. Only current descends — every other
-/// page's entry stays a link — so the rail's cost never grows with the
-/// corpus, and collapse behaviour stays a stylesheet decision over
-/// `data-node`/`aria-current`, not engine configuration.
+/// The docs sidebar: the current page's heading outline grafted under its own
+/// entry in a section tree. Only the current page's entry descends, so the
+/// rail's cost does not grow with the corpus. Collapse behaviour stays a
+/// stylesheet decision over `data-node` and `aria-current`.
 pub fn graft_own(nodes: &[Node], page_url: &str, headings: &[Node]) -> Vec<Node> {
     nodes
         .iter()
@@ -171,12 +167,11 @@ pub fn own_toc(row: &grackle_model::Row, doc: Option<&crate::markdown::Doc>) -> 
         .collect()
 }
 
-/// The no-JS scrollspy hook: one rule per grafted heading, lighting its
-/// rail entry while its fragment is the URL target —
-/// `html:has(#id:target)` reaches down to `a[href$="#id"]`, the
-/// correlation CSS cannot express generically. The engine emits ONLY the
-/// correlation and a custom property; what the highlight looks like is
-/// the theme's, read through `var(--spy)`.
+/// The no-JS scrollspy hook: one rule per grafted heading, marking its rail
+/// entry while its fragment is the URL target. `html:has(#id:target)` reaches
+/// down to `a[href$="#id"]`, a correlation CSS cannot express generically. The
+/// engine emits the correlation and a custom property. What the highlight looks
+/// like is the theme's, read through `var(--spy)`.
 pub fn target_rules(own: &[Node]) -> String {
     fn ids(nodes: &[Node], out: &mut Vec<String>) {
         for n in nodes {
@@ -214,10 +209,10 @@ fn anchor(mut n: Node, page: &str) -> Node {
     n
 }
 
-/// heading axis: the same recursive shape, from the document's own
-/// headings. Nesting is by level, and a jump (h2 -> h4) nests under the
-/// nearest shallower entry. The depth window is production policy,
-/// lesson stands: never ship levels a stylesheet hides.
+/// The same recursive shape, built from the document's own headings. Nesting is
+/// by level, and a jump (h2 -> h4) nests under the nearest shallower entry.
+/// `min` and `max` bound the depth window, so a level a stylesheet hides is
+/// never emitted.
 pub fn heading_tree(hs: &[Heading], min: u8, max: u8) -> Vec<Node> {
     let db_hs: Vec<grackle_db::Heading> = hs
         .iter()
@@ -244,16 +239,16 @@ fn db_to_node(n: grackle_db::OutlineNode) -> Node {
 }
 
 /// The tree as `outline_entry` part maps, with the row's own entry marked
-/// `current`, the literal `aria-current` value, the pagination trick.
+/// `current`, holding the literal `aria-current` value.
 pub fn to_parts(nodes: &[Node], current_url: &str) -> Vec<PartMap> {
     nodes
         .iter()
         .map(|n| {
             let mut m = PartMap::new("outline_entry");
             m.set("label", Part::Text(n.label.clone()));
-            // The fact collapse rules select on: a page entry or a
-            // heading inside one. Attribute hole, so a fragment that
-            // doesn't place it emits nothing.
+            // What collapse rules select on: a page entry, or a heading inside
+            // one. An attribute hole, so a fragment that does not place it
+            // emits nothing.
             m.set(
                 "node",
                 Part::Text(if n.heading { "heading" } else { "page" }.into()),
@@ -274,9 +269,8 @@ pub fn to_parts(nodes: &[Node], current_url: &str) -> Vec<PartMap> {
 }
 
 #[cfg(test)]
-// Section-tree nesting moved to a fixture test: seven `Row`
-// literals became seven files, which is what the feature is about. See
-// `crates/core/tests/fixtures/section-tree`.
+// The fixture at `crates/core/tests/fixtures/section-tree` covers section-tree
+// nesting.
 mod tests {
     use super::*;
 
@@ -302,7 +296,7 @@ mod tests {
         assert!(t[1].children.is_empty());
 
         // A jump (h2 -> h4) nests under the nearest shallower entry, and the
-        // depth window drops what production policy says to drop.
+        // depth window drops anything past `max`.
         let jump: Vec<Heading> = [(2, "x", "X"), (4, "deep", "Deep"), (3, "y", "Y")]
             .iter()
             .map(|(l, id, t)| Heading {

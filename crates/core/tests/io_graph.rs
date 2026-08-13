@@ -1,24 +1,19 @@
-//! The graph.
+//! The graph: the `inputs` and `route_members` columns read as nodes and
+//! edges.
 //!
-//! Not a new fact in the database: a join gave every output the two columns
-//! that name what it stands on (`inputs`, `route_members`), and this is those
-//! columns read as nodes and edges. So what these tests hold is not "the graph
-//! is correct", that would be re-asserting the join, but the four claims the
-//! *reading* makes:
+//! These hold the claims the reading makes rather than the join beneath it:
 //!
-//! 1. **one graph, two edge kinds**: a fold's edges are BOTH, and a listing's
+//! 1. one graph, two edge kinds: a fold's edges are both kinds, a listing's
 //!    are one, and the labels say which stage each demands;
-//! 2. **the pull orders**: dependencies before dependents, the output last;
-//! 3. **the cycle tripwire is armed and cannot fire**, because a pool fold
-//!    selecting its own route is a real corpus shape and a legal one, which is
-//!    true only while the two edge kinds are told apart;
-//! 4. **`materialize_referenced` is a pull along the edges**: a citation is an
-//!    edge, and the output it mints is a node like any other, rung 0
-//!    included.
+//! 2. the pull orders dependencies before dependents, the output last;
+//! 3. a pool fold selecting its own route is legal, which holds only while the
+//!    two edge kinds are told apart;
+//! 4. `materialize_referenced` pulls along the edges: a citation is an edge,
+//!    and the output it mints is a node like any other, rung 0 included.
 //!
-//! Built sites where the claim needs bytes (the citation edge exists only
-//! after the write pass; the minted output only after the pull), loaded sites
-//! elsewhere.
+//! Tests build a site where the claim needs bytes (the citation edge exists
+//! only after the write pass, the minted output only after the pull), and load
+//! one elsewhere.
 
 use grackle_core::model::graph::{Demand, Graph, Node};
 use grackle_core::model::Key;
@@ -27,7 +22,7 @@ use std::path::PathBuf;
 mod support;
 use support::{load, render_profile as built};
 
-/// A 2×3 PNG, real bytes, so an image row is an image row.
+/// A 2x3 PNG, so an image row carries real image bytes.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
@@ -36,14 +31,12 @@ const PNG: &[u8] = &[
     0x8b, 0x8f, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// One site with all four shapes beside each other: two documents, a listing
-/// that arranges them, a pool fold that arranges every OUTPUT (including its
-/// own, the facts cycle), a byte copy, and two on-demand images of which
-/// exactly one is cited.
+/// One site with four shapes beside each other: two documents, a listing that
+/// arranges them, a pool fold that arranges every output including its own, a
+/// byte copy, and two on-demand images of which one is cited.
 ///
-/// `extends = "none"` on purpose: the base's feed carries a wall-clock
-/// `<updated>`, and one of these tests builds the same site twice and diffs
-/// the bytes.
+/// `extends = "none"` because the base's feed carries a wall-clock `<updated>`
+/// and one test below builds the same site twice and diffs the bytes.
 const SITE: &str = r#"
 extends = "none"
 [site]
@@ -146,39 +139,32 @@ fn needs(g: &Graph, n: &Node) -> Vec<(&'static str, String)> {
 
 // ---------------------------------------------------------------------------
 
-/// **One graph, two edge kinds**, decided and asserted.
+/// The two columns name keys in different stores, and `/all.xml` carries both
+/// edge kinds at once, so a traversal that knew only one could not
+/// materialize it. A listing carries only content edges, a document one.
 ///
-/// The two columns name keys in different stores, and the reason they are one
-/// graph rather than two is visible here: `/all.xml` carries BOTH kinds at
-/// once, so a traversal that knew only one of them could not materialize it.
-/// A listing carries only content edges, and a document only one, which is
-/// what makes the fold's pair a distinction rather than a decoration.
-///
-/// What each label MEANS is the other half: a content edge says the
-/// dependent's bytes read the dependency, a facts edge says it reads only what
-/// planning already knows. The fold's facts edges point at OUTPUTS and its
-/// content edges at the rows behind them, the same edge followed one step
-/// further into the inputs database, which is what `join_arrangement` means.
+/// A content edge says the dependent's bytes read the dependency. A facts edge
+/// says it reads only what planning already knows. The fold's facts edges
+/// point at outputs and its content edges at the rows behind them, which is
+/// what `join_arrangement` means.
 ///
 /// Mutations, each red and each restored:
 ///
-/// - drop the `route_members` loop from `graph::Graph::of` -> the fold's facts
+/// - drop the `route_members` loop from `graph::Graph::of`: the fold's facts
 ///   edges vanish and the two-kinds assertion fails, while every content edge
-///   still stands (the "two graphs" reading, seen);
-/// - drop the `inputs` loop -> every content edge goes, and with it the pull.
+///   still stands;
+/// - drop the `inputs` loop: every content edge goes, and with it the pull.
 #[test]
 fn one_graph_holds_both_edge_kinds() {
     let db = load(&site("edges"));
     let g = Graph::of(&db);
 
-    // A document: one content edge, from the row it renders.
     assert_eq!(
         needs(&g, &out("/a/")),
         vec![("content", "a.md".to_string())]
     );
 
-    // A listing: content edges, one per member, and nothing else. Membership
-    // is arrangement of INPUTS, so there is no facts edge to have.
+    // A listing arranges inputs, so it has no facts edge to carry.
     assert_eq!(
         needs(&g, &out("/list/")),
         vec![
@@ -187,9 +173,8 @@ fn one_graph_holds_both_edge_kinds() {
         ]
     );
 
-    // The fold over the output pool: both kinds. The facts edges name every
-    // route it selected, its own included, which is the shape the next test
-    // is about, and the content edges name the rows behind them.
+    // The fold's facts edges name every route it selected, its own included,
+    // and its content edges name the rows behind them.
     let fold = needs(&g, &out("/all.xml"));
     let facts: Vec<&String> = fold
         .iter()
@@ -211,48 +196,40 @@ fn one_graph_holds_both_edge_kinds() {
     );
     assert!(
         !facts.is_empty() && !content.is_empty(),
-        "ONE graph: a fold's edges are both kinds"
+        "one graph: a fold's edges are both kinds"
     );
 
     // Both stores are nodes whether or not anything joins them: the uncited
-    // image is an input with no output at all, and it is still in the graph.
+    // image has no output and is still in the graph.
     assert!(g.has(&inp("pics/unseen.png")));
     assert_eq!(needs(&g, &inp("pics/unseen.png")), vec![]);
 }
 
-/// **The pull**: dependencies before dependents, the output last.
+/// The pull orders dependencies before dependents, the output last. It is
+/// tested standalone because `serve` still rebuilds the world, so the entry
+/// point has no caller yet.
 ///
-/// Tested standalone, because that is the honest shape of this item: `serve`
-/// still rebuilds the world, so the entry point exists and has no
-/// caller yet. A test is what keeps it from being a claim.
-///
-/// The fold is where the two labels do different work. A **content** edge
-/// recurses, whatever the dependency itself needs comes before it. A
-/// **facts** edge does not: planning finished those, so the member appears as
-/// a prerequisite and the walk stops. That is why `/all.xml`, which selects
-/// its own route, yields a finite order at all.
+/// The fold is where the two labels do different work. A content edge
+/// recurses, so whatever the dependency itself needs comes before it. A facts
+/// edge does not, because planning finished those, so the member appears as a
+/// prerequisite and the walk stops. That is why `/all.xml`, which selects its
+/// own route, yields a finite order.
 ///
 /// Mutation, red and restored: reverse the content edge in `Graph::of`
-/// (`g.add(to, from, …)`) -> `/a/` pulls nothing and the row is the dependent,
-/// so the order assertion fails on the very first case.
+/// (`g.add(to, from, ...)`) and `/a/` pulls nothing, so the order assertion
+/// fails on the first case.
 ///
-/// **And one decision recorded rather than pinned**, because no mutation can
-/// make it red today: making `pull` recurse into facts edges as well leaves
-/// every order here unchanged (measured). It cannot differ while a fold's
-/// `inputs` already holds the rows behind its members, the recursion re-finds
-/// exactly what the fold's own content edges named. So the non-recursion is
-/// the label's MEANING rather than an observable behaviour, and where the
-/// label does earn its keep is the next test: at the cycle check, where the
-/// same self-edge is a legal site or a refused one depending on it.
+/// Making `pull` recurse into facts edges leaves every order here unchanged
+/// (measured). A fold's `inputs` already holds the rows behind its members, so
+/// the recursion re-finds what the fold's content edges named. The label earns
+/// its keep at the cycle check below instead.
 #[test]
 fn the_pull_orders_dependencies_before_dependents() {
     let db = load(&site("pull"));
     let g = Graph::of(&db);
 
-    // A document: its row, then it.
     assert_eq!(g.pull(&out("/a/")), vec![inp("a.md"), out("/a/")]);
 
-    // A listing: every member before it, it last.
     let order = g.pull(&out("/list/"));
     assert_eq!(order.last(), Some(&out("/list/")), "{order:?}");
     for m in [inp("a.md"), inp("b.md")] {
@@ -260,7 +237,8 @@ fn the_pull_orders_dependencies_before_dependents() {
         assert!(at < order.len() - 1, "{m:?} comes before the listing");
     }
 
-    // The fold: finite, ends at itself, and its own facts edge is not a step.
+    // The fold's order is finite and ends at itself: its own facts edge is
+    // not a step.
     let order = g.pull(&out("/all.xml"));
     assert_eq!(order.last(), Some(&out("/all.xml")), "{order:?}");
     assert_eq!(
@@ -271,54 +249,41 @@ fn the_pull_orders_dependencies_before_dependents() {
     assert!(order.contains(&out("/list/")), "{order:?}");
     assert!(order.contains(&inp("a.md")), "{order:?}");
 
-    // An output the graph does not hold gets an answer, not a panic.
     assert_eq!(g.pull(&out("/nowhere/")), Vec::<Node>::new());
 }
 
-/// **The tripwire, and why it cannot fire.**
+/// A pool fold with no `where` selects every route including its own, which is
+/// what `io_folds.rs` asserts in `<loc>` form and what `/all.xml` does here.
+/// Read as one undifferentiated graph that is a cycle, and every site with
+/// such a fold would stop loading. The labels make it a facts edge: the fold
+/// needs its member's URL and shell, which planning finished before any
+/// content existed.
 ///
-/// A pool fold with no `where` selects every route including its own, this is
-/// not a hypothetical, it is what `io_folds.rs` asserts in `<loc>` form and
-/// what `/all.xml` does here. Read as one undifferentiated graph, that is a
-/// cycle, and every site that writes such a fold would stop loading. Read with
-/// the labels, it is a facts edge: the fold needs its member's URL and shell,
-/// which planning finished before any content existed, so there is nothing to
-/// order and nothing to refuse.
-///
-/// So the load-time check (`load::check_graph`) passes on every corpus site
-/// for a structural reason rather than by luck: content edges run input ->
-/// output, and an input has no incoming edge, so the content subgraph is
-/// bipartite and has no cycle to find. The detector itself is exercised where
-/// a cycle can actually be built, `graph.rs`'s unit tests, which hand it an
-/// output->output content edge by hand. **Nothing introduced one**:
-/// a strong address hashes an INPUT's bytes, and so does a rendition's
-/// transform, while the page that EMBEDS a rendition reads only its
-/// address, which the hashing law makes a planning fact, so that edge is
-/// `Facts`. Both measured; `graph.rs` carries the argument and
+/// `load::check_graph` passes on every corpus site for a structural reason:
+/// content edges run input to output, and an input has no incoming edge, so
+/// the content subgraph is bipartite. `graph.rs`'s unit tests exercise the
+/// detector itself, handing it an output-to-output content edge directly. A
+/// strong address hashes an input's bytes, as does a rendition's transform,
+/// while the page embedding a rendition reads only its address, which the
+/// hashing rule makes a planning fact, so that edge is `Facts`.
 /// `io_renditions.rs` asserts the predicate over a whole built site.
 ///
 /// Mutations, each red and each restored:
 ///
-/// - label `route_members` as `Demand::Content` in `Graph::of` -> this site
-///   stops loading with *dependency cycle: output /all.xml -> output /all.xml*,
-///   which is the single measurement that decides the edge-kind split. (The
-///   real corpus does NOT tell them apart: grack.com's sitemap says
-///   `dir || ext == "html"`, so it excludes its own `.xml` route. A from-less
-///   fold is what makes the loop, and `io_folds.rs`'s three tests go red on
-///   the same mutation for the same reason.)
-/// - delete `check_graph`'s call in `load` alone -> nothing goes red, because
-///   nothing can build a cycle today; delete it TOGETHER with the mislabel
+/// - label `route_members` as `Demand::Content` in `Graph::of`: this site
+///   stops loading with `dependency cycle: output /all.xml -> output
+///   /all.xml`. The corpus does not tell the two apart, since grack.com's
+///   sitemap says `dir || ext == "html"` and so excludes its own `.xml` route.
+///   A from-less fold is what makes the loop;
+/// - delete `check_graph`'s call in `load` alone and nothing goes red, because
+///   nothing can build a cycle today. Delete it together with the mislabel
 ///   above and the site loads clean, publishing a fold that is its own content
-///   dependency. That pair is the call site's mutation: the check is what
-///   turns a mislabelled edge from a silent build into a load error, and the
-///   detector's own guards are mutated where a cycle can be built at all
-///   (`graph.rs`'s unit tests).
+///   dependency.
 #[test]
 fn a_pool_fold_that_selects_itself_is_not_a_cycle() {
     let dir = site("cycle");
     let db = load(&dir);
 
-    // Measured, not assumed: the fold really is its own member.
     let fold = db
         .routes
         .get(&Key::new("/all.xml"))
@@ -329,41 +294,36 @@ fn a_pool_fold_that_selects_itself_is_not_a_cycle() {
         fold.route_members
     );
 
-    // …and the graph says so, as a FACTS edge, and is acyclic all the same.
+    // The graph carries that as a facts edge and stays acyclic.
     let g = Graph::of(&db);
     assert!(g
         .needs(&out("/all.xml"))
         .any(|e| e.from == out("/all.xml") && e.demand == Demand::Facts));
     assert!(
         g.check_acyclic().is_ok(),
-        "a facts loop is not a materialization cycle"
+        "a facts loop is legal: only content edges can cycle"
     );
 }
 
-/// **`materialize_referenced` is a pull along the graph's edges**.
+/// `materialize_referenced` pulls along the graph's edges. A citation names a
+/// URL, and `db.by_url` is the inputs database's address index, so resolving
+/// one walks a content edge to the input at its far end. An input that
+/// publishes on demand and has no `output` yet is a node the pull reached and
+/// planning did not materialize, so the pass mints its output and the edge to
+/// it. The `output` column is the "already done" test.
 ///
-/// A citation names a URL; `db.by_url` is the inputs database's address index,
-/// so resolving one is walking a content edge to the input at its far end. An
-/// input that publishes on demand and has no `output` yet is a node the pull
-/// has reached and planning did not materialize, so the pass mints its output
-/// and the edge to it. The `output` column IS the "already done" test, which
-/// is the private index this item deleted.
-///
-/// The uncited twin is the control, and it is what makes this a statement
-/// about edges rather than about images: same rule, same extension, same
-/// directory, no edge, no output
+/// The uncited twin is the control: same rule, same extension, same directory,
+/// no edge, no output.
 ///
 /// Mutations, each red and each restored:
 ///
-/// - seed `frontier` with an empty vector instead of `cited` -> the edge is
+/// - seed `frontier` with an empty vector instead of `cited`: the edge is
 ///   dropped and the cited asset is not published, while the citing page still
-///   ships with a link to nothing (a dropped edge, seen from the output side);
-/// - drop the `row.output.is_some()` half of the guard -> the asset is cited
-///   from two finished documents, so it is minted TWICE: two outputs at one
-///   URL, and the graph shows the doubled edge (measured, not predicted, the
-///   old private `pending` map answered this question by removal, and the
-///   `output` column answers it by being set);
-/// - drop the minted route's `inputs: vec![key]` -> the asset publishes with no
+///   ships with a link to nothing;
+/// - drop the `row.output.is_some()` half of the guard: the asset is cited
+///   from two finished documents, so it is minted twice, giving two outputs at
+///   one URL and a doubled edge in the graph (measured);
+/// - drop the minted route's `inputs: vec![key]`: the asset publishes with no
 ///   content edge, so its own output stands on nothing and `fanout` loses it.
 #[test]
 fn the_pull_publishes_a_cited_input_and_only_a_cited_one() {
@@ -379,8 +339,6 @@ fn the_pull_publishes_a_cited_input_and_only_a_cited_one() {
         "nothing cited it"
     );
 
-    // The minted output is a node like any other, with the content edge that
-    // says what it came from.
     let g = Graph::of(&db);
     assert_eq!(
         needs(&g, &out("/pics/kite.png")),
@@ -388,8 +346,8 @@ fn the_pull_publishes_a_cited_input_and_only_a_cited_one() {
     );
     assert!(!g.has(&out("/pics/unseen.png")), "no output, no node");
 
-    // And the citing page gained the citation edge the render pass discovered
-    // (`join_citations`), the half of the closure only content can answer.
+    // The citing page gained the edge the render pass discovered in
+    // `join_citations`.
     assert!(
         needs(&g, &out("/a/")).contains(&("content", "pics/kite.png".to_string())),
         "{:?}",
@@ -397,28 +355,20 @@ fn the_pull_publishes_a_cited_input_and_only_a_cited_one() {
     );
 }
 
-/// **The rung-0 seam, closed**.
+/// `force_route_fields` cannot reach a route minted after the load returns, so
+/// rung 0 is applied at every seam that mints an output. The typed values are
+/// computed once at load (`SiteDb::forced_fields`) and applied at both seams.
 ///
-/// `force_route_fields` cannot reach a route minted after the
-/// load returns. With the graph the shape has a name:
-/// minting an output is a graph event, so rung 0 belongs at every seam that
-/// mints one rather than at the one pass that happened to run first. The typed
-/// values are computed once at load (`SiteDb::forced_fields`) and applied at
-/// both seams, one list, two writers.
-///
-/// Byte-inert today, and that is stated rather than hidden: these routes are
-/// byte publishes with no head, minted below every reader of a route field. It
-/// is closed now because the hole grows every time an output is minted at a
-/// new seam. Strong addressing added a SHAPE to this seam rather than a seam,
-/// its strong mint sits inside the same loop, under the same `forced_fields`,
-/// which is the cheapest way there is to stay inside the law.
+/// These routes are byte publishes with no head, so nothing here moves bytes
+/// today. The hole grows every time an output is minted at a new seam, and
+/// strong addressing already mints inside the same loop under the same
+/// `forced_fields`.
 ///
 /// Mutations, each red and each restored: delete the `forced` loop in
-/// `materialize_referenced` (the minted route carries nothing while every
-/// other route on the same build carries `draft`); delete
-/// `db.forced_fields = …` in `force_route_fields` (the same, from the other
-/// end, and the route half still passes, which is what makes the two lines
-/// separately required).
+/// `materialize_referenced` and the minted route carries nothing while every
+/// other route on the build carries `draft`; delete `db.forced_fields = ...`
+/// in `force_route_fields` and the same happens from the other end, while the
+/// route half still passes, so the two lines are separately required.
 #[test]
 fn an_output_minted_by_the_pull_sees_rung_zero() {
     let dir = site("rung0");
@@ -430,10 +380,10 @@ fn an_output_minted_by_the_pull_sees_rung_zero() {
     assert_eq!(
         minted.fields.get("draft"),
         Some(&grackle_core::filter::Value::Bool(true)),
-        "the profile forces `draft`, and a route minted by the pull is a route"
+        "the profile forces `draft` on every route, minted ones included"
     );
-    // The control: the forced value is the PROFILE's, not a default, the
-    // default build's minted route carries no `draft` at all.
+    // The control: the value comes from the profile, so the default build's
+    // minted route carries no `draft`.
     let (_, plain) = built(&site("rung0-plain"), None);
     assert_eq!(
         plain
@@ -446,37 +396,30 @@ fn an_output_minted_by_the_pull_sees_rung_zero() {
     );
 }
 
-/// **Invalidation is a traversal of this graph**,
-/// and this is the consistency guard that says so with bytes rather than with
-/// prose.
+/// Invalidation is a traversal of this graph, so every output whose bytes move
+/// after an edit must lie inside `fanout(that input)`. `serve` rebuilds the
+/// world today, so there is no live key set to compare against, and the test
+/// compares the fanout against a rebuild instead. An output that moves and is
+/// outside the set is a missing edge, which an incremental rebuild would ship
+/// as a stale page.
 ///
-/// design typed invalidation keys are a design, not machinery: `serve`
-/// rebuilds the world today, so there is no live key set to compare a fanout
-/// against. What CAN be compared is the fanout against reality, edit one
-/// input, rebuild, and every output whose bytes moved must be inside
-/// `fanout(that input)`. A missing edge is exactly an output that moves and is
-/// not in the set, which is the failure an incremental rebuild would ship as a
-/// stale page.
-///
-/// The fanout is asserted non-trivial first, because a guard whose subset test
-/// passes by being everything is not a guard.
+/// The fanout is asserted non-trivial first, because a subset test that passes
+/// by covering everything checks nothing.
 ///
 /// Mutations, each red and each restored:
 ///
-/// - drop the `if let Some(k) = &r.row` term in `load::join_arrangement` ->
-///   `/a/` leaves the fanout while its own bytes move: the stale page, caught;
-/// - drop the `for rk in &r.route_members` term -> `/search.bin` leaves, and it
-///   is the output that proves the term, because a search index is BINARY: it
-///   cites nothing, so the citation half of the closure cannot cover for the
-///   arrangement half the way it does for a listing.
+/// - drop the `if let Some(k) = &r.row` term in `load::join_arrangement` and
+///   `/a/` leaves the fanout while its own bytes move;
+/// - drop the `for rk in &r.route_members` term and `/search.bin` leaves. A
+///   search index is binary and cites nothing, so the citation half of the
+///   closure cannot cover for the arrangement half as it does for a listing.
 ///
-/// And one mutation that is NOT red, measured rather than predicted: dropping
-/// `ins.extend(r.members…)` leaves this test green, because a listing LINKS
-/// what it arranges, so `join_citations` re-derives the same edge from the
-/// finished bytes. Arrangement and citation genuinely overlap wherever an
-/// arrangement is rendered as links, which is why `viewed_by` and
-/// `linked_from` are still two fields (they answer different questions) and
-/// why `inputs` may hold one edge from two sources without double-counting.
+/// Dropping `ins.extend(r.members...)` leaves this test green (measured),
+/// because a listing links what it arranges, so `join_citations` re-derives
+/// the same edge from the finished bytes. Arrangement and citation overlap
+/// wherever an arrangement renders as links, which is why `viewed_by` and
+/// `linked_from` are still two fields and why `inputs` may hold one edge from
+/// two sources without double-counting.
 #[test]
 fn a_changed_inputs_bytes_move_only_inside_its_fanout() {
     let dir = site("fanout");
@@ -496,7 +439,6 @@ fn a_changed_inputs_bytes_move_only_inside_its_fanout() {
         "and not everything: {fan:?}"
     );
 
-    // Now move that input and rebuild the world.
     std::fs::write(
         dir.join("a.md"),
         b"---\ntitle: Ay, revised\n---\nProse, and a picture: ![kite](/pics/kite.png)\n",
@@ -513,7 +455,7 @@ fn a_changed_inputs_bytes_move_only_inside_its_fanout() {
     for u in &moved {
         assert!(
             fan.contains(u),
-            "{u} moved but is not in the fanout {fan:?} — a missing edge"
+            "{u} moved but is not in the fanout {fan:?}: a missing edge"
         );
     }
     let _ = std::fs::remove_dir_all(&dir);

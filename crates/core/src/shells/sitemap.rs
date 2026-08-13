@@ -27,12 +27,10 @@ pub fn xml(entries: &[(String, Option<String>)]) -> String {
 
 /// Emit every `shell = "sitemap"` fold into `out_map`.
 ///
-/// The fold counted its matches at load; here we read them back. `lastmod`
-/// is emitted only for dated rows, from the content date. jekyll-sitemap also
-/// stamps static files with their file *mtime*, but that is checkout-time
-/// noise (every clone differs) and works against the indexing goal this whole
-/// project exists for, so it is deliberately dropped, the URL *set* is
-/// unaffected.
+/// The fold counted its matches at load; this reads them back. `lastmod` is
+/// emitted only for dated rows, from the content date. jekyll-sitemap also
+/// stamps static files with their file mtime, which is checkout-time noise
+/// (every clone differs), so that is dropped. The URL set is unaffected.
 pub(crate) fn emit(
     cfg: &Config,
     db: &SiteDb,
@@ -56,9 +54,9 @@ pub(crate) fn emit(
             .filter_map(|k| db.routes.get(k))
             .map(|r| {
                 let loc = site.absolute(&r.url);
-                // `lastmod` follows the date, not the table: a dated tree row
-                // gets one too. Same `modified` source the feed's `<updated>`
-                // reads, so the two agree by construction.
+                // `lastmod` follows the date rather than the table, so a
+                // dated tree row gets one too. Same `modified` source the
+                // feed's `<updated>` reads, so the two agree by construction.
                 let lastmod = db
                     .row_by_url(&r.url)
                     .and_then(super::modified::of)

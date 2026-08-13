@@ -17,7 +17,7 @@ pub struct Route {
     pub strong_url: Option<String>,
     /// Whether the source row carried front matter. False for view routes.
     pub front_mattered: bool,
-    /// Source row's collection; absent on view routes.
+    /// Source row's collection. Absent on view routes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection: Option<String>,
     /// Row this route renders, if any (views have none).

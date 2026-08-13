@@ -1,14 +1,11 @@
 //! A view: which rows, in what order, how many.
 //!
-//! The three things every selection in this engine wanted and each caller
-//! spelled out for itself — narrow, sort, truncate. Naming them together is
-//! most of the point; a view is a value you can build, pass around and
-//! resolve, rather than a shape three functions happen to share.
+//! Narrow, sort, truncate. Naming them together makes a view a value a caller
+//! can build, pass around and resolve, rather than a shape three functions
+//! happen to share.
 //!
-//! What is NOT here: where the rows came from, what the resolved positions
-//! then become, and how a view partitions into groups. The first two are the
-//! caller's, and grouping is still entangled with route templates on the
-//! caller's side.
+//! Where the rows came from and what the resolved keys become are the
+//! caller's. So is grouping, still entangled with route templates there.
 
 use crate::filter::Filter;
 
@@ -16,7 +13,7 @@ use crate::filter::Filter;
 #[derive(Debug, Clone)]
 pub struct Order {
     pub column: String,
-    /// Reverse the values. Nulls stay last either way — see `Value::order`.
+    /// Reverse the values. Nulls stay last either way (see `Value::order`).
     pub desc: bool,
 }
 
@@ -130,9 +127,8 @@ mod tests {
         assert_eq!(names(&table(), &v), vec!["b", "c", "d", "a"]);
     }
 
-    /// The rule that is not `Ordering::reverse`: descending reverses the
-    /// values and leaves nulls at the end. Newest first still means the
-    /// undated last, not the undated first.
+    /// Descending reverses the values and leaves nulls at the end, so newest
+    /// first still puts the undated last.
     #[test]
     fn a_null_column_sorts_last_descending_too() {
         let v = View::all().order(vec![Order::desc("rank")]);

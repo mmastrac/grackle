@@ -1,17 +1,12 @@
-//! The join fields.
+//! The join fields: `output` and `viewed_by` on an input row, `inputs` on an
+//! output. Each test asks what a column says for a given row shape and when
+//! the column is built, because a column read before it is built selects
+//! nothing.
 //!
-//! Two databases, joined on three explicit fields: `output` and `viewed_by` on
-//! an input row, `inputs` on an output. The tests below are organised around
-//! the two questions the ledger asks of a new column, *what does it say for
-//! every shape of row the phase created*, and *where is it built*, because
-//! the second is what decides whether the first is ever true when someone
-//! reads it.
-//!
-//! Built sites where the claim needs bytes (the citation closure, the pull
-//! model's on-demand row), loaded sites everywhere else. `render_site` takes
+//! These build a site where the claim needs bytes (the citation closure, the
+//! pull model's on-demand row) and load one elsewhere. `render_site` takes
 //! `&mut SiteDb`, so a test can ask the database what the render pass wrote
-//! into it, which is the only way to see a fact that is decided after every
-//! filter has run.
+//! into it.
 
 use grackle_core::filter::{Filter, Row as _, Value};
 use grackle_core::model::SiteDb;
@@ -20,7 +15,7 @@ use std::path::PathBuf;
 mod support;
 use support::{built, load};
 
-/// A 2×3 PNG, real bytes, so an image row is an image row.
+/// A 2x3 PNG, so an image row carries real image bytes.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
@@ -33,7 +28,7 @@ fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-join", who, files)
 }
 
-/// A row by source path, identity, so a row with no URL is reachable.
+/// A row by source path, so a row with no URL is still reachable.
 fn row<'a>(db: &'a SiteDb, rel: &str) -> &'a grackle_core::model::Row {
     db.rows
         .get(&grackle_core::model::Key::new(rel))
@@ -119,9 +114,8 @@ content = "landing.md"
 title = "Things"
 "#;
 
-/// The shapes site, per test: two tests read it and each removes its tree at
-/// both ends, which is a race when they share one directory and run in
-/// parallel (the same fixture-race note applies one file over).
+/// A per-test copy of the shapes site. Two tests read it and each removes its
+/// tree, which races when they share one directory.
 fn shapes_site(who: &str) -> PathBuf {
     site(
         who,
@@ -134,15 +128,14 @@ fn shapes_site(who: &str) -> PathBuf {
                 "landing.md",
                 b"---\ntitle: Things\n---\nThe landing's own words.\n\n{% view things %}\n",
             ),
-            // A page that cites one image and not the other.
+            // A page that cites one of the two images.
             (
                 "gallery.md",
                 b"---\ntitle: Gallery\n---\n![kite](/pics/kite.png)\n\nSee [elsewhere](https://example.org/away).\n",
             ),
             ("pics/kite.png", PNG),
             ("pics/unseen.png", PNG),
-            // Identity from a sidecar: a governed row whose bytes are never
-            // parsed.
+            // Identity from a sidecar: a row whose bytes are never parsed.
             ("assets/badge.png", PNG),
             (
                 "assets/badge.png.toml",
@@ -152,33 +145,28 @@ fn shapes_site(who: &str) -> PathBuf {
     )
 }
 
-/// **The five row shapes the phase created or sharpened, each asked `output`.**
+/// `output` on every row shape, in one site because the answers are only
+/// interesting beside each other: a row with no identity, a row with identity
+/// and no parsed content, a row whose URL belongs to something else, and a row
+/// whose URL exists while its route does not.
 ///
-/// One site, because the answers are only interesting beside each other: the
-/// column has to be right for a row with no identity, a row with identity and
-/// no parsed content, a row whose URL belongs to something else, and a row
-/// whose URL exists but whose route does not. Four different reasons, one
-/// question.
+/// The on-demand row needs the render pass: `output` is `None` throughout the
+/// load and `Some` after `materialize_referenced`, for the cited image alone.
+/// The uncited twin stays `None`.
 ///
-/// The **on-demand** row is the one that needs the render pass, and it is the
-/// pull model stated as a test: `output` is `None` for the whole of the load,
-/// and `Some` after `materialize_referenced`, but only for the image
-/// something cited. The uncited twin stays `None` forever, which is
-/// "the pull model is the garbage collector" from the join's side.
-///
-/// Mutations, each red: delete `join_outputs`' call after route minting (every
-/// row lands nowhere); delete the `row.output` assignment in
-/// `materialize_referenced` (the cited image never lands, while the site still
-/// publishes it, the half a build's file list cannot see); make `output.url`
-/// answer `Str("")` instead of Null (the claimed row reads as landing at the
-/// empty URL, and `lands` and `output_url` stop agreeing).
+/// Mutations, each red: delete `join_outputs`' call after route minting and
+/// every row lands nowhere; delete the `row.output` assignment in
+/// `materialize_referenced` and the cited image never lands while the site
+/// still publishes it; make `output.url` answer `Str("")` instead of `Null`
+/// and the claimed row reads as landing at the empty URL, so `lands` and
+/// `output_url` stop agreeing.
 #[test]
 fn every_row_shape_answers_output() {
     let dir = shapes_site("shapes");
     let db = load(&dir);
 
-    // 1. Degenerate: no identity, and it lands all the same. Identity is not
-    //  what mints a URL, the rule is.
+    // 1. Degenerate: no identity, and it lands all the same. The rule mints
+    //  the URL.
     let degenerate = row(&db, "notes/plain-note.md");
     assert!(!degenerate.front_mattered, "no block, so no identity");
     assert!(lands(degenerate));
@@ -192,21 +180,20 @@ fn every_row_shape_answers_output() {
     assert!(badge.front_mattered && badge.sidecar && !badge.rendered);
     assert_eq!(output_url(badge).as_deref(), Some("/assets/badge.png"));
 
-    // 3. Claimed: the landing owns the URL, so the row lands nowhere. The
-    //  structural exclusion, as a fact anything can read.
+    // 3. Claimed: the landing owns the URL, so the row lands nowhere.
     let landing = row(&db, "landing.md");
     assert!(landing.claimed);
     assert!(!lands(landing), "a claimed row has no output of its own");
     assert_eq!(output_url(landing), None, "and no address to report");
 
-    // 4. On-demand, unreferenced, at load, BOTH images. The URL is computed
-    //  (that is what lets a citation resolve), the output is not.
+    // 4. On-demand and unreferenced at load, for both images. The URL is
+    //  computed so a citation can resolve it; the output is not.
     let kite = row(&db, "pics/kite.png");
     assert_eq!(kite.url, "/pics/kite.png", "the URL is computed at load");
-    assert!(!lands(kite), "…and nothing has referenced it yet");
+    assert!(!lands(kite), "nothing has referenced it yet");
     assert!(!lands(row(&db, "pics/unseen.png")));
 
-    // 5. …and after the render pass, exactly the cited one.
+    // 5. After the render pass, the cited one alone.
     let (out, db) = built(&dir);
     assert!(
         out.contains_key("/pics/kite.png"),
@@ -221,16 +208,14 @@ fn every_row_shape_answers_output() {
     assert_eq!(output_url(kite).as_deref(), Some("/pics/kite.png"));
     assert!(
         !lands(row(&db, "pics/unseen.png")),
-        "and the uncited twin still lands nowhere — the pull model, from the \
-         join's side"
+        "the uncited twin still lands nowhere"
     );
 
-    // **The two dashes that have a name say it.** `explain` prints `url` two
-    // lines above `output`, and for a claimed row those are the landing's URL
-    // and no output at all, which reads as a contradiction to anyone who does
-    // not already know the rule. Mutations: hardcode either reason (the other row
-    // fails), or drop both (the claimed row and the unreferenced image become
-    // indistinguishable from a row no rule routed).
+    // `explain` prints `url` two lines above `output`, and for a claimed row
+    // those are the landing's URL and no output, which reads as a
+    // contradiction without the reason beside it. Mutations: hardcode either
+    // reason and the other row fails; drop both and the claimed row and the
+    // unreferenced image read like a row no rule routed.
     assert!(
         grackle_core::debug::row_facts(row(&db, "landing.md"))
             .contains("output      - (claimed — the landing at that URL owns it)"),
@@ -245,23 +230,21 @@ fn every_row_shape_answers_output() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **`!output` selects exactly the rows a landing claimed**.
+/// `!output` selects the rows a landing claimed.
 ///
-/// Both claim shapes in one site, because they are settled at different times
-/// and only one of them needs correcting: a LITERAL claim withholds the route
-/// before it is ever minted, while a TEMPLATED one mints routes and retracts
-/// them once the group keys exist. A `join_outputs` called only at minting
-/// gets the literal case right and the templated case wrong, which is the
-/// second mutation below.
+/// Both claim shapes sit in one site because they settle at different times: a
+/// literal claim withholds the route before it is minted, while a templated
+/// one mints routes and retracts them once the group keys exist. A
+/// `join_outputs` called only at minting gets the literal case right and the
+/// templated case wrong.
 ///
-/// The site deliberately has no on-demand rows, so `!output` is the claimed
-/// set exactly rather than approximately, the other way a row lands nowhere
-/// is the pull model, and mixing the two would make the assertion vacuous.
+/// The site has no on-demand rows, so `!output` is the claimed set exactly.
+/// The pull model is the other way a row lands nowhere, and mixing the two
+/// would make the assertion vacuous.
 ///
-/// Mutations, each red: delete either `join_outputs` call (the first empties
+/// Mutations, each red: delete either `join_outputs` call. The first empties
 /// the selection's complement, the second leaves `beta/index.md` reporting the
-/// route it lost); the control is `every_other_row_lands`, which is what says
-/// this is a filter and not a constant.
+/// route it lost.
 #[test]
 fn not_output_is_the_landings_exclusion() {
     let dir = site(
@@ -369,20 +352,18 @@ title = "Landed"
     assert_eq!(
         selected,
         ["alpha/index.md", "beta/index.md", "everything.md"],
-        "the claimed rows and nothing else — two settled by the templated \
-         claim after the routes existed, one by the literal claim before"
+        "the claimed rows alone: two settled by the templated claim after the \
+         routes existed, one by the literal claim before"
     );
-    // The claim is the reason, not an accident of the query.
     for rel in &selected {
         assert!(row(&db, rel).claimed, "{rel} is claimed");
     }
 
-    // **A view reads it, and that is what dates the field.** `build_views`
-    // runs before templated claim is settled, so `output` has to exist
-    // before it, a `where` evaluated against an unbuilt column selects
-    // nothing and says nothing, which is the silent-empty knife this ledger
-    // keeps taking away. Mutation: delete `join_outputs`' call after route
-    // minting and this listing is empty while the site still builds.
+    // `build_views` runs before the templated claim settles, so `output` has
+    // to exist before it: a `where` evaluated against an unbuilt column
+    // selects nothing and reports nothing. Mutation: delete `join_outputs`'
+    // call after route minting and this listing is empty while the site still
+    // builds.
     let landed = keys(&route(&db, "/landed/").inputs);
     assert!(
         landed.contains(&"loose.md".to_string()),
@@ -393,7 +374,7 @@ title = "Landed"
         "and not the claimed ones"
     );
 
-    // The control: `!output` is a predicate, so something has to fail it.
+    // The control: something has to fail the predicate.
     let lands = Filter::parse("output", &grackle_core::model::row_schema()).unwrap();
     let landing_rows: Vec<String> = db
         .rows
@@ -409,23 +390,19 @@ title = "Landed"
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **Arrangement is not citation**, which is the distinction the
-/// backlink scanner learned the hard way and this is the field that names it.
+/// `viewed_by` names arrangement. A citation stays in the link graph, so this
+/// is about which field answers.
 ///
-/// One row is carried by a listing; a second row merely links to it. `viewed_by`
-/// fires for the first and not the second, and the citation is still visible
-/// where citations live (the link graph), so the test is about which field
-/// answers rather than about whether anything did.
+/// One row is carried by a listing and a second links to it. `viewed_by` fires
+/// for the first alone. `inputs` is the same edge read backwards: the
+/// listing's `inputs` is its members, so a mutation that breaks one breaks
+/// both.
 ///
-/// `inputs` is the same edge read backwards, and asserted here for that reason:
-/// the listing's `inputs` is exactly its members, so the two fields are one
-/// relation and a mutation that breaks one breaks both.
-///
-/// Mutations, each red: delete the `join_arrangement` call (`viewed_by` and
-/// `inputs` both empty); fill `viewed_by` from `route_members` instead of
-/// `members` (the listing stops naming the row it lists); push the citing
-/// page's route into `viewed_by` (the arrangement/citation split collapses,
-/// and the second assertion is the only one that sees it).
+/// Mutations, each red: delete the `join_arrangement` call and `viewed_by` and
+/// `inputs` both empty; fill `viewed_by` from `route_members` instead of
+/// `members` and the listing stops naming the row it lists; push the citing
+/// page's route into `viewed_by` and the arrangement split collapses, which
+/// only the second assertion sees.
 #[test]
 fn viewed_by_is_arrangement_and_not_citation() {
     let dir = site(
@@ -491,12 +468,12 @@ title = "Blog"
     assert_eq!(
         keys(&listed.viewed_by),
         ["/blog/"],
-        "the listing that carries it as a member — and ONLY that: the page \
-         citing it is `linked_from`'s business, not this field's"
+        "the listing carrying it as a member, and only that: the page citing \
+         it belongs to `linked_from`"
     );
     assert!(
         !keys(&listed.viewed_by).contains(&"/citing/".to_string()),
-        "a citation is not an arrangement"
+        "a citation belongs to `linked_from`"
     );
 
     // The same edge from the output side.
@@ -512,30 +489,26 @@ title = "Blog"
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// **`inputs` is the full row-level closure**, and its two halves are built at two different times for one reason:
-/// a citation is a fact about *content*.
+/// `inputs` is the row-level closure. Its two halves are built at different
+/// times because a citation is a fact about content.
 ///
-/// The gallery page's inputs are its own row (planning) plus the image it
-/// cites (render), and the image is on-demand, so this is also the edge that
-/// explains why it got published at all. Non-row dependencies are absent by
-/// construction rather than by a filter: a `.slots/` fill or a theme file is
-/// not a row, so "row-level closure" already excludes them and the typed
-/// invalidation keys keep them.
+/// The gallery page's inputs are its own row from planning plus the image it
+/// cites from render, and the image is on-demand, so that edge is why it got
+/// published. A `.slots/` fill or a theme file is not a row, so a row-level
+/// closure excludes them and the typed invalidation keys carry them.
 ///
-/// The scanner is the UNFENCED one (`cited_urls`, the one on-demand publishing
-/// reads) rather than the backlink graph's `cited_urls_cited`, and that is a
-/// decision rather than a guard: splice fence exists to keep a listing's
-/// arrangement out of "linked from", which is a presentation question, while
-/// an image a listing arranged is still an input to the bytes. Measured, the
-/// two agree on every shape this suite and the corpus can build, a splice
-/// cites its members (already inputs by membership) and thumbnail URLs (not
-/// rows), so the choice is recorded here rather than pinned by a mutation
-/// that no fixture can make red.
+/// The scanner here is the unfenced `cited_urls`, the one on-demand publishing
+/// reads, rather than the backlink graph's `cited_urls_cited`. The splice
+/// fence keeps a listing's arrangement out of "linked from", a presentation
+/// question, while an image a listing arranged is still an input to the bytes.
+/// The two agree on every shape this suite and the corpus can build (a splice
+/// cites its members, already inputs by membership, and thumbnail URLs, which
+/// are not rows), so no fixture can make the choice red.
 ///
-/// Mutations, each red: delete the `join_citations` call (the image leaves the
-/// gallery's inputs while the site still publishes it); resolve a cited URL to
-/// a key whether or not `by_url` knows it (the external link becomes an edge,
-/// which the exact-equality assertion below is the control for).
+/// Mutations, each red: delete the `join_citations` call and the image leaves
+/// the gallery's inputs while the site still publishes it; resolve a cited URL
+/// to a key whether or not `by_url` knows it and the external link becomes an
+/// edge, which the exact-equality assertion below catches.
 #[test]
 fn inputs_closes_over_citations() {
     let dir = shapes_site("closure");
@@ -548,11 +521,11 @@ fn inputs_closes_over_citations() {
     );
     assert!(
         !keys(&route(&db, "/gallery/").inputs).contains(&"pics/unseen.png".to_string()),
-        "an image nothing cites feeds nothing"
+        "an image nothing cites is not an input"
     );
 
-    // The landing: its members, plus the row it claims as its body, the one
-    // input a listing has that its member list does not name.
+    // The landing's inputs are its members plus the row it claims as its body,
+    // the one input its member list does not name.
     let things = keys(&route(&db, "/things/").inputs);
     assert!(
         things.contains(&"landing.md".to_string()),
@@ -568,24 +541,21 @@ fn inputs_closes_over_citations() {
 
 // ---------------------------------------------------------------------------
 
-/// **An axis row's output is the CANONICAL member's URL, and the rest are
-/// `alternates`**.
+/// An axis row's output is the canonical member's URL, and the rest are
+/// `alternates`.
 ///
-/// The axis fixture's shape, minimised: one row published under two themes and
-/// one row published at two serializations. Each row has exactly one output
-/// and one alternate, and the alternate is what the head already emits as
-/// `rel="alternate"`, the same set, now a column rather than a scan.
+/// The axis fixture minimised: one row published under two themes and one row
+/// published at two serializations. Each row has one output and one alternate,
+/// and the alternate is what the head emits as `rel="alternate"`.
 ///
-/// The pivot describes lands here too: `alternates` is a list of output
-/// URLs, and `output.url` is the address, so a relation reading
-/// `candidate.output.url` gets the canonical form without knowing an axis
-/// exists.
+/// `alternates` holds output URLs and `output.url` is the address, so a
+/// relation reading `candidate.output.url` gets the canonical form without
+/// knowing an axis exists.
 ///
-/// Mutations, each red: make `join_outputs`' canonical test `true` (the last
-/// route minted wins and `alternates` empties, which is exactly the arbitrary
-/// pick the closed bug was); make it `false` (no row has an output at all);
-/// drop the `alternates.sort()` (the order becomes the axis product's, which
-/// is not the order anything else in the database reports).
+/// Mutations, each red: make `join_outputs`' canonical test `true` and the
+/// last route minted wins while `alternates` empties; make it `false` and no
+/// row has an output; drop the `alternates.sort()` and the order becomes the
+/// axis product's, which nothing else in the database reports.
 #[test]
 fn an_axis_rows_output_is_canonical_and_the_rest_are_alternates() {
     let dir = site(
@@ -657,23 +627,22 @@ field = "shell"
     assert_eq!(
         keys(&look.alternates),
         ["/loud/look/"],
-        "the other form — what the head emits as rel=alternate"
+        "the other form, which the head emits as rel=alternate"
     );
-    // The canonical is `Row.url` too; the join says it rather than assuming it.
+    // The canonical URL is `Row.url` too.
     assert_eq!(output_url(look).as_deref(), Some(look.url.as_str()));
 
     let tiers = row(&db, "tiers.md");
     assert_eq!(output_url(tiers).as_deref(), Some("/tiers/html.html"));
     assert_eq!(keys(&tiers.alternates), ["/tiers/light_html.html"]);
 
-    // A row published once has an output and no alternates, the control that
-    // says `alternates` is about the axis and not about routing.
+    // The control: a row published once has an output and no alternates, so
+    // `alternates` tracks the axis rather than routing.
     let plain = row(&db, "plain.md");
     assert_eq!(output_url(plain).as_deref(), Some("/plain/"));
     assert!(plain.alternates.is_empty());
 
-    // The column is real vocabulary, not a debug field: a filter selects the
-    // rows that have other forms.
+    // A filter can select on the column, so it is query vocabulary.
     let multi = Filter::parse("alternates", &grackle_core::model::row_schema()).expect("parses");
     let mut with_forms: Vec<String> = db
         .rows

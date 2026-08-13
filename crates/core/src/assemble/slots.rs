@@ -1,29 +1,29 @@
-//! Tree-filled slots: `.slots/` directories fill named slots for every
-//! row beneath them. Filename = slot name = key; content = fill; resolution
-//! is nearest-wins up the source path, the same ascent as asset names
-//! and markers.
+//! Tree-filled slots: `.slots/` directories fill named slots for every row
+//! beneath them. Filename = slot name = key; content = fill; resolution is
+//! nearest-wins up the source path, the same ascent as asset names and
+//! markers.
 //!
 //! Extension picks the pipeline: `.md` renders through comrak into an `Html`
-//! part; `.html` is trusted markup with links resolved. The
-//! **block-arity rule** applies at load: a fill destined
-//! for a phrasing-only element (`<p>`, `<h2>`, …) must render to exactly one
-//! block, hard error otherwise, and unwraps to its inline content; flow
-//! elements (`<div>`, `<footer>`, …) take any number of blocks verbatim.
+//! part; `.html` is trusted markup with links resolved. The block-arity rule
+//! applies at load: a fill destined for a phrasing-only element (`<p>`,
+//! `<h2>`) must render to exactly one block, which unwraps to its inline
+//! content, and any other count is an error. Flow elements (`<div>`,
+//! `<footer>`) take any number of blocks verbatim.
 
 use anyhow::{bail, Context, Result};
 use grackle_source::store::{NotContent, THEMES};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// One fill, RAW: rendering happens per consuming page
+/// One fill, unrendered: rendering happens per consuming page.
 #[derive(Debug)]
 pub struct Fill {
     /// The authored source, unrendered.
     pub raw: String,
     /// "md" renders through comrak (links resolved); "html" is verbatim.
     pub ext: String,
-    /// The directory whose `.slots/` owns this fill, relative source
-    /// links in the fill resolve from here.
+    /// The directory whose `.slots/` owns this fill. Relative source links in
+    /// the fill resolve from here.
     pub owner: PathBuf,
     /// Source path, for error messages.
     pub file: PathBuf,
@@ -73,23 +73,22 @@ pub struct SlotFills {
 
 impl SlotFills {
     /// Scan the tree for `.slots/` directories, pruning what the site's
-    /// `exclude` and the dot/underscore convention call not-content — the same
-    /// `NotContent` the content walk reads. Fills are content but live in
-    /// dot-directories, so the route walk never sees them.
+    /// `exclude` and the dot/underscore convention call not-content, through
+    /// the same `NotContent` the content walk reads. Fills are content held
+    /// in dot-directories, so the route walk never sees them.
     pub fn load(root: &Path, not: &NotContent) -> Result<SlotFills> {
         let mut fills = SlotFills::default();
         walk(root, root, not, &mut fills)?;
         Ok(fills)
     }
 
-    /// Resolve a slot for a row whose source lives in `dir`: nearest
+    /// Resolve a slot for a row whose source lives in `dir`: the nearest
     /// `.slots/<name>.*` ascending from `dir` to the root wins. Within a
-    /// directory, the pairing-axis member wins: `nav.fr.md` beside
-    /// `nav.md` is the same suffix convention rows use, needing no config,
-    /// the dotted stem simply IS the localized slot name. The base file is
-    /// the canonical member, so a page's chrome follows its language exactly
-    /// as its trail does, and a member with no localized fill inherits the
-    /// canonical one.
+    /// directory, the pairing-axis member wins: `nav.fr.md` beside `nav.md`
+    /// is the suffix convention rows use, and the dotted stem is the
+    /// localized slot name. The base file is the canonical member, so a
+    /// page's chrome follows its language the way its trail does, and a
+    /// member with no localized fill inherits the canonical one.
     pub fn resolve(&self, root: &Path, dir: &Path, slot: &str, lang: &str) -> Option<&Fill> {
         let localized = format!("{slot}.{lang}");
         let mut cur = dir;
@@ -128,7 +127,7 @@ impl SlotFills {
     }
 
     /// The fill for a phrasing-only element: exactly one block, unwrapped.
-    /// Zero or several blocks is the hard error the rule promises.
+    /// Zero or several blocks returns an error naming the file and the count.
     pub fn inline_or_err(fill: &RenderedFill) -> Result<&str> {
         fill.inline.as_deref().ok_or_else(|| {
             anyhow::anyhow!(
@@ -142,9 +141,9 @@ impl SlotFills {
 }
 
 /// The cluster override is `chrome.html` in any directory's `.slots/`,
-/// positional like every other fill. It is a fragment, not a fill, so the
+/// positional like every other fill. It is a fragment rather than a fill, so
 /// two spellings that would silently not apply are refused by name: a
-/// markdown flavor, and a locale suffix (the holes it places fill with
+/// markdown flavour, and a locale suffix (the holes it places fill with
 /// localized parts already).
 pub fn check_chrome_fills(fills: &SlotFills, _root: &Path) -> Result<()> {
     for (stem, file) in fills.iter() {
@@ -165,9 +164,9 @@ pub fn check_chrome_fills(fills: &SlotFills, _root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Fills nothing will ever read: stem not in any theme's
-/// identity slots. Warning not error, spare fills for uninstalled themes
-/// should not fail a build.
+/// Fills nothing will ever read: a stem no theme's identity slots name.
+/// These are warnings, since a spare fill for an uninstalled theme should not
+/// fail a build.
 pub fn unknown_stems(fills: &SlotFills, known: &[&str], locales: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     for (stem, file) in fills.iter() {
@@ -180,11 +179,9 @@ pub fn unknown_stems(fills: &SlotFills, known: &[&str], locales: &[&str]) -> Vec
         if known.contains(&slot) {
             continue;
         }
-        // Case variants are unknown stems BY CONSTRUCTION (batch review 2,
-        // finding 7): `resolve` compares stems byte for byte, so `Nav.md`
-        // fills nothing even on a filesystem that would call it `nav.md`.
-        // That makes it the one wrong spelling worth naming outright, the
-        // author is looking at a file the filesystem says is there.
+        // `resolve` compares stems byte for byte, so `Nav.md` fills nothing
+        // even on a filesystem that would call it `nav.md`. That makes a case
+        // variant the one wrong spelling worth naming outright.
         let lowered = slot.to_ascii_lowercase();
         let hint = known
             .iter()
@@ -235,9 +232,9 @@ fn walk(root: &Path, dir: &Path, not: &NotContent, fills: &mut SlotFills) -> Res
     Ok(())
 }
 
-/// "nav.html is verbatim markup, nav.md renders through comrak", the two
-/// files claiming one slot, ordered by filename so the message reads the same
-/// however `read_dir` happened to hand them over (the scan is unsorted).
+/// The two files claiming one slot, as "nav.html is verbatim markup, nav.md
+/// renders through comrak". Ordered by filename so the message reads the same
+/// however `read_dir` hands them over, since the scan is unsorted.
 fn conflict(a: &Path, b: &Path) -> String {
     let mut both = [a, b];
     both.sort();
@@ -250,8 +247,7 @@ fn conflict(a: &Path, b: &Path) -> String {
     )
 }
 
-/// What a fill's extension makes of it, the half of that says two files
-/// with one stem can never be the same statement.
+/// What a fill's extension makes of it, phrased for the collision message.
 fn pipeline(p: &Path) -> &'static str {
     match p.extension().and_then(|e| e.to_str()) {
         Some("md") => "renders through comrak",
@@ -279,15 +275,15 @@ fn load_dir(owner: &Path, slots_dir: &Path, fills: &mut SlotFills) -> Result<()>
         let text = std::fs::read_to_string(&p)
             .with_context(|| format!("reading slot fill {}", p.display()))?;
         let slot = fills.by_dir.entry(owner.to_path_buf()).or_default();
-        // Two files in one `.slots/` resolving to one key are unordered peers:
-        // `resolve` walks directory levels, and nearness ranks levels, not
-        // files at one level, so neither can win.
+        // Two files in one `.slots/` resolving to one key are unordered
+        // peers: `resolve` walks directory levels, and nearness ranks levels
+        // rather than files at one level, so neither can win.
         //
-        // The only reachable shape is two extensions, since a directory cannot
-        // hold two files of one name, and the markers' "agreement is not a conflict"
-        // exemption cannot follow it here: `.md` renders and `.html` is
-        // trusted verbatim, so even byte-identical files are two
-        // different fills. There is no equality to test.
+        // The only reachable shape is two extensions, since a directory
+        // cannot hold two files of one name. The markers' exemption for
+        // agreeing duplicates does not carry over: `.md` renders and `.html`
+        // is trusted verbatim, so even byte-identical files are two different
+        // fills.
         if let Some(prev) = slot.get(&stem) {
             bail!(
                 "{} — two files in {} fill slot {stem:?}. Extension picks the \
@@ -426,9 +422,8 @@ mod tests {
         dir
     }
 
-    /// The guard. Delete the `bail!` in `load_dir` and this
-    /// loads silently, with the slot filled by whichever file `read_dir`
-    /// handed over last.
+    /// Delete the `bail!` in `load_dir` and this loads silently, with the
+    /// slot filled by whichever file `read_dir` handed over last.
     #[test]
     fn two_fills_of_one_stem_in_one_directory_is_an_error() {
         let dir = tree(
@@ -453,7 +448,8 @@ mod tests {
         );
     }
 
-    /// A locale suffix IS a different slot name; the base file is the default locale.
+    /// A locale suffix is a different slot name; the base file is the default
+    /// locale.
     #[test]
     fn a_locale_suffix_is_a_different_slot_not_a_collision() {
         let dir = tree(
@@ -476,9 +472,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The guard. Delete the body of `unknown_stems` and this
-    /// goes silent: `.slots/copyrite.md` is read, keyed, and never looked at
-    /// by anything, on every build, forever.
+    /// Delete the body of `unknown_stems` and this goes silent, leaving
+    /// `.slots/copyrite.md` read, keyed, and ignored on every build.
     #[test]
     fn a_fill_naming_no_slot_is_reported_with_the_knowns() {
         let dir = tree(
@@ -499,10 +494,9 @@ mod tests {
         assert!(w[0].contains("copyright, nav"), "{}", w[0]);
     }
 
-    /// Batch review 2, finding 7: a case variant is an unknown stem BY
-    /// CONSTRUCTION, `resolve` compares stems byte for byte, so `Nav.md`
-    /// fills nothing on every filesystem, including the ones that would call
-    /// it `nav.md`. That is the one dead name worth spelling out.
+    /// `resolve` compares stems byte for byte, so `Nav.md` fills nothing on
+    /// every filesystem, including the ones that would call it `nav.md`. That
+    /// is the one dead name worth spelling out.
     #[test]
     fn a_case_variant_of_a_known_slot_says_so() {
         let dir = tree("case-variant", &[(".slots/Nav.md", "[home](/)")]);
@@ -514,9 +508,8 @@ mod tests {
         assert!(w[0].contains("case counts"), "{}", w[0]);
     }
 
-    /// The control needs, and the shape the live corpus has: a localized
-    /// fill is `{slot}.{locale}`, so `nav.fr` is `nav` where `fr` is
-    /// declared, and only there. `nav.frr` is its own dead name.
+    /// A localized fill is `{slot}.{locale}`, so `nav.fr` is `nav` where `fr`
+    /// is declared, and only there. `nav.frr` is its own dead name.
     #[test]
     fn a_localized_fill_is_known_when_its_locale_is() {
         let dir = tree(
@@ -534,8 +527,8 @@ mod tests {
         assert!(w[0].contains("nav.frr.md"), "{}", w[0]);
     }
 
-    /// The law that stays: directory levels ARE ordered, so the same stem
-    /// deeper in the tree is nearest-wins, not a collision (table C).
+    /// Directory levels are ordered, so the same stem deeper in the tree wins
+    /// by nearness.
     #[test]
     fn the_same_stem_at_two_levels_is_still_nearest_wins() {
         let dir = tree(

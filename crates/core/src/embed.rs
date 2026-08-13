@@ -1,8 +1,8 @@
 //! Embeddings to related posts.
 //!
-//! Each post embeds as the site's embedding field — the `[schema.fields]`
-//! entry whose expression is `embed(…)` — evaluated over the row with
-//! `content` bound to the raw body. Vectors cache by content hash;
+//! Each post embeds as the site's embedding field: the `[schema.fields]` entry
+//! whose expression is `embed(...)`, evaluated over the row with `content`
+//! bound to the raw body. Vectors cache by content hash, and
 //! stale-while-revalidate keeps serving until the background pass re-embeds.
 //! Similarity is brute-force cosine.
 //!
@@ -19,10 +19,9 @@ const DIM: usize = 384;
 
 pub type Vector = Vec<f32>;
 
-/// How `grackle query similar` ranks: a candidate limit and the same optional
-/// recency shaping the old `[related]` block carried. Not config any more,
-/// the one caller (the CLI) builds it, but kept as a struct so the diagnostic
-/// can still show a year-penalised order if asked.
+/// How `grackle query similar` ranks: a candidate limit and optional recency
+/// shaping. The CLI is the only caller and builds this directly rather than
+/// reading it from config.
 #[derive(Debug, Clone, Copy)]
 pub struct RankPolicy {
     pub limit: usize,
@@ -62,9 +61,10 @@ pub struct Pending {
 }
 
 /// Cache-only load: every post's best-available vector. `vectors[i]` is the
-/// fresh embedding when the cache has one for the current text, else the
-/// stale one the index remembers, else None (new post, first sight). Never
-/// touches the model; `pending` lists what a background pass should embed.
+/// fresh embedding when the cache has one for the current text, else the stale
+/// one the index remembers, else `None` for a post seen for the first time.
+/// This never loads the model. `pending` lists what a background pass should
+/// embed.
 pub struct Loaded {
     /// Row keys parallel to `vectors` (body-held rows, load order).
     pub keys: Vec<crate::model::Key>,
@@ -97,7 +97,7 @@ pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
         let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
         let fresh = read_vec(&vec_path(cache_dir, &hash));
         if fresh.is_none() {
-            // Stale fallback: the vector this post's *previous* text produced.
+            // Stale fallback: the vector this post's earlier text produced.
             let stale = index
                 .get(&cache_key(p))
                 .and_then(|old| read_vec(&vec_path(cache_dir, old)));
@@ -118,9 +118,9 @@ pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     })
 }
 
-/// The blocking model pass: embed everything pending, write the vectors, and
-/// point the index at them. Callers choose *when*, `build` runs it before
-/// rendering (published output is always fresh); `serve` runs it on a
+/// The blocking model pass: embeds everything pending, writes the vectors, and
+/// points the index at them. Callers choose when. `build` runs it before
+/// rendering, so published output is always fresh. `serve` runs it on a
 /// background thread and re-renders on completion.
 pub fn embed_pending(cache_dir: &Path, pending: &[Pending]) -> Result<()> {
     if pending.is_empty() {
@@ -142,8 +142,8 @@ pub fn embed_pending(cache_dir: &Path, pending: &[Pending]) -> Result<()> {
     Ok(())
 }
 
-/// Load, embed whatever is pending (blocking), and reload, the "fresh now"
-/// path: AOT builds and CLI queries.
+/// Loads, embeds whatever is pending (blocking), and reloads. For callers that
+/// need current vectors in hand: AOT builds and CLI queries.
 pub fn fresh(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     let l = load(db, cfg, cache_dir)?;
     if l.pending.is_empty() {
@@ -153,8 +153,8 @@ pub fn fresh(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     load(db, cfg, cache_dir)
 }
 
-/// Related-posts table: post index -> top-N (index, adjusted score), best
-/// first, under the config's policy.
+/// Related-posts table: row key to top-N (key, adjusted score), best first,
+/// under the given policy.
 pub struct Related {
     pub by_post: HashMap<crate::model::Key, Vec<(crate::model::Key, f32)>>,
 }
@@ -171,17 +171,18 @@ pub fn rank(
     let mut by_post = HashMap::new();
     for (i, vi) in vectors.iter().enumerate() {
         let Some(vi) = vi else { continue };
-        // A post never matches itself, its own vector is cosine 1.0 and
-        // would top every list if this filter regressed (pinned by test).
+        // A post must not match itself: its own vector is cosine 1.0 and would
+        // top every list.
         let mut scored: Vec<(usize, f32)> = vectors
             .iter()
             .enumerate()
             .filter(|(j, vj)| *j != i && vj.is_some())
-            // similarity does not cross an axis. Twins of this row
-            // (translation, other file-axis form) share a non-empty `logical`
-            // and nearly identical text, they would otherwise top the list.
-            // Route-only axes (theme, …) are the same row, already excluded by
-            // `j != i`. Empty logical means no pairing (fixture / monolingual).
+            // Similarity does not cross an axis. Twins of this row (a
+            // translation, another file-axis form) share a non-empty `logical`
+            // and nearly identical text, so they would otherwise top the list.
+            // Route-only axes such as theme are the same row, which `j != i`
+            // already excludes. An empty `logical` means no pairing (a fixture
+            // or a monolingual site).
             .filter(|(j, _)| match (row(i), row(*j)) {
                 (Some(a), Some(b)) => {
                     a.logical.is_empty() || b.logical.is_empty() || a.logical != b.logical
@@ -292,8 +293,7 @@ mod tests {
     fn post(title: &str, year: i32, v: Option<Vec<f32>>) -> (Row, Option<Vector>) {
         let mut p = Row {
             title: Some(title.into()),
-            // Distinct, because a row's key is its path and these rows have
-            // to be tellable apart once ranking names them.
+            // A row's key is its path, so each row needs a distinct one.
             rel: std::path::PathBuf::from(format!("{title}.md")),
             ..Row::default()
         };
@@ -348,8 +348,8 @@ mod tests {
 
     #[test]
     fn year_penalty_reorders_and_min_score_drops() {
-        // Anchor (2020) vs near-identical 2004 post and slightly-less-similar
-        // 2019 post: raw cosine prefers 2004; the penalty flips it, and
+        // Anchor (2020) against a near-identical 2004 post and a slightly less
+        // similar 2019 post. Raw cosine prefers 2004, the penalty flips it, and
         // min_score can drop the old one entirely.
         let a = vec![1.0, 0.0];
         let near = vec![0.999, 0.045]; // ~0.999 cosine, year 2004
@@ -403,8 +403,8 @@ mod tests {
 
     #[test]
     fn a_post_never_matches_itself() {
-        // Identical vectors: self would be the perfect match (cosine 1.0)
-        // if the exclusion ever regressed.
+        // Identical vectors, so without the exclusion self ranks first at
+        // cosine 1.0.
         let v = vec![1.0, 0.0];
         let (p0, v0) = post("a", 2020, Some(v.clone()));
         let (p1, v1) = post("b", 2020, Some(v));
@@ -413,17 +413,13 @@ mod tests {
         for (i, list) in &r.by_post {
             assert!(list.iter().all(|(j, _)| j != i), "post {i} matched itself");
         }
-        assert_eq!(
-            r.by_post[&key("a")][0].0,
-            key("b"),
-            "the twin ranks; the self does not"
-        );
+        assert_eq!(r.by_post[&key("a")][0].0, key("b"), "the twin ranks first");
     }
 
     #[test]
     fn axis_twins_do_not_rank_each_other() {
-        // Same logical identity, identical vectors: the translation would be
-        // cosine 1.0 if the axis gate ever regressed.
+        // Same logical identity and identical vectors, so without the axis
+        // gate the translation ranks first at cosine 1.0.
         let v = vec![1.0, 0.0];
         let (mut en, v0) = post("a", 2020, Some(v.clone()));
         en.logical = "a".into();
@@ -460,8 +456,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        // A post whose OLD text was embedded and indexed. The body lives on
-        // disk, no row holds one, so the fixture writes a real file.
+        // A post whose earlier text was embedded and indexed. The body lives on
+        // disk rather than in the row, so the fixture writes a real file.
         let src = dir.join("a.md");
         std::fs::write(&src, "---\ntitle: x\n---\nbody").unwrap();
         let mut p = Row {
@@ -479,7 +475,7 @@ mod tests {
         write_vec(&vec_path(&dir, &old_hash), &v).unwrap();
         write_index(&dir, &HashMap::from([(cache_key(&p), old_hash)])).unwrap();
 
-        // …then edited: load serves the stale vector and queues a re-embed.
+        // Then edited: load serves the stale vector and queues a re-embed.
         p.title = Some("new title".into());
         let db = mkdb(vec![p]);
         let loaded = load(&db, &embed_cfg(), &dir).unwrap();

@@ -1,15 +1,14 @@
-//! `front_mattered`, and what it does and does not agree with.
+//! `front_mattered`, and what agrees with it.
 //!
-//! A whole site rendered once, so it belongs with the fixtures by `fixtures.rs`'s
-//! own line ("if the subject is *a site*, it belongs here"). It is not a fixture
-//! because what it asserts is a *set membership* — which URLs an all-outputs
-//! fold selected — and a fixture would express that as several kilobytes of blessed
-//! HTML in which the one interesting line is a `<loc>`.
+//! This asserts a set membership, which URLs an all-outputs fold selected, so
+//! it lives here rather than among the fixtures: a fixture would express that
+//! as kilobytes of expected HTML in which the one interesting line is a
+//! `<loc>`.
 //!
-//! The loader is the subject. `front_mattered` is a bit written in two places
-//! (the posts loader from the raw file, the tree loader from the walk's peek)
-//! and read in a third (the route pool), and a unit test on `Route::field`
-//! would pass against a loader that never set it.
+//! The loader is the subject. Two places write `front_mattered` (the posts
+//! loader from the raw file, the tree loader from the walk's peek) and a third
+//! reads it (the route pool), so a unit test on `Route::field` would pass
+//! against a loader that never set it.
 
 use std::path::PathBuf;
 
@@ -18,15 +17,13 @@ use support::sitemap_urls as urls;
 
 /// One corpus, holding every shape the fact has an opinion about:
 ///
-/// - a post WITH a front-matter block — the ordinary document;
-/// - a post WITHOUT one — parsed all the same, because the posts scope hands
-///   it a date and a route, and grack.com really has one of these;
-/// - a page with a block — a tree row the front-matter rule routed prettily;
-/// - an `.html` with no block, and a `.txt` — bytes copied verbatim.
+/// - a post with a front-matter block, the ordinary document;
+/// - a post without one, parsed all the same, because the posts scope hands it
+///   a date and a route;
+/// - a page with a block, a tree row the front-matter rule routed;
+/// - an `.html` with no block, and a `.txt`: bytes copied verbatim.
 ///
-/// The probes are the sitemap's shape — a fold shell with no `from`, so it
-/// reads every output — which is the shape the corpus filters this
-/// item migrates are written in.
+/// The probes are a fold shell with no `from`, so each reads every output.
 fn site(who: &str) -> PathBuf {
     let files = [
         (
@@ -52,12 +49,10 @@ fn site(who: &str) -> PathBuf {
     support::site("io-facts", who, &files)
 }
 
-/// The fact itself, on both sides of the line the item was written to expose.
-///
 /// Mutation: change the posts loader's `front_mattered: raw.front_mattered` to
-/// `true` (the value `rendered` takes there) and the second assertion fails —
-/// `/blog/2020/01/02/bare/` joins the identity set. Change the tree loader's to
-/// `false` and `/about/` leaves it. Each restored.
+/// `true` (the value `rendered` takes there) and `/blog/2020/01/02/bare/` joins
+/// the identity set. Change the tree loader's to `false` and `/about/` leaves
+/// it. Each restored.
 #[test]
 fn front_mattered_is_identity_not_parsing() {
     let dir = site("identity");

@@ -36,7 +36,7 @@ pub struct SiteDb {
     /// Logical identity -> file-axis twins.
     #[serde(skip)]
     pub by_logical: BTreeMap<String, Vec<Key>>,
-    /// Basename -> picture rows (extension fact; may collide).
+    /// Basename -> picture rows (extension fact, may collide).
     #[serde(skip)]
     pub by_name: BTreeMap<String, Vec<Key>>,
     pub routes: Table<Route>,
@@ -44,7 +44,7 @@ pub struct SiteDb {
     pub views: BTreeMap<String, ViewRows>,
     /// Directories marked with `.section`.
     pub sections: Vec<PathBuf>,
-    /// Directories carrying a `.style.scss`, outermost first then lexical —
+    /// Directories carrying a `.style.scss`, outermost first then lexical:
     /// the compile order of the scoped overlay blocks. Root ("") is the
     /// unscoped rung-1 sheet.
     pub style_dirs: Vec<PathBuf>,
@@ -113,8 +113,8 @@ impl SiteDb {
     /// `dated` names collections whose rows enter `(date, slug)` uniqueness and
     /// the secondary dated indexes.
     ///
-    /// `pictures` are rows the objects globs matched (extension fact) — drives
-    /// `by_name` even when the header read fails.
+    /// `pictures` are rows the objects globs matched (extension fact). It
+    /// drives `by_name` even when the header read fails.
     pub fn insert_rows(
         &mut self,
         mut rows: Vec<Row>,

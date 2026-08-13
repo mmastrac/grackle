@@ -1,4 +1,4 @@
-//! Registered script shells (`[shells.*] command = "…"`): the experimental
+//! Registered script shells (`[shells.*] command = "..."`): the experimental
 //! fold bench.
 
 use anyhow::{Context, Result};
@@ -14,12 +14,12 @@ use crate::render::{self, Site};
 
 /// Emit every view whose `shell` names a `[shells.*]` registration.
 ///
-/// A `[shells.name] command = "…"` entry plus `shell = "name"` on a view pipes
-/// the view's member rows as JSON into the command's stdin, and whatever bytes
-/// it prints land at the view's route verbatim, PDF, PostScript, whatever.
-/// The JSON schema is TEMP (stamped "grackle-shell/0"); it gets versioned the
-/// day anything beyond an experiment depends on it. A shell that earns keeping
-/// gets promoted to a built-in.
+/// A `[shells.name] command = "..."` entry plus `shell = "name"` on a view
+/// pipes the view's member rows as JSON into the command's stdin, and
+/// whatever bytes it prints land at the view's route verbatim: PDF,
+/// PostScript, anything. The JSON schema is provisional (stamped
+/// "grackle-shell/0") and gets versioned the day anything beyond an
+/// experiment depends on it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit(
     cfg: &Config,

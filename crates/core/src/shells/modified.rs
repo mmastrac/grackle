@@ -10,9 +10,9 @@ use grackle_db::filter::{Row as _, Value};
 
 use crate::model::{parse_date_str, Row};
 
-/// A row's last-modified date, or `None` if it carries no date. Git's
-/// commit date (last *edit*) beats the front-matter `date` (publication) when
-/// the provider supplied it.
+/// A row's last-modified date, or `None` if it carries no date. Git's commit
+/// date, the last edit, beats the front-matter `date`, the publication date,
+/// when the provider supplied it.
 pub(crate) fn of(p: &Row) -> Option<NaiveDate> {
     if let Value::Str(s) = p.field("git.lastmod") {
         if let Some(d) = parse_date_str(&s) {

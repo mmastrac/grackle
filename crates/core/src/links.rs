@@ -1,17 +1,17 @@
-//! Row links and view links: authored links reference
-//! what the database OWNS, a row by its source path, a view by name,
-//! because final URLs are derived values (locale prefixes, slugs, route
-//! templates). The engine renders the URL, exactly as it does for chrome.
+//! Row links and view links: authored links reference what the database owns,
+//! a row by its source path and a view by name, because final URLs are derived
+//! values (locale prefixes, slugs, route templates). The engine renders the
+//! URL, exactly as it does for chrome.
 //!
 //! Resolution, per markdown link destination:
-//! - `view:name` / `view:name/key…` -> the view's route template rendered
+//! - `view:name` or `view:name/key...` -> the view's route template rendered
 //!   with the keys (tag slugs applied), locale-aware, verified against the
-//!   materialized route set, a typo'd key errors LISTING the keys.
+//!   materialized route set. A typo'd key errors and lists the keys.
 //! - a source path (relative to the linking file, or root-relative) -> the
-//!   row's URL. Unknown source = error with a closest-match suggestion.
-//! - a raw internal URL: `loose` leaves it (the legacy-corpus posture);
-//!   `strict` errors, suggesting the correct source/`view:` form.
-//!   External schemes, fragments and mailto pass through untouched.
+//!   row's URL. An unknown source errors with a closest-match suggestion.
+//! - a raw internal URL: `loose` leaves it alone. `strict` errors, suggesting
+//!   the source or `view:` form. External schemes, fragments and mailto pass
+//!   through untouched.
 
 use anyhow::{bail, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -20,22 +20,20 @@ use std::sync::Mutex;
 
 use crate::config::{Config, LinkPolicy};
 use crate::model::SiteDb;
-// The materializer's own path selection. Shared
-// rather than restated: a link that builds a URL by a rule of its own is a link
-// that can name a URL the build never issued.
+// The materializer's own path selection, shared rather than restated: a link
+// that builds a URL by a rule of its own can name a URL the build never issued.
 use grackle_source::load::{select_path, spends, Coord};
 
 /// Which form of citation is asking.
 ///
-/// The design's sentence, *three URLs, three jobs, each citation form knowing
-/// its address kind*, as a parameter. An authored **link** is a promise of a
-/// bookmarkable address, so it demands a route and errors without one. An
-/// **embed** is markup the browser fetches, so it takes the strong address
-/// when the target has no route, and is not held to the link policy at all:
-/// half the `src`s on a finished page are engine-derived (`/static/` thumbs,
-/// the stylesheet) and were never anybody's source path.
-/// Link vs embed. Defined in [`grackle_model::Cite`]; re-exported here because
-/// resolution policy lives in this module.
+/// An authored link is a promise of a bookmarkable address, so it demands a
+/// route and errors without one. An embed is markup the browser fetches, so it
+/// takes the strong address when the target has no route, and the link policy
+/// does not apply to it: half the `src`s on a finished page are engine-derived
+/// (`/static/` thumbs, the stylesheet) and were never anybody's source path.
+///
+/// Defined in [`grackle_model::Cite`], re-exported here because resolution
+/// policy lives in this module.
 pub use grackle_model::Cite;
 
 /// Everything link resolution needs, computed once per build.
@@ -46,71 +44,65 @@ pub struct LinkSpace {
     routes: HashSet<String>,
     /// URL -> the form a strict-mode error suggests instead.
     url_form: HashMap<String, String>,
-    /// Source path -> the axes the row's rule spends. Read for one question
-    /// only, *does this row's rule spend that axis at all*, which is what
-    /// separates "you selected a member of an axis this row is not on" from
-    /// "that member did not materialize". The member's URL comes from
-    /// `member_url`, never from a template, which is why `RowAxis` carries a
-    /// name and nothing else.
+    /// Source path -> the axes the row's rule spends. It answers one question:
+    /// does this row's rule spend that axis at all? That separates "you
+    /// selected a member of an axis this row is not on" from "that member did
+    /// not materialize". The member's URL comes from `member_url`, so `RowAxis`
+    /// carries a name and nothing else.
     source_to_axis: HashMap<String, Vec<grackle_model::RowAxis>>,
-    /// (source path, axis, value) -> the URL that route actually landed at,
-    /// for the routes whose every other axis sits at its canonical, which is
-    /// what a one-axis selector means.
+    /// (source path, axis, value) -> the URL that route landed at, for the
+    /// routes whose every other axis sits at its canonical, which is what a
+    /// one-axis selector means.
     ///
-    /// A lookup rather than a reconstruction, and that is the whole point.
-    /// Rebuilding the URL meant picking a template, the first
-    /// of the rule's list, an arbitrary one, and then blaming the
-    /// rule when the guess missed, while `select_path` had chosen a different
-    /// template for that very member. The law is that producers take
-    /// URLs from the owning view rather than construct them; the materialized
-    /// route is the owner here, and it cannot lie.
+    /// A lookup rather than a reconstruction. Rebuilding the URL means picking
+    /// a template out of the rule's list, and `select_path` may have chosen a
+    /// different one for that member. Producers take URLs from the owning view
+    /// rather than construct them, and the materialized route is the owner
+    /// here.
     member_url: HashMap<(String, String, String), String>,
-    /// Links whose query key looks like an axis selector but names no
-    /// declared axis. Collected rather than raised: unknown keys stay literal by
-    /// design (`?utm=x`), so this is a warning, and `resolve` runs inside rayon's
+    /// Links whose query key looks like an axis selector but names no declared
+    /// axis. Collected rather than raised: an unknown key stays literal
+    /// (`?utm=x`), so this is a warning, and `resolve` runs inside rayon's
     /// render passes with nothing mutable in reach. Sorted and deduped, because
     /// one bad link in a template-shared fragment would otherwise say it once
     /// per page.
     warnings: Mutex<BTreeSet<String>>,
     /// File axis: source path -> the row's logical identity, and
     /// (logical, axis_name, member) -> URL. A `?axis=` selector on a file axis
-    /// picks a SIBLING row, a different file, not a restyle of the same one,
-    /// so it resolves through `by_logical`, not through a template.
+    /// picks a sibling row, a different file, so it resolves through
+    /// `by_logical` rather than through a template.
     source_to_logical: HashMap<String, String>,
     sibling: HashMap<(String, String, String), String>,
-    /// Root-relative source path -> the row's STRONG address, for
-    /// the rows a rule declined to route (`embed = true`).
+    /// Root-relative source path -> the row's strong address, for the rows a
+    /// rule declined to route (`embed = true`).
     ///
-    /// A second map rather than a widening of `source_to_url`, because the two
-    /// answer different questions and exactly one citation form may read each:
-    /// an embed resolves here, and an authored link resolving here is the
-    /// error that says a bookmarkable address was never declared. Merging them
-    /// would have made a link to an unrouted asset silently ship a hash URL,
-    /// which is the address kind that exists precisely because it is nobody's
-    /// to write down.
+    /// A second map rather than a widening of `source_to_url`, because exactly
+    /// one citation form may read each: an embed resolves here, and an authored
+    /// link resolving here is the error that says a bookmarkable address was
+    /// never declared. Merging them would let a link to an unrouted asset ship
+    /// a hash URL, an address that changes the day the bytes do.
     source_to_strong: HashMap<String, String>,
 }
 
 impl LinkSpace {
-    /// The strong address of a root-relative source path, for the generated
-    /// affordances that are not markup anyone authored.
+    /// The strong address of a root-relative source path, for engine-generated
+    /// markup.
     ///
-    /// `{% image %}` is the one caller today: its `<a href>` is an expansion
+    /// `{% image %}` is the one caller: its `<a href>` is an expansion
     /// affordance rather than an authored link, so it takes the strong address
-    /// where an authored link to the same row would be refused. Same map, and
-    /// the difference is entirely which citation form is asking.
+    /// where an authored link to the same row would be refused.
     pub fn strong_of_source(&self, rel: &str) -> Option<&str> {
         self.source_to_strong.get(rel).map(String::as_str)
     }
 
-    /// Does this URL name a materialized route? The raw-HTML seam
-    /// asks, because it meets engine-derived URLs it must not police.
+    /// Does this URL name a materialized route? The raw-HTML seam asks, because
+    /// it meets engine-derived URLs that sit outside link policy.
     pub fn is_route(&self, url: &str) -> bool {
         self.routes.contains(url)
     }
 
-    /// Drain the axis-selector warnings the render passes accumulated. Called once, by
-    /// `render_site`, after every body is resolved.
+    /// Drains the axis-selector warnings the render passes accumulated.
+    /// `render_site` calls this once, after every body is resolved.
     pub fn take_warnings(&self) -> Vec<String> {
         std::mem::take(&mut *self.warnings.lock().unwrap())
             .into_iter()
@@ -133,21 +125,20 @@ impl LinkSpace {
             .filter(|(n, _)| cfg.is_file_axis(n))
             .map(|(n, a)| (n.as_str(), a.field.as_str()))
             .collect();
-        // A row that publishes on demand is a legal link target even
-        // though nothing has materialized it yet: the question a link asks is
-        // whether the target is PUBLISHABLE, not whether someone else already
-        // cited it. Its URL comes from the same rule template either way.
+        // A row that publishes on demand is a legal link target even though
+        // nothing has materialized it yet: a link asks whether the target is
+        // publishable, and its URL comes from the same rule template either
+        // way.
         for p in db.rows.iter() {
-            // An embed-addressed row has no canonical URL at all,
-            // and its strong address goes in the other map, which is what
-            // makes a LINK to it an error and an EMBED of it resolve.
+            // An embed-addressed row has no canonical URL, and its strong
+            // address goes in the other map, which makes a link to it an error
+            // and an embed of it resolve.
             if let Some(strong) = &p.strong_url {
                 source_to_strong.insert(p.rel.to_string_lossy().to_string(), strong.clone());
                 continue;
             }
-            // a claimed locale variant whose partition never
-            // materialized has no URL; offering it would rewrite links
-            // to "".
+            // A claimed locale variant whose partition never materialized has
+            // no URL. Offering it would rewrite links to "".
             if p.url.is_empty() {
                 continue;
             }
@@ -182,11 +173,10 @@ impl LinkSpace {
         }
         for r in &db.routes {
             routes.insert(r.url.clone());
-            // A view route names itself by its view (and group key); every
-            // other output names itself by its source path. "Is this a view
-            // route" is the `view` column being non-empty,
-            // which is also the value this arm needs, so matching on the
-            // column binds it instead of asking `kind` and then unwrapping.
+            // A view route names itself by its view (and group key). Every
+            // other output names itself by its source path. A non-empty `view`
+            // column is what makes it a view route, and it is also the value
+            // this arm needs, so matching on the column binds it.
             let form = match &r.view {
                 Some(v) => Some(match &r.key {
                     Some(k) => format!("view:{v}/{k}"),
@@ -201,9 +191,9 @@ impl LinkSpace {
             if let Some(f) = form {
                 url_form.insert(r.url.clone(), f);
             }
-            // index this route under each axis it is a non-default member
-            // of, but only while every other axis of the tuple sits at its
-            // canonical, a `?theme=ledger` link names one member along one axis
+            // Index this route under each axis it is a non-default member of,
+            // but only while every other axis of the tuple sits at its
+            // canonical. A `?theme=ledger` link names one member along one axis
             // and leaves the rest alone, so that is the only tuple it can mean.
             if r.axis.is_empty() {
                 continue;
@@ -268,22 +258,21 @@ fn closest_source<'a>(space: &'a LinkSpace, wanted: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
-/// Does an unrecognized link query key *look like* an axis selector?
+/// Does an unrecognized link query key look like an axis selector?
 ///
-/// A warning and never an error, deliberately. Only a declared axis name is read
-/// as a selector, so `?utm=x` must keep meaning what it has always meant,
-/// which is exactly what makes a typo silent, since a misspelled axis is
-/// indistinguishable from an ordinary query string except by intent. The three
-/// legible intents: the right name in the wrong case (`?Theme=`), a name one or
-/// two edits away (`?thmee=`), and the axis's FIELD in place of the axis
-/// (`[axes.look] field = "theme"` selected as `?theme=`). Nothing else warns.
+/// The result is a warning. Only a declared axis name reads as a selector, so
+/// `?utm=x` keeps meaning what it always meant, which is what makes a typo
+/// silent: a misspelled axis is indistinguishable from an ordinary query string
+/// except by intent. The legible intents are the right name in the wrong case
+/// (`?Theme=`), a name one or two edits away (`?thmee=`), and the axis's field
+/// in place of the axis (`[axes.look] field = "theme"` selected as `?theme=`).
+/// Anything else returns `None`.
 ///
-/// A pure function, so the sentence is testable without a site, `slots.rs`'s
-/// `unknown_stems` is the precedent.
+/// A pure function, so the rule is testable without a site.
 pub fn misspelled_axis(cfg: &Config, source: &str, href: &str, key: &str) -> Option<String> {
     let names: Vec<&str> = cfg.axes.keys().map(String::as_str).collect();
     if names.contains(&key) {
-        return None; // a selector, not a miss — the caller already handled it
+        return None; // a selector the caller already handled
     }
     let say = |hint: String| {
         format!(
@@ -292,8 +281,8 @@ pub fn misspelled_axis(cfg: &Config, source: &str, href: &str, key: &str) -> Opt
             crate::util::join_or_none(&names)
         )
     };
-    // Case first: an exact match but for case is the one wrong spelling an
-    // author is staring at, the way `.slots/Nav.md` is.
+    // Case first: a match that differs only in case is the spelling an author
+    // is most likely looking at, the way `.slots/Nav.md` is.
     let lowered = key.to_ascii_lowercase();
     if let Some(n) = names.iter().find(|n| n.to_ascii_lowercase() == lowered) {
         return Some(say(format!(
@@ -312,7 +301,7 @@ pub fn misspelled_axis(cfg: &Config, source: &str, href: &str, key: &str) -> Opt
             " ({key:?} is the FIELD the {n:?} axis sets — select the axis: `?{n}=`)"
         )));
     }
-    // Then distance, at `filter.rs`'s threshold, and the edit must be SMALLER
+    // Then distance, at `filter.rs`'s threshold, and the edit must be smaller
     // than the shorter of the two words, or a short deliberate key (`?id=`)
     // matches a short axis name while sharing nothing with it.
     names
@@ -324,12 +313,14 @@ pub fn misspelled_axis(cfg: &Config, source: &str, href: &str, key: &str) -> Opt
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Resolve one markdown link destination. `Ok(None)` = leave untouched.
+/// Resolves one markdown link destination. `Ok(None)` leaves the href as
+/// written.
 ///
-/// `url_dir` is the linking PAGE's URL directory: when a relative source
-/// link resolves to the same URL the browser would reach anyway, the href
-/// is left byte-identical, the engine rewrites only where the browser
-/// would get it wrong (`.md` links, source-dir ≠ url-dir references).
+/// `url_dir` is the linking page's URL directory. When a relative source link
+/// resolves to the same URL the browser would reach anyway, the href stays
+/// byte-identical. The engine rewrites only where the browser would get it
+/// wrong: `.md` links, and references whose source directory differs from the
+/// URL directory.
 pub fn resolve(
     cfg: &Config,
     space: &LinkSpace,
@@ -347,8 +338,8 @@ pub fn resolve(
         || href.contains("://")
         || href.starts_with("mailto:")
         || href.starts_with("data:")
-        // A bookmarklet is code, not a path, strict mode would otherwise
-        // read `javascript:(function(){…})` as a dangling source path.
+        // A bookmarklet is code rather than a path. Strict mode would otherwise
+        // read `javascript:(function(){...})` as a dangling source path.
         || href.starts_with("javascript:")
     {
         return Ok(None);
@@ -358,43 +349,35 @@ pub fn resolve(
         return view_link(cfg, space, locale, source, rest).map(Some);
     }
 
-    // The embed branch, and it is deliberately the SMALLEST thing that
-    // can be true.
+    // An embed rewrites in one case: the target is a row a rule declined to
+    // route, so the strong address is the only one it has. Everything else
+    // hands the author's markup back untouched, which covers two more cases.
     //
-    // An embed rewrites in exactly one case, the target is a row a rule
-    // declined to route, so the only address it has is the strong one, and
-    // otherwise hands the author's markup back untouched. Two refusals fall
-    // out of that, both of them right:
+    //  * an embed of a routed row keeps what the author wrote. A relative
+    //  `src` beside its page already names the declared address, and
+    //  rewriting those to canonical URLs would move bytes across the corpus.
+    //  * `[links] policy` does not apply to an embed. Most `src`s on a
+    //  finished page are engine-derived (`/static/` thumbnails, the
+    //  stylesheet, the favicon) and were never a source path to dangle.
     //
-    //  * an embed of a ROUTED row keeps what the author wrote. "A routed
-    //  output wins, citations link the declared address" is what a
-    //  relative `src` beside its page already says, and rewriting those to
-    //  canonical URLs would move bytes on a corpus no item asked to move.
-    //  * an embed is not held to `[links] policy`. Most `src`s on a finished
-    //  page are engine-derived, `/static/` thumbnails, the stylesheet, the
-    //  favicon, and were never a source path to dangle.
-    //
-    // So the whole seam is: two candidate spellings of a source path, one
-    // lookup, no index fallback (an embed of a directory means nothing) and no
-    // axis selectors (an image has one form; renditions are their own axis).
+    // So the seam is two candidate spellings of a source path and one lookup.
+    // No index fallback (an embed of a directory means nothing) and no axis
+    // selectors (an image has one form, and renditions are their own axis).
     if form == Cite::Embed {
         return Ok(embed_target(space, linking_dir, href));
     }
 
-    // Split an anchor/query suffix off the path part.
     let cut = href.find(['#', '?']).unwrap_or(href.len());
     let (path_part, suffix) = href.split_at(cut);
 
-    // An axis selector: `page.md?theme=ledger` links to a specific
-    // MEMBER. Without it an axis member is unreachable from prose, a link
-    // names a row and a row answers with its canonical URL, so "the ledger
-    // rendering of this page" had no spelling. It reads as a query string and
-    // resolves to a PATH, which is the point: the member's address is derived,
-    // exactly like every other URL here.
+    // An axis selector: `page.md?theme=ledger` links to a specific member.
+    // Without it a link names a row and the row answers with its canonical URL,
+    // so an axis member has no spelling in prose. The selector reads as a query
+    // string and resolves to a path, so the member's address stays derived like
+    // every other URL here.
     //
-    // Only a DECLARED axis name is read this way. Any other `?k=v` stays the
-    // literal suffix it has always been, so this cannot change what an existing
-    // link means.
+    // Only a declared axis name reads this way. Any other `?k=v` stays the
+    // literal suffix it was.
     let axis_sel: Option<(&str, &crate::config::Axis, &str)> = suffix
         .strip_prefix('?')
         .and_then(|q| q.split_once('='))
@@ -408,12 +391,11 @@ pub fn resolve(
             );
         }
     }
-    // `page.md?thmee=ledger` is not an axis selector, only a DECLARED
-    // name is read as one, so it ships as the literal query string it always
-    // was, which is right and silent. Say something when the intent is legible:
-    // a key that is a declared axis's name in the wrong case, a typo one or two
-    // edits away from one, or the axis's FIELD rather than the axis. Behaviour
-    // is unchanged; the link still ships literally, and `?utm=x` says nothing.
+    // `page.md?thmee=ledger` ships as a literal query string, because only a
+    // declared name reads as a selector. Warn where the intent is legible: a
+    // declared axis's name in the wrong case, a typo one or two edits away, or
+    // the axis's field in place of the axis. The link still ships literally,
+    // and `?utm=x` says nothing.
     if axis_sel.is_none() {
         if let Some(k) = suffix.strip_prefix('?').and_then(|q| q.split_once('=')) {
             if let Some(w) = misspelled_axis(cfg, source, href, k.0) {
@@ -423,14 +405,15 @@ pub fn resolve(
     }
 
     // Source-path resolution: relative to the linking file, then
-    // root-relative. A hit that is ALSO a route URL (passthrough files)
+    // root-relative. A hit that is also a route URL (passthrough files)
     // resolves to the identical string, so trying sources first is safe.
+    //
+    // A self-pivot: `.?locale=fr` names this page's own member on that axis,
+    // the switcher an author writes by hand. `.` (or a bare `?k=v`) resolves to
+    // the linking row itself, so the `?axis=` branch below pivots the source
+    // rather than a directory index. Only when a selector is present, so a
+    // plain `.` still means the directory.
     let mut candidates: Vec<(String, bool)> = Vec::new(); // (source path, was relative)
-                                                          // A self-pivot: `.?locale=fr` / `.?theme=ledger` names THIS page's member on
-                                                          // that axis, the switcher an author writes by hand. `.` (or a bare `?…`)
-                                                          // resolves to the linking row itself, so the `?axis=` branch below pivots the
-                                                          // source rather than a directory index. Only when a selector is present, so a
-                                                          // plain `.` still means the directory.
     if (path_part.is_empty() || path_part == "." || path_part == "./") && axis_sel.is_some() {
         candidates.push((source.to_string(), false));
     }
@@ -443,11 +426,10 @@ pub fn resolve(
         ));
     }
     candidates.push((path_part.trim_start_matches('/').to_string(), false));
-    // A link to a DIRECTORY means its index, the oldest convention on the
-    // web (`saturn/` is `saturn/index.md`). Without this, strict mode calls
-    // 35 perfectly good links in this corpus dangling, and they resolve to
-    // the URL the browser would have reached anyway, so the rewrite is
-    // usually a no-op and the real work is the verification.
+    // A link to a directory means its index (`saturn/` is `saturn/index.md`).
+    // Without this, strict mode calls 35 good links in this corpus dangling.
+    // They resolve to the URL the browser would have reached anyway, so the
+    // rewrite is usually a no-op and the real work is the verification.
     for (c, was_relative) in candidates.clone() {
         for index in ["index.md", "index.html"] {
             let joined = if c.is_empty() {
@@ -459,12 +441,11 @@ pub fn resolve(
         }
     }
     for (c, was_relative) in &candidates {
-        // **An authored link demands a route.** The target is a
-        // known row, the resolver found it, and the config declined to give
-        // it a canonical address, so there is nothing here a reader could
-        // bookmark. Answering with the strong address would be worse than
-        // failing: a hash URL is the content store made public, it changes the
-        // day the bytes do, and a link is a promise that it will not.
+        // An authored link demands a route. The resolver found the row, and the
+        // config declined to give it a canonical address, so there is nothing
+        // here a reader could bookmark. Answering with the strong address would
+        // be worse than failing: a hash URL changes the day the bytes do, and a
+        // link promises that it will not.
         if let Some(strong) = space.source_to_strong.get(c) {
             bail!(
                 "{source}: link {href:?} names {c:?}, which no rule routes — \
@@ -485,9 +466,9 @@ pub fn resolve(
                     return Ok(None); // the browser already gets it right
                 }
             }
-            // the selector picks a member. A **file axis** resolves to a
-            // sibling row via by_logical; a **route axis** looks up the
-            // materialized member URL for the same row.
+            // The selector picks a member. A file axis resolves to a sibling
+            // row through `by_logical`. A route axis looks up the materialized
+            // member URL for the same row.
             if let Some((sel_name, _axis, value)) = axis_sel {
                 if cfg.is_file_axis(sel_name) {
                     let url = space.source_to_logical.get(c).and_then(|lg| {
@@ -503,10 +484,9 @@ pub fn resolve(
                         ),
                     }
                 }
-                // Two failures, two sentences. Whether the row's rule spends the
-                // axis is the row's own property and the honest thing to blame;
-                // whether that member MATERIALIZED is a different question, and
-                // conflating them is what made the old error misleading.
+                // Whether the row's rule spends the axis is the row's own
+                // property. Whether that member materialized is a different
+                // question, so each failure gets its own message.
                 let spent = space
                     .source_to_axis
                     .get(c)
@@ -522,12 +502,11 @@ pub fn resolve(
                 if let Some(u) = space.member_url.get(&key) {
                     return Ok(Some(u.clone()));
                 }
-                // The canonical member's address IS the row's own URL, that is
-                // what `Row.url` is, `select_path` run with every coord at its
-                // canonical. Rows with no Route of their own (on demand until
-                // something cites them, or claimed by a landing view) are absent
-                // from `member_url` entirely, and this is the one member of
-                // theirs that still has an honest answer.
+                // The canonical member's address is the row's own URL: `Row.url`
+                // is `select_path` run with every coord at its canonical. A row
+                // with no route of its own (on demand until something cites it,
+                // or claimed by a landing view) is absent from `member_url`,
+                // and its canonical member is the one that still has an answer.
                 if cfg.axes.get(sel_name).and_then(|a| a.canonical()) == Some(value) {
                     return Ok(Some(url.clone()));
                 }
@@ -567,13 +546,13 @@ pub fn resolve(
     }
 }
 
-/// The strong address an EMBED of `href` resolves to, or `None` to leave the
+/// The strong address an embed of `href` resolves to, or `None` to leave the
 /// markup exactly as written.
 ///
 /// `href` is offered in the two spellings the corpus writes: relative to the
-/// embedding file, and root-relative. Anything with a query or a fragment
-/// keeps them, an `<img src="a.png?v=2">` names the same file, so the suffix
-/// is split off the path and put back.
+/// embedding file, and root-relative. A query or fragment survives, since
+/// `<img src="a.png?v=2">` names the same file, so the suffix is split off the
+/// path and put back.
 fn embed_target(space: &LinkSpace, linking_dir: &Path, href: &str) -> Option<String> {
     let cut = href.find(['#', '?']).unwrap_or(href.len());
     let (path_part, suffix) = href.split_at(cut);
@@ -595,7 +574,7 @@ fn embed_target(space: &LinkSpace, linking_dir: &Path, href: &str) -> Option<Str
         .map(|s| format!("{s}{suffix}"))
 }
 
-/// `view:name[/key…]` -> the view's route, rendered and verified.
+/// `view:name[/key...]` -> the view's route, rendered and verified.
 fn view_link(
     cfg: &Config,
     space: &LinkSpace,
@@ -603,11 +582,11 @@ fn view_link(
     source: &str,
     rest: &str,
 ) -> Result<String> {
-    // `view:name?axis=value` picks a member, the same spelling a row link
-    // uses, a view materialized across an axis lands at several URLs, and
-    // naming one of them should not need a second syntax. The group-key form
-    // (`view:name/key`) stays what it is; they compose, an axis segment and a
-    // group segment being different parts of the path.
+    // `view:name?axis=value` picks a member, the same spelling a row link uses.
+    // A view materialized across an axis lands at several URLs, and naming one
+    // of them should not need a second syntax. It composes with the group-key
+    // form (`view:name/key`), since an axis segment and a group segment are
+    // different parts of the path.
     let (rest, query) = match rest.split_once('?') {
         Some((r, q)) => (r, Some(q)),
         None => (rest, None),
@@ -624,9 +603,9 @@ fn view_link(
         );
     };
     // The members substitute into the template before the group keys do, so the
-    // two halves of a `/{theme}/{key}/` path are filled by the two things that
-    // own them. A view on several axes is named `view:x?a=1&b=2`, every axis
-    // it lands on must be pinned, or there is no single URL to mean.
+    // two things that own the halves of a `/{theme}/{key}/` path each fill
+    // their own. A view on several axes is named `view:x?a=1&b=2`: every axis it
+    // lands on must be pinned, or there is no single URL to mean.
     let selectors: Vec<(&str, &str)> = query
         .map(|q| q.split('&').filter_map(|s| s.split_once('=')).collect())
         .unwrap_or_default();
@@ -654,8 +633,8 @@ fn view_link(
             axis.canonical() == Some(val),
         ));
     }
-    // Every axis the view lands on must be named; an unpinned one leaves several
-    // URLs and no honest default among them.
+    // Every axis the view lands on must be named. An unpinned one leaves
+    // several URLs and no default among them.
     for a in &v.axis {
         if !selectors.iter().any(|(k, _)| k == a) {
             bail!(
@@ -673,12 +652,11 @@ fn view_link(
             );
         }
     }
-    // Every template this view lands on, read exactly as `build_view` reads
-    // them: `paths` when it has them, else `path`, minus the paginating ones,
-    // a link names page one. Reading only the first was the second half of
-    // The closed bug (batch review 2): with a default-axis list the canonical member
-    // drops its segment to a SHORTER template, so `view:hub?look=plain` rendered
-    // `/plain/all/` while the route it names is `/all/`.
+    // Every template this view lands on, read as `build_view` reads them:
+    // `paths` when it has them, else `path`, minus the paginating ones, since a
+    // link names page one. With a default-axis list the canonical member drops
+    // its segment to a shorter template, so reading only the first template
+    // renders `/plain/all/` where the route is `/all/`.
     let tmpls: Vec<String> = if v.routes.is_empty() {
         v.route.iter().cloned().collect()
     } else {
@@ -705,16 +683,16 @@ fn view_link(
             );
         }
         for (field, key) in chain.iter().zip(&keys) {
-            // enum records: the URL wears any grouped field's slug.
+            // enum records: the URL takes any grouped field's slug.
             let value = cfg.record_slug(field, key).to_string();
             params.push((field.to_string(), value.clone()));
             params.push(("key".to_string(), value));
         }
     }
-    // Fill the group keys and PRESERVE the axis and locale tokens, then let
-    // `select_path` spend those, `build_view`'s own two stages, in its order,
-    // so the two halves of a `/{look}/{key}/` path are filled by the two things
-    // that own them and a link cannot pick a template the materializer did not.
+    // Fill the group keys and preserve the axis and locale tokens, then let
+    // `select_path` spend those, in `build_view`'s own order. The two things
+    // that own the halves of a `/{look}/{key}/` path each fill their own, and a
+    // link cannot pick a template the materializer did not.
     let rendered: Vec<String> = page1
         .iter()
         .map(|t| {
@@ -738,9 +716,9 @@ fn view_link(
                 canonical: *canonical,
             })
             .collect();
-        // Pairing axis is a coord only when a template spends it (same law as
-        // select_path). A gallery at `/photos/` is one URL in every language;
-        // inventing a required member would refuse the link.
+        // The pairing axis is a coord only when a template spends it, matching
+        // `select_path`. A gallery at `/photos/` is one URL in every language,
+        // and inventing a required member would refuse the link.
         if let Some((axis_name, axis)) = cfg.pairing_axis() {
             if rendered.iter().any(|t| spends(t, axis_name)) {
                 let canon = axis.canonical().unwrap_or("");
@@ -753,9 +731,9 @@ fn view_link(
         }
         select_path(&rendered, &coords)
     };
-    // Pairing-axis-parallel views: a twin row links into its own
-    // member's archive when that variant materialized, and falls back to the
-    // canonical one when it did not.
+    // Pairing-axis-parallel views: a twin row links into its own member's
+    // archive when that variant materialized, and falls back to the canonical
+    // one when it did not.
     let canon = cfg.pairing_canonical().unwrap_or("");
     let url = pick(locale)?;
     let url = if locale != canon && !space.routes.contains(&url) {
@@ -790,7 +768,7 @@ mod tests {
     use super::*;
     use crate::model::Route;
 
-    /// Every case below is about an authored LINK, so the form is bound once
+    /// Every case below is about an authored link, so the form is bound once
     /// here rather than repeated at thirty call sites. The embed form has its
     /// own tests, in `io_embeds.rs`, where a site with an unrouted asset can
     /// be built.
@@ -816,8 +794,7 @@ mod tests {
         )
     }
 
-    /// A link to a DIRECTORY resolves to its index; strict mode must not
-    /// call those dangling.
+    /// A link to a directory resolves to its index, so strict mode accepts it.
     #[test]
     fn a_directory_link_resolves_to_its_index() {
         let cfg: Config =
@@ -847,8 +824,8 @@ mod tests {
         });
         let space = LinkSpace::new(&cfg, &db, Path::new("."));
 
-        // From the site root, `writing/saturn/` finds the index and the
-        // browser would NOT have got there on its own, so it is rewritten.
+        // From the site root, `writing/saturn/` finds the index. The browser
+        // would not have got there on its own, so the href is rewritten.
         let got = resolve(
             &cfg,
             &space,
@@ -874,10 +851,9 @@ mod tests {
         .unwrap();
         assert_eq!(got.as_deref(), Some("/writing/saturn/#rings"));
 
-        // A directory with no index is still dangling, the convention
-        // resolves indexes, it does not invent them. And since strict is
-        // the default, that is a load error naming the file rather than a
-        // link quietly left to 404.
+        // A directory with no index is dangling: the convention resolves an
+        // index and does not invent one. Strict is the default, so that is a
+        // load error naming the file.
         let e = resolve(
             &cfg,
             &space,
@@ -892,9 +868,8 @@ mod tests {
         assert!(e.contains("matches no source file or route"), "{e}");
     }
 
-    /// ×, pinned: a view link resolves to the linking ROW's locale
-    /// when that locale's variant materialized, and falls back to the
-    /// default when it didn't.
+    /// A view link resolves to the linking row's locale when that locale's
+    /// variant materialized, and falls back to the default when it did not.
     #[test]
     fn view_links_are_locale_aware() {
         let cfg: Config = Config::from_toml(
@@ -919,17 +894,17 @@ mod tests {
             resolve(&cfg, &space, Path::new(""), "/", locale, "test.md", href)
         };
 
-        // A French row's view link lands in the French archive…
+        // A French row's view link lands in the French archive.
         let url = go("fr", "view:tag_index/meta").unwrap().unwrap();
         assert_eq!(url, "/fr/blog/tags/meta/");
-        // …an English row's in the default one…
+        // An English row's lands in the default one.
         let url = go("en", "view:tag_index/meta").unwrap().unwrap();
         assert_eq!(url, "/blog/tags/meta/");
-        // …and a locale with no materialized variant falls back to the
-        // default archive rather than linking a 404.
+        // A locale with no materialized variant falls back to the default
+        // archive rather than linking a 404.
         let url = go("fr", "view:tag_index/rust").unwrap().unwrap();
         assert_eq!(url, "/blog/tags/rust/");
-        // A key that exists in NO locale errors, listing what does.
+        // A key that exists in no locale errors, listing what does.
         let err = format!("{:#}", go("en", "view:tag_index/nope").unwrap_err());
         assert!(err.contains("not materialized"), "{err}");
     }
@@ -944,7 +919,7 @@ mod axis_tests {
 
     /// A site with one axis, `look = [plain, fancy]`, and a `hub` view on a
     /// default-axis path list, the canonical member drops its segment. `spell`
-    /// is how the axis token is written; the two spellings must mean one thing.
+    /// is how the axis token is written, and the two spellings mean one thing.
     fn cfg_with(spell: &str) -> Config {
         Config::from_toml(&format!(
             "root = \".\"\nextends = \"none\"\n\
@@ -958,11 +933,11 @@ mod axis_tests {
         .unwrap()
     }
 
-    /// A `view:` link must read `{axis:look}` as the same segment
-    /// `{look}` names, and must pick the template the MATERIALIZER picked,
-    /// the shortest one covering the non-canonical members. Reading the first
-    /// path and substituting the bare form only sent the canonical member to
-    /// `/plain/all/`, a URL the build never issued.
+    /// A `view:` link reads `{axis:look}` as the same segment `{look}` names,
+    /// and picks the template the materializer picked: the shortest one
+    /// covering the non-canonical members. Substituting into the first path
+    /// alone sends the canonical member to `/plain/all/`, a URL the build never
+    /// issued.
     #[test]
     fn a_view_link_reads_both_axis_spellings_and_the_whole_path_list() {
         for spell in ["look", "axis:look"] {
@@ -987,9 +962,8 @@ mod axis_tests {
     }
 
     /// One row, published at two looks by a rule with a path list. The row says
-    /// only which axis its rule spends; a member's URL comes from
-    /// the routes the build issued, not from a template kept beside the name
-    /// (an arbitrary pick out of the rule's list).
+    /// only which axis its rule spends. A member's URL comes from the routes
+    /// the build issued.
     fn axis_db() -> SiteDb {
         let mut db = SiteDb::seed(Vec::new());
         let key = grackle_db::Key::new("note.md");
@@ -1045,8 +1019,8 @@ mod axis_tests {
             ..Route::new("/flat/".to_string())
         });
 
-        // on demand: the axis IS spent, but nothing has materialized a
-        // route yet, the row knows its canonical URL and nothing else.
+        // On demand: the axis is spent, but nothing has materialized a route
+        // yet, so the row knows its canonical URL and nothing else.
         let later = grackle_db::Key::new("later.md");
         db.rows.push(crate::model::Row {
             key: later,
@@ -1068,9 +1042,8 @@ mod axis_tests {
         db
     }
 
-    /// The two failures the lookup keeps apart. Whether the row's rule spends
-    /// the axis is the row's own property; whether a member MATERIALIZED is a
-    /// different question, and the old single message blamed the rule for both.
+    /// The two failures the lookup keeps apart: whether the row's rule spends
+    /// the axis, and whether a member materialized.
     #[test]
     fn the_two_axis_link_failures_say_different_things() {
         let cfg = cfg_with("axis:look");
@@ -1089,9 +1062,9 @@ mod axis_tests {
         assert!(e.contains("is not materialized"), "{e}");
         assert!(!e.contains("does not spend"), "{e}");
 
-        // …but the CANONICAL member of an on-demand row has an honest answer:
-        // the row's own URL is `select_path` with every coord at canonical,
-        // which is exactly what a reference will materialize.
+        // The canonical member of an on-demand row has an answer: the row's own
+        // URL is `select_path` with every coord at canonical, which is what a
+        // reference will materialize.
         let got = resolve(
             &cfg,
             &space,
@@ -1105,11 +1078,10 @@ mod axis_tests {
         assert_eq!(got.as_deref(), Some("/later/"));
     }
 
-    /// The member's address is LOOKED UP in the routes the build issued,
-    /// not rebuilt. Rebuilding it from the row's template would answer
-    /// `/{axis:look}/note/` for one member and `/plain/note/` for the other,
-    /// neither of which exists, and then blame the rule for not spending a
-    /// segment it spends.
+    /// The member's address is looked up in the routes the build issued.
+    /// Rebuilding it from the row's template would answer `/{axis:look}/note/`
+    /// for one member and `/plain/note/` for the other, neither of which
+    /// exists, and then blame the rule for not spending a segment it spends.
     #[test]
     fn a_row_link_takes_the_members_url_from_the_route_it_landed_at() {
         let cfg = cfg_with("axis:look");
@@ -1136,10 +1108,9 @@ mod axis_tests {
         assert_eq!(self_pivot.as_deref(), Some("/fancy/note/"));
     }
 
-    /// A link picks one member along one axis; every other axis the row spends
-    /// stays at its canonical. With two axes the row has
-    /// four routes and `?look=fancy` names exactly one of them, the index must
-    /// not answer with whichever of the two the route list happened to end on.
+    /// A link picks one member along one axis. Every other axis the row spends
+    /// stays at its canonical: with two axes the row has four routes, and
+    /// `?look=fancy` names exactly one of them.
     #[test]
     fn a_one_axis_selector_leaves_the_other_axes_canonical() {
         let cfg = Config::from_toml(
@@ -1201,8 +1172,8 @@ mod axis_tests {
         assert_eq!(go("page.md?flavor=salty"), "/plain/salty/page/");
     }
 
-    /// An unknown query key stays literal, that is the design, since
-    /// only a declared name is a selector, and says so once, naming the file.
+    /// An unknown query key stays literal, because only a declared name is a
+    /// selector. The warning says so once, naming the file.
     #[test]
     fn a_misspelled_axis_ships_literally_and_warns() {
         let cfg = cfg_with("axis:look");
@@ -1211,7 +1182,7 @@ mod axis_tests {
         let go =
             |href: &str| resolve(&cfg, &space, Path::new(""), "/", "en", "index.md", href).unwrap();
 
-        // The href is UNCHANGED in meaning: the suffix rides along verbatim.
+        // The suffix rides along verbatim, so the href keeps its meaning.
         assert_eq!(go("note.md?lok=fancy").as_deref(), Some("/note/?lok=fancy"));
         assert_eq!(go("note.md?utm=x").as_deref(), Some("/note/?utm=x"));
 
@@ -1227,8 +1198,7 @@ mod axis_tests {
         assert!(space.take_warnings().is_empty());
     }
 
-    /// The shapes that warn and the ones that must not. A pure function, so the
-    /// sentence is testable without a site (`slots::unknown_stems`'s precedent).
+    /// The shapes that warn, and the shapes that stay silent.
     #[test]
     fn only_a_legible_axis_typo_warns() {
         let cfg = Config::from_toml(
@@ -1240,13 +1210,13 @@ mod axis_tests {
         .unwrap();
         let say = |k: &str| misspelled_axis(&cfg, "p.md", "x.md?k=v", k);
 
-        // Case: the one spelling an author is looking at while it does nothing.
+        // Case: a spelling that looks right and does nothing.
         assert!(say("Palette").unwrap().contains("case counts"));
         // Distance, at filter.rs's threshold of two.
         assert!(say("palete").unwrap().contains("did you mean `?palette=`"));
-        // The FIELD an axis sets, in place of the axis.
+        // The field an axis sets, in place of the axis.
         assert!(say("theme").unwrap().contains("is the FIELD"));
-        // A declared name is a selector and was handled by the caller.
+        // A declared name is a selector, which the caller already handled.
         assert_eq!(say("palette"), None);
         // An ordinary query string keeps meaning what it always meant.
         assert_eq!(say("utm"), None);
@@ -1258,8 +1228,8 @@ mod axis_tests {
         assert!(say("ib").unwrap().contains("did you mean `?ab=`"));
     }
 
-    /// `locale` is an axis only where i18n is on; elsewhere it is an ordinary
-    /// query key and suggesting it would be a lie.
+    /// `locale` is an axis only where i18n is on. Elsewhere it is an ordinary
+    /// query key, so suggesting it would be wrong.
     #[test]
     fn locale_is_only_suggested_where_it_is_declared() {
         let head = "root = \".\"\nextends = \"none\"\n\

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug)]
 pub struct FilePattern {
-    /// Axis tokens stripped; filled for logical path.
+    /// Pattern with axis tokens stripped, filled in to make the logical path.
     logical: String,
     re: Regex,
     /// Axis name -> regex capture name (`_axis_locale`).
@@ -101,8 +101,8 @@ impl FilePattern {
             let (key, class) = match token {
                 "slug" => ("slug", "slug"),
                 "stem" => ("stem", "stem"),
-                // Digits only, so `intro-install.md` fails this pattern and
-                // falls through to the next instead of capturing "intro".
+                // Digits only, so `intro-install.md` falls through to the
+                // next pattern.
                 "order" => ("order", "order"),
                 "year" | "month" | "day" => bail!(
                     "file pattern {fmt:?}: {{{token}}} is not a token — write \
@@ -195,7 +195,8 @@ fn fill_logical(template: &str, captures: &BTreeMap<String, String>) -> String {
 /// A field's year/month/day capture slices, before assembly.
 type DateParts<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
 
-/// `(field, "YYYY-MM-DD")` per field with a year capture; missing month/day = `01`.
+/// `(field, "YYYY-MM-DD")` per field with a year capture. A missing month or
+/// day is `01`.
 pub fn dates_from_captures(
     captures: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>> {
@@ -237,10 +238,9 @@ pub fn dates_from_captures(
     Ok(out)
 }
 
-/// Compile `[files] dirs = [...]` patterns. Directory components carry a
-/// name and a shelf position and nothing else, so only `{order}` and
-/// `{stem}` mean anything here — a date or axis token is refused rather
-/// than silently matching nothing.
+/// Compile `[files] dirs = [...]` patterns. A directory component carries a
+/// name and a shelf position, so only `{order}` and `{stem}` mean anything
+/// here. Any other token is an error.
 pub fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
     patterns
         .iter()
@@ -266,11 +266,11 @@ pub fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
         .collect()
 }
 
-/// Map a directory path through the `dirs` patterns, component by
-/// component: a matching component's `{stem}` is its logical name; a
-/// non-matching component passes through whole. Returns the logical path
-/// and the LAST component's `{order}` capture — the immediate directory's
-/// shelf position, which its index row wears.
+/// Map a directory path through the `dirs` patterns, component by component.
+/// A matching component's `{stem}` is its logical name, and a component that
+/// matches nothing passes through whole. Returns the logical path and the
+/// last component's `{order}` capture, the shelf position of the immediate
+/// directory.
 pub fn logical_dir(patterns: &[FilePattern], dir: &std::path::Path) -> (std::path::PathBuf, Option<String>) {
     let mut out = std::path::PathBuf::new();
     let mut last_order = None;
@@ -396,10 +396,10 @@ mod tests {
         assert_eq!(fr.axes.get("locale").map(String::as_str), Some("fr"));
     }
 
-    /// `{order}` fills the shelf position and leaves identity: with a
+    /// `{order}` fills the shelf position and leaves identity alone: with a
     /// `{stem}` capture the logical stem is the stem alone, so the prefix
-    /// never reaches URLs, pairing, or theme rules — renumbering a
-    /// chapter moves nothing a reader bookmarked.
+    /// never reaches URLs, pairing, or theme rules. Renumbering a chapter
+    /// keeps its URL.
     #[test]
     fn order_prefix_extracts_and_strips_from_identity() {
         let axes = BTreeMap::new();
@@ -411,15 +411,14 @@ mod tests {
         assert_eq!(k.get("order"), Some("10"));
         assert_eq!(k.get("stem"), Some("install"));
         assert_eq!(k.logical_stem, "install");
-        // Digits only: a word prefix is no order, the pattern falls
-        // through instead of capturing "intro".
+        // A word prefix is no order, so the bare `{stem}` pattern matches.
         let k = extract(&patterns, "intro-install").unwrap();
         assert!(k.get("order").is_none());
         assert_eq!(k.logical_stem, "intro-install");
     }
 
-    /// Order and the locale suffix compose inside one pattern string —
-    /// enumeration in the pattern list, no composition rule.
+    /// Order and the locale suffix compose inside one pattern string. The
+    /// pattern list enumerates the combinations.
     #[test]
     fn order_composes_with_the_locale_suffix_in_one_pattern() {
         let axes = locale_axis();
@@ -433,9 +432,9 @@ mod tests {
         assert_eq!(k.axes.get("locale").map(String::as_str), Some("fr"));
     }
 
-    /// Directory patterns: `{order}`/`{stem}` only, mapped per component,
-    /// with the LAST component's order returned (the immediate directory's
-    /// — a non-matching final component resets it to nobody's).
+    /// Directory patterns take `{order}` and `{stem}` only, map per
+    /// component, and return the last component's order. A final component
+    /// that matches nothing returns no order.
     #[test]
     fn dirs_patterns_map_components_and_carry_the_immediate_order() {
         let e = compile_dirs(&["{date.year}-{stem}".into()])

@@ -1,5 +1,6 @@
-//! `grackle config --effective`: merged config with merge-recorded provenance
-//! Unit of provenance is the atom (Law 2).
+//! `grackle config --effective`: merged config with merge-recorded provenance.
+//! The unit of provenance is the atom, at whatever depth a key's merge law
+//! stops.
 
 use std::collections::BTreeMap;
 
@@ -9,7 +10,7 @@ pub(crate) enum Prov {
     /// Selected profile overlay.
     Profile,
     Site,
-    /// Site shadowed base (Law 1).
+    /// Site wrote a key the base had written too.
     SiteOverBase,
     Base,
     /// Serde / engine default.
@@ -76,7 +77,7 @@ impl Trace {
         }
     }
 
-    /// Next overlay layer: `near = prov`, no farther writer.
+    /// Start the next overlay layer, with nothing farther out than `prov`.
     pub(crate) fn layer(&mut self, prov: Prov) {
         self.near = prov;
         self.far = None;
@@ -86,7 +87,6 @@ impl Trace {
         self.near
     }
 
-    /// Both writers: SiteOverBase for site layer; else `near`.
     pub(crate) fn near_over(&self) -> Prov {
         match self.near {
             Prov::Site => Prov::SiteOverBase,
@@ -127,7 +127,7 @@ pub(crate) fn index_seg(i: usize) -> String {
     format!("[{i}]")
 }
 
-/// Collection path segment by identity (not array index).
+/// Collection path segment, keyed by identity.
 pub(crate) fn collection_seg(entry: &toml::Value) -> String {
     crate::config::collection_key(entry).unwrap_or_else(|| "?".to_string())
 }

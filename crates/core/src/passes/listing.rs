@@ -1,7 +1,7 @@
-//! Aggregate pages: N rows, previewed.
+//! Aggregate pages: a preview per member row.
 //!
-//! `layout` / `variant` only pick the member face; any layout the theme
-//! ships a `row--*` face for is valid.
+//! `layout` / `variant` only pick the member face. Any layout the theme ships
+//! a `row--*` face for is valid.
 
 use anyhow::{Context, Result};
 
@@ -63,7 +63,6 @@ impl Pass for Listing {
             .as_deref()
             .context("listing pass only sees layouted views")?;
         let content = match layout {
-            // The tree listing: the walk's shape, not face concatenation.
             "tree" => {
                 let rows: Vec<&crate::model::Row> =
                     r.members.iter().filter_map(|k| ctx.db.rows.get(k)).collect();
