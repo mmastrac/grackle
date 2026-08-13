@@ -35,18 +35,28 @@ impl SortKey {
 
 /// Keys under one `group_by` spec: List multi-keys, scalars single-key, Null absent.
 /// Also exposes `{year}`/`{month}`/`{day}` for `date.*` specs.
+/// Template params one group key contributes, as `(token, value)`.
+///
+/// A `date.year` spec supplies `year` as well as `date.year`, so a view path
+/// may name either spelling. Callers building a link into a grouped view use
+/// this too, so both paths offer a template the same tokens.
+pub fn group_params(spec: &str, display: &str) -> Vec<(String, String)> {
+    let mut params = vec![("key".to_string(), display.to_string())];
+    if spec != "key" {
+        params.push((spec.to_string(), display.to_string()));
+    }
+    if let Some((_, part)) = spec.rsplit_once('.') {
+        if matches!(part, "year" | "month" | "day") {
+            params.push((part.to_string(), display.to_string()));
+        }
+    }
+    params
+}
+
 fn group_keys(row: &dyn filter::Row, spec: &str) -> Vec<GroupKey> {
-    let mk = |sort: SortKey, display: String| {
-        let mut params = vec![("key".to_string(), display.clone())];
-        if spec != "key" {
-            params.push((spec.to_string(), display.clone()));
-        }
-        if let Some((_, part)) = spec.rsplit_once('.') {
-            if matches!(part, "year" | "month" | "day") {
-                params.push((part.to_string(), display.clone()));
-            }
-        }
-        GroupKey { sort, params }
+    let mk = |sort: SortKey, display: String| GroupKey {
+        sort,
+        params: group_params(spec, &display),
     };
     match row.field(spec) {
         filter::Value::List(items) => items

@@ -667,10 +667,9 @@ fn view_link(
             );
         }
         for (field, key) in chain.iter().zip(&keys) {
-            // A link names the record id, and the URL wears that record's slug.
+            // A link names the record id, and the URL carries that record's slug.
             let value = cfg.record_slug(field, key).to_string();
-            params.push((field.to_string(), value.clone()));
-            params.push(("key".to_string(), value));
+            params.extend(grackle_source::views::group_params(field, &value));
         }
     }
     // Fill the group keys and re-emit the axis and locale tokens, then let
@@ -891,6 +890,34 @@ mod tests {
         // A key that exists in no locale errors, listing what does.
         let err = format!("{:#}", go("en", "view:tag_index/nope").unwrap_err());
         assert!(err.contains("not materialized"), "{err}");
+    }
+
+    /// A view grouped by `date.year` publishes at `/blog/{year}/`, so a link
+    /// into it has to supply `year` the way the materializer does.
+    #[test]
+    fn a_view_link_into_a_date_grouped_view_resolves() {
+        let cfg: Config = Config::from_toml(
+            "root = \".\"\nextends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
+             [[collections]]\nname = \"blog\"\nsource = \"_posts\"\n\
+             [views.published]\nfrom = \"blog\"\n\
+             [views.yearly]\nfrom = \"published\"\ngroup_by = \"date.year\"\n\
+             path = \"/blog/{year}/\"\nlayout = \"card\"\n",
+        )
+        .unwrap();
+        let mut db = SiteDb::default();
+        db.routes.push(Route::new("/blog/2022/".to_string()));
+        let space = LinkSpace::new(&cfg, &db, Path::new("."));
+        let got = resolve(
+            &cfg,
+            &space,
+            Path::new(""),
+            "/",
+            "en",
+            "test.md",
+            "view:yearly/2022",
+        );
+        let url = got.unwrap().unwrap();
+        assert_eq!(url, "/blog/2022/");
     }
 }
 
