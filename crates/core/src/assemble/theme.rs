@@ -83,9 +83,8 @@ impl Manifest {
             toml::from_str(src).with_context(|| format!("{what}: theme.toml"))?;
         if file.extends.is_some() || file.contract.is_some() {
             anyhow::bail!(
-                "{what}: theme.toml declares `extends`/`contract`, which are specced and \
-                 unbuilt (TODO-1.0.md, the theme ladder) — a derived theme cannot load \
-                 yet; copy the parent's files instead"
+                "{what}: theme.toml declares `extends`/`contract`, which are unbuilt. \
+                 Copy the parent's files instead"
             );
         }
         if let (Some(name), Some(dir)) = (file.name.as_deref(), dir_name) {

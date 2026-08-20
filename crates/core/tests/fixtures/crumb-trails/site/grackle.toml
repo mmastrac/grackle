@@ -1,32 +1,4 @@
-# Crumbs: what the URL climb finds, and what a declared `trail` adds.
-#
-# This replaces two `trails.rs` tests that built `Route` values by hand,
-# including `root.key = Some("page 1")` with the comment "what pagination
-# stamps" — faking the very thing under test. Here the pagination is real.
-#
-# Two posts collections, and only one declares a trail, so both halves of the
-# chain are visible in one blessed tree:
-#
-#   /blog/…   Home > Blog > 2022 > 16
-#   /notes/…  Home > 2022 > 2
-#
-# Reading that: **Blog** is the URL CLIMB — `/blog/…` nests under the
-# paginated landing, and the note at `/notes/…` does not, so only one of them
-# gets it. **2022** is the grouped archive, which the climb steps past (it is
-# a group route, not a landing) and the trail supplies. The last crumb is the
-# day, inert because no daily archive exists to link — the same shape
-# grack.com renders (`Home > Blog > 2026 > June > 25`).
-#
-# The note keeps a year crumb despite its collection declaring no `trail`,
-# because the archive's set names both collections and therefore claims it too.
-# That is engine behaviour this fixture PINS rather than endorses.
-#
-# It used to name only `posts` and still see the notes, because `from` a
-# collection quietly meant every collection of that KIND. `from` scopes to what
-# it names now (§5c), so the union that was implicit is written out — and this
-# fixture is what caught the change: naming one collection dropped `_drafts`
-# from every listing, which is precisely the silent failure the union spelling
-# exists to prevent.
+# Crumbs: URL climb plus declared trail.
 extends = "none"
 
 [site]
@@ -75,7 +47,7 @@ trail = "yearly_archive"
 from = ["posts", "drafts"]
 order_by = "-date"
 
-# Paginated, so the climb has a landing with a page stamp to find.
+# Paginated: the climb finds a landing.
 [views.blog_index]
 paths = ["/blog/", "/blog/page/{n}/"]
 from = "published"
@@ -90,9 +62,7 @@ group_by = "date.year"
 layout = "card"
 title = "{year}"
 
-# A titleless listing: no `title`, so the heading resolves to "" through the
-# i18n string layer and the <h1> collapses (§4d). The config key `uncharted`
-# must NOT surface as a heading — the failure this pins.
+# Titleless view: heading collapses to empty.
 [views.uncharted]
 path = "/uncharted/"
 from = "published"

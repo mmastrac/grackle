@@ -64,8 +64,7 @@ small {
 	font-size: var(--size-sm);
 }
 
-// The custom widget wrapper `grackle.toml` declares (§5d). A theme that
-// does not style it still renders the body — an unknown element is a span.
+// Custom widget wrapper declared in grackle.toml.
 callout {
 	display: block;
 	background: var(--bg-sunken);

@@ -1,15 +1,4 @@
-# The NEAREST rung of the theme ladder: an axis member's
-# field, set on the row at render time.
-#
-# `[axes.theme] field = "theme"` means every one of its values IS a theme
-# spec — `axis_field(r, "theme")` beats the row's own in all five render
-# paths — and nothing validated them anywhere. A typo here multiplied the URL
-# space first and failed at render second, with the theme named and neither
-# the axis nor the value's position named.
-#
-# The `field` itself is deliberately NOT checked against anything (q53: a
-# member may differ purely presentationally, so no field is inert). It is the
-# value that has to answer, and only when the field is one the engine reads.
+# Axis member theme values are validated.
 extends = "none"
 
 [site]
@@ -64,7 +53,7 @@ long_date = "@months[{month}] {day}, {year}"
 name = "entries"
 source = "."
 
-  # The rule that spends the axis is the rule that opts its rows in.
+  # Spending the axis opts rows in.
   [[collections.rules]]
   match = { pattern = "**/*.md", front_matter = true }
   route = "/{theme}/{stem}/"
@@ -73,8 +62,7 @@ source = "."
   match = "**/*"
   route = "/{path}"
 
-# `loud` exists; `nosuch` does not, and would have rendered a whole member of
-# the axis — every row, at its own URL — through a theme that is not there.
+# The value is checked, the field free.
 [axes.theme]
 values = ["loud", "nosuch"]
 field = "theme"

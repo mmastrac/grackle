@@ -1,13 +1,13 @@
 # grackle 1.0: the list
 
-The release checklist. The MERGE and IO build ledgers are closed and retired to
-git history (`git show 58d574e:grackle/IO.md`, `.../MERGE.md`), and their
-remaining Matt-only calls live here. This file is the only pending task list.
-`DESIGN.md` section 11 is the authority for open *design* questions. Where a
-question has 1.0 exposure it gets one line here and a pointer, never a copy.
-`THEME.md` and `themes/DESIGN.md` are specs the checkboxes below point at, and
-they carry no second list. The compressed prose the design docs gave up is retired to git
-history (`git show 2efc521:grackle/GRAVEYARD.md`).
+The release checklist, and the only pending task list. The code is the
+design documentation for everything built. `DESIGN.md` holds unbuilt designs
+and open design questions: where a question has 1.0 exposure it gets one
+line here and a pointer, never a copy. `THEME.md` and `themes/DESIGN.md` are
+specs the checkboxes below point at, and they carry no second list. Retired
+ledgers and prose live in git history (`git show 803e090:DESIGN.md`,
+`git show 58d574e:grackle/IO.md`, `.../MERGE.md`,
+`git show 2efc521:grackle/GRAVEYARD.md`).
 
 Ordering is rough priority within each group. It says nothing across groups.
 Items marked *(from doc prose)* were harvested from documentation rather than
@@ -56,11 +56,11 @@ Remaining:
 Rung 0 (`[site] theme`) and rung 1 (root `.style.scss`) are built.
 Everything below is `themes/DESIGN.md` section 3-section 5, specced and unbuilt.
 
-- [ ] `theme.toml` and `extends` chains: rung 3. `theme.rs` now parses
-      `theme.toml` (`[subthemes]`, 2026-08-05) and *refuses* `extends` /
-      `contract` as unbuilt, so the file exists and inheritance does not.
-      Remaining: fragment union (child wins), CSS concatenation,
-      cycle/unknown-parent errors naming the chain. (themes/DESIGN.md section 3)
+- [ ] `theme.toml` and `extends` chains: rung 3. `theme.rs` parses
+      `theme.toml` (`[subthemes]`) and refuses `extends` / `contract` as
+      unbuilt, so the file exists and inheritance does not. Remaining:
+      fragment union (child wins), CSS concatenation, cycle/unknown-parent
+      errors naming the chain. (themes/DESIGN.md section 3)
 - [ ] Nested `@layer` down the chain: `@layer theme.root, theme.mid,
       theme.leaf` so a child always outranks its parent by layer and
       `revert-layer` walks one step at a time. Plain concatenation recreates the
@@ -91,11 +91,12 @@ Everything below is `themes/DESIGN.md` section 3-section 5, specced and unbuilt.
 - [ ] Child themes invalidate on ancestor edits: the chain is known at load,
       so invalidate by every chain member's key.
 - [ ] `head.html` theme fragment: appended after the computed facts, for
-      themes wanting their own head content (fonts). *(from doc prose)* (section 5g)
-- [ ] Per-theme head-fact selection: the engine renders all head facts. section 4e
-      moved the head into config (`[html.head.*]`), so the *shape* of this
-      changed: it is now "can a theme override a config table" rather than
-      "which facts does `theme.toml` list". Re-decide before building. (section 0, section 5a, section 4e)
+      themes wanting their own head content (fonts). *(from doc prose)*
+      (themes/DESIGN.md section 5)
+- [ ] Per-theme head-fact selection: the head moved into config
+      (`[html.head.*]`), so the shape of this changed: it is now "can a theme
+      override a config table" rather than "which facts does `theme.toml`
+      list". Re-decide before building.
 - [ ] Forced-colors mode: claimed from spec for vanilla and the gallery,
       never tested.
 
@@ -103,43 +104,45 @@ Everything below is `themes/DESIGN.md` section 3-section 5, specced and unbuilt.
 
 - [ ] Base-theme breaking-change policy: the base *config* has one ("base
       changes that mint URLs are breaking"). The base theme has the same
-      exposure and no policy, and the favicon fix was the forcing case. (section 4d
-      honest edges)
+      exposure and no policy, and the favicon fix was the forcing case.
 
 ## Unbuilt, and carrying no q number
 
-Everything here is specced somewhere and owned by nobody. *(all from doc prose)*
+Everything here is specced in `DESIGN.md`'s unbuilt designs (or noted where)
+and owned by nobody. *(all from doc prose)*
 
 - [ ] Authored `.rewrite.toml` rules: the full rule table with selectors and
-      wrapping. Stage A shipped the narrow HTML-source-link rewrite, and the general
-      form waits for a second consumer. (section 6d)
+      wrapping. Stage A shipped the narrow HTML-source-link rewrite, and the
+      general form waits for a second consumer. (DESIGN.md, authored rewrites)
 - [ ] Routeless `{% view %}` embeds follow their embedding page's locale:
       landing self-embeds already render the route's own partition, but
       routeless members are computed once at the canonical locale
-      (`views.rs` `insert_routeless`). (section 6f, section 5h)
+      (`views.rs` `insert_routeless`).
 - [ ] Orphaned translation warning: `index.fr.md` with no French rows should
-      warn. (section 5h)
+      warn.
 - [ ] Mode-B prose is structurally excluded from the search index: a
-      landing's content route never reaches the searchable set. (section 5h)
+      landing's content route never reaches the searchable set.
 - [ ] Explicit `parent =`, for the edge where URL nesting lies about parent
-      structure. Unneeded so far, and named so the absence is deliberate. (section 5h)
+      structure. Unneeded so far, and named so the absence is deliberate.
 - [ ] The md shell: markdown serialization of part maps. The forcing consumer
-      is `/llms.txt` (today a script-shell experiment). (section 5g)
+      is `/llms.txt` (today a script-shell experiment). (DESIGN.md, the md
+      shell)
 - [ ] Home and the manual lift to landings: home is still the queryless
       landing (`route = "/"`, `content = "index.html"`), and the manual waits for
       the section tree to be a landing's listing. The example search's `stem
-      != "index"` filter survives until they do. (section 5h)
+      != "index"` filter survives until they do.
 - [ ] `serve` walks the fanout: `Graph::fanout` / `Graph::pull` are built
-      (section 5j), and serve still re-renders the whole map. The item that turns section 2's
-      typed keys from a design into machinery. (section 7, section 9b)
+      and serve still re-renders the whole map. The item that turns the typed
+      invalidation keys from a design into machinery. (DESIGN.md, incremental
+      serve)
 
-## section 11 questions with 1.0 exposure
+## Design questions with 1.0 exposure
 
-One line each. `DESIGN.md` section 11 carries the design. Everything else
-there is a design question with no release consequence.
+One line each. `DESIGN.md` carries the design. Everything else there is a
+design question with no release consequence.
 
 - [ ] q26: body-image dimensions. Post bodies still ship without them;
-      layout shift site-wide until the section 6d rewrite stage reaches `{% image %}`.
+      layout shift site-wide until the rewrite stage reaches `{% image %}`.
 - [ ] q28: redirects for restructured URL trees. No mechanism, and the
       migration story is a headline 1.0 feature.
 - [ ] q50 / q45: the forgotten-hole warning. A variant fragment missing a
@@ -183,7 +186,7 @@ Methods worth repeating. Several produced numbers now quoted in the docs that
 nobody has re-measured since the base config, the flag move and the head fold.
 
 - Cross-site render parity: grack.com, field-notes, minimal, raw, theme-preview,
-  byte-identical under the base config. The measurement section 4d rests on.
+  byte-identical under the base config.
   Re-measured 2026-08-08 across the url/embedding/search/expression/rank config
   folds: grack.com byte-identical build-over-build at every step, and the
   example parity tests stayed green throughout.
@@ -192,14 +195,14 @@ nobody has re-measured since the base config, the flag move and the head fold.
 - Minimal-site line count: the number `examples/minimal` exists to carry. 27 ->
   0 under the base config. Re-run whenever defaults change, and a rise wants a
   reason. Still 0 on 2026-08-08, after the url/embedding/search folds.
-- The seams audit (section 9b): do the crate boundaries still hold after the base
+- The seams audit: do the crate boundaries still hold after the base
   config, the flag move and the head fold? (Three separately-harvested seams
   audits collapse to this one.)
-- The 36-site backtest (section 7b): re-run against the current model to catch
+- The 36-site backtest: re-run against the current model to catch
   structural gaps the last survey could not see.
-- The markdown gap (section 8a): the 97-post blind spot is unresolved, and the
+- The markdown gap (q21): the 97-post blind spot is unresolved, and the
   90% figure is over an unrepresentative 230.
-- The archetype audit (section 5e): walk document/sidenotes, gallery, masonry,
+- The archetype audit: walk document/sidenotes, gallery, masonry,
   full-bleed, timeline, dense index against the current part schema.
 - The portability falsifier: every row through every gallery theme and no
   theme, asserting each row keeps its name. In place, and re-run per release.

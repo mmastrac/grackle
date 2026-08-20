@@ -1,21 +1,4 @@
-# The fence: a profile may never change what LOADS (§4a).
-#
-# `[profiles.drafts.collections]` is the whole of this fixture. It is a
-# perfectly good config table — that is the danger — and merged over the
-# config it would give this projection a SECOND DATABASE: different rows,
-# different filename parsing, a different answer to "what is content". Two
-# projections would then not be comparable, one resident db could not answer
-# for several, and `--profile` would have become a second config file, which
-# is the accretion (five Jekyll configs with three opinions about `exclude`)
-# this whole design exists to refuse.
-#
-# So the fence is checked at load, for every declared profile, with no
-# `--profile` anywhere: the error below is what this site does instead of
-# building.
-#
-# Mutation check: delete the `fence` call in `check_profiles` (and in
-# `project`) and this site BUILDS — silently, having loaded `_notes` under
-# the `drafts` projection and nothing under the default one.
+# A profile never changes what loads.
 
 [site]
 url = "https://example.com"
@@ -27,6 +10,7 @@ name = "posts"
 source = "_posts"
 file = ["{date.year}-{date.month}-{date.day}-{slug}"]
 
+# Checked at load, without --profile.
 [profiles.drafts]
 
   [[profiles.drafts.collections]]

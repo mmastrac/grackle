@@ -1,6 +1,4 @@
-# A union naming a SET (DESIGN.md §5c). A union ranges over collections; it is
-# not a general "union of two queries", which is a query operation this does not
-# attempt. The error says how to narrow a set instead — compose over it.
+# A union ranges over collections only.
 extends = "none"
 
 [site]

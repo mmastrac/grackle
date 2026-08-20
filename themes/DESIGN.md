@@ -1,9 +1,8 @@
 # Themes: distribution, inheritance, and the floor
 
-This file is self-contained: everything it assumes from `../DESIGN.md` (section 5a,
-section 5b, section 5e) is restated in section 0. Pending work lives in
-`../TODO-1.0.md` (theme ladder, chrome parts), and this file is the spec those
-checkboxes point at.
+This file is self-contained: everything it assumes from the engine is
+restated in section 0. Pending work lives in `../TODO-1.0.md` (theme ladder,
+chrome parts), and this file is the spec those checkboxes point at.
 
 The pain being designed away: in most SSGs a theme is a submodule, a fork, or a
 hand-copied directory, and the moment you touch one file you can never update

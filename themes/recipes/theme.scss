@@ -106,9 +106,7 @@ main {
 		border-top: 1px dashed var(--muted);
 	}
 
-	// The language switcher (§6f): the translations axis relocated to the
-	// card's top-right corner by CSS — same move as the default theme,
-	// wearing this kitchen's chip.
+	// CSS moves the translations relation here.
 	position: relative;
 
 	.relation[data-relation="translations"] {
@@ -188,9 +186,7 @@ main {
 	padding-bottom: 2rem;
 }
 
-// The landing's embedded listing (q45): the /recipes/ index page places
-// {% view recipes_index %} in its own prose, and the rows arrive here —
-// styled as this kitchen's tabs, nothing like the default theme's cards.
+// The landing embeds this view's rows.
 .recipe-list {
 	list-style: none;
 	margin: 1.5rem 0 0;
@@ -215,10 +211,7 @@ main {
 	}
 }
 
-// Subtheme subselection (§5a): `theme: "recipes:spicy"` stamps
-// data-subtheme="spicy" on <html> via the shell's attribute hole; the theme's
-// CSS takes it from there — no engine branching, no new theme. The accent it
-// repaints is a token (_tokens.scss); the 🌶 it adds is this rule.
+// `theme: "recipes:spicy"` stamps data-subtheme.
 html[data-subtheme~="spicy"] {
 	[data-kind="document"] > [data-slot="title"]::after {
 		content: " 🌶";

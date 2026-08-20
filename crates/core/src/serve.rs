@@ -63,7 +63,7 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
     // would need a rebuild before the preview moved. When the source tree this
     // binary came from is still on disk, read from it instead, so the base
     // gets the same edit-reload loop the gallery has.
-    if crate::base::use_source_tree_if_present() {
+    if crate::base::enable_dev_source() {
         println!("grackle: base theme is live from the source tree (dev build)");
     }
     let t = Instant::now();
@@ -312,7 +312,7 @@ fn spawn_watcher(
     }
 
     // The engine's own base, when a dev build reads it from source
-    // (`base::use_source_tree_if_present`). It sits outside the site, so
+    // (`base::enable_dev_source`). It sits outside the site, so
     // nothing else watches it.
     if let Some(base) = crate::base::dev_source() {
         let _ = watcher.watch(base, RecursiveMode::Recursive);

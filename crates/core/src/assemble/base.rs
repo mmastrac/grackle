@@ -48,7 +48,7 @@ static DEV_SOURCE: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 /// Enable the disk path if this binary was built from a source tree that is
 /// still present. Returns whether it took effect, so `serve` can say so.
-pub fn use_source_tree_if_present() -> bool {
+pub fn enable_dev_source() -> bool {
     let dir = option_env!("CARGO_MANIFEST_DIR")
         .map(|d| Path::new(d).join("assets/base"))
         .filter(|d| d.is_dir());

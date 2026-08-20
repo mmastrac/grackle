@@ -1,14 +1,4 @@
-# Per-group `content` (§5c): a grouped view mints one route per group, and a
-# TEMPLATED `content` gives each its own words. `content = "{group:key}/index.md"`
-# resolves per route — `/alpha/` embeds `alpha/index.md`, `/beta/` embeds
-# `beta/index.md` — so one declaration gives two landings their own prose, where
-# before a landing could claim only one fixed row.
-#
-# Each claimed row loses its own standalone route (the landing owns the URL) and
-# leaves every query, exactly as a literal claim does — only settled after the
-# routes exist, because the group keys are not known until then. The claim is a
-# PROMISE: a group whose `{key}/index.md` is missing is a load error (see the
-# `per-group-content-missing` fixture).
+# default_content tolerates a missing group file.
 extends = "none"
 
 [html.head.link]
@@ -49,9 +39,7 @@ file = ["{date.year}-{date.month}-{date.day}-{slug}"]
   match = "**/*.{md,markdown}"
   route = "/blog/{slug}/"
 
-# The tree holds the per-group landing bodies. Each `<key>/index.md` would land
-# at `/<key>/` on its own — the same URL its group's view route claims — but the
-# claim withholds that standalone route, so there is no collision.
+# Claimed rows lose their standalone route.
 [[collections]]
 name = "entries"
 source = "."

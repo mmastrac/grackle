@@ -92,10 +92,7 @@
 	--print-fg: #000000;
 }
 
-// Dark is a palette swap and nothing else — every rule in this theme reads
-// the same names. `prefers-color-scheme` decides by default; a row forces
-// it with `theme: "ledger:dark"` or `theme: "ledger:light"`, which the
-// engine stamps as `data-subtheme` on <html> (§5a subselection).
+// Dark is a palette swap only.
 @mixin palette-dark {
 	color-scheme: dark;
 	--bg: #16150f;

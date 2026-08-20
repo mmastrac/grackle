@@ -215,9 +215,7 @@ short_date = "{day} @months_short[{month}] {year}"
 medium_date = "{day} @months[{month}] {year}"
 long_date = "@months[{month}] {day}, {year}"
 
-# Indexed tables: decimal string keys → LocalizedStr. Taken whole on merge —
-# a site that overrides `months` restates the table. Titles/crumbs look up
-# entries with `@months[{month}]` (§6f).
+# Tables merge whole; an override restates all.
 [i18n.tables.months]
 1 = "January"
 2 = "February"
@@ -257,9 +255,7 @@ long_date = "@months[{month}] {day}, {year}"
 [[collections]]
 name = "posts"
 source = "_posts"
-# The extractor's default for this collection's rules (§4): a rule
-# may name its own `file`, and a rule routing by path tokens alone
-# (`/{dir}/{stem}/`) needs none at all.
+# Default filename pattern for extraction rules.
 file = ["{date.year}-{date.month}-{date.day}-{slug}"]
 # Posts are a timeline
 order_by = "-date"

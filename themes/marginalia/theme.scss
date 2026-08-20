@@ -1,18 +1,4 @@
-// marginalia — a two-column reading theme in the Tufte manner: the text
-// keeps a narrow measure and everything that is *about* the text (crumbs,
-// date, tags, the page outline, sidenotes) moves into a margin column
-// beside it.
-//
-// This is the archetype test (§5e) run against the hardest layout in the
-// book: no engine change, no new part, no fragment gymnastics. The margin
-// column is `grid-template-columns` and the parts are placed by
-// `grid-area`, which is why the fragments below stay in reading order —
-// a screen reader and the null theme still see crumbs, then title, then
-// body, whatever the grid does with the pixels.
-//
-// It is also deliberately PARTIAL (§5e step 4): there is no pagination,
-// link or page_link fragment here. Those kinds fall through to the
-// canonical rendering and are styled by their `data-kind`, below.
+// Grid placement keeps fragments in reading order.
 
 @import "tokens";
 @import "skin";
@@ -214,10 +200,7 @@ a[data-kind="tag"] {
 }
 
 // -------------------------------------------------------------- sidenotes
-// Not an engine feature: `<sidenote>` is a custom widget the site declares
-// in grackle.toml (§5d), so the note sits inline in the markdown source
-// and this rule moves it out. Four lines, which is what §5e claimed
-// margin notes should cost a theme.
+// sidenote is a custom widget from grackle.toml.
 
 sidenote {
 	display: block;
@@ -354,9 +337,7 @@ sidenote {
 	white-space: nowrap;
 }
 
-// The translations axis, relocated (§6f) — here it belongs at the top of
-// the margin column, which is where this theme puts everything about the
-// page rather than in it.
+// The translations relation moves to the margin.
 [data-kind="relation"][data-relation="translations"] {
 	display: block;
 	margin: 0;
@@ -397,9 +378,7 @@ sidenote {
 }
 
 // ---------------------------------------------- kinds this theme declines
-// No pagination/link/page_link fragment exists here, so the engine renders
-// them canonically (§5e): `data-kind` on the root, `data-slot` on each
-// part. Styling that markup directly is the whole cost of being partial.
+// Undeclared kinds fall through to canonical rendering.
 
 [data-kind="pagination"] {
 	display: flex;

@@ -145,8 +145,7 @@
 }
 
 // -------------------------------------------------- section tree, outline
-// The same recursive `outline_entry` fragment fills both (§6e). Only the
-// framing is different, and both are token geometry.
+// Same recursive fragment; only framing differs.
 
 .doc-section,
 .doc-outline {
@@ -360,9 +359,7 @@ a[data-kind="tag"] {
 }
 
 // --------------------------------------------------------------- gallery
-// CSS-columns masonry: the §5e interim, until native masonry is Baseline.
-// The engine's dimension facts fill width/height on every img, so the
-// browser reserves the space and nothing shifts as images arrive.
+// CSS columns until native masonry is Baseline.
 
 .gallery .masonry {
 	columns: var(--gallery-min);
@@ -458,7 +455,7 @@ a[data-kind="tag"] {
 	white-space: nowrap;
 }
 
-// The translations axis, relocated (§6f) into the document header rail.
+// CSS moves the translations relation here.
 [data-kind="relation"][data-relation="translations"] {
 	position: absolute;
 	top: 0;
@@ -547,7 +544,7 @@ a[data-kind="tag"] {
 }
 
 
-// Listing-as-concat (THEME.md §3): members land directly in content.
+// Members concatenate directly into content.
 .doc-body:has(> .card) {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

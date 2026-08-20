@@ -1,10 +1,4 @@
-// Chrome primitives (themes/DESIGN.md §10): the structural tier, always on.
-// Everything here is mechanics a theme would have to re-derive — how a
-// widget button sits, how a dropdown panel floats, how the skip link hides
-// until a keyboard asks for it. The decorated look (borders, radius, hover)
-// is the skin's, in _skin.scss, by the same imposed/offered split as the
-// type ladder. Every selector is engine vocabulary: data-chrome and
-// data-slot, never a class, and every value is a token.
+// Chrome primitives: structural tier, always on.
 
 // The cluster is a grouping for the PART layer, not for layout: its
 // children join the header's flow as if the wrapper were not there, so a

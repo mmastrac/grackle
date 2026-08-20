@@ -13,7 +13,7 @@ engine.
 | [`atlas`](atlas/) | 8 | sticky section tree, cards, gallery | one theme covers docs, a card index and a photo wall |
 | [`miroir`](miroir/) | 8 | fixed sidebar rail, card feed, accent chrome | a strongly art-directed look is still tokens + geometry |
 | [`almanac`](almanac/) | 17 | warm cream column, serif, full fragment set | the whole slot vocabulary dressed at once: field-notes' house theme |
-| [`recipes`](recipes/) | 9 | dark centered header, sans-serif, recipe cards | a subtree can look nothing like the rest of its site (DESIGN.md section 5b) |
+| [`recipes`](recipes/) | 9 | dark centered header, sans-serif, recipe cards | a subtree can look nothing like the rest of its site |
 | [`kitty`](kitty/) | 6 | full-bleed blurred header, sans-serif, light/dark | a port of an outside theme (Zola's "serene"): one palette, dark by `prefers-color-scheme` |
 
 ## View them

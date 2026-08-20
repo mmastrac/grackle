@@ -1,17 +1,4 @@
-# Two axes over ONE row: the cartesian product of routes (q53's composition
-# edge). Before this, two axes over one row collided; now each spends its own
-# segment and they multiply.
-#
-# `page.md` spends both `{palette}` and `{flavor}`, so it lands at 2×2 = 4 URLs,
-# one per member-tuple — §4's "a row renders at one route" is broken only along
-# axes, and two of them compose rather than collide. `[views.grid]` does the
-# same for a VIEW: `axis = ["palette", "flavor"]` materializes it at the product.
-#
-# `palette` and `flavor` are both presentational fields — no render path
-# consults either — so every member proves a field need not be wired: each route
-# carries BOTH `data-axis-*` on the root, with the two custom properties sharing
-# one `style`. Canonical is (plain, sweet) — the first of each axis — and only
-# it reaches `sitemap.xml`, because an alternate is not a second document.
+# Two axes compose: one route per member-tuple.
 extends = "none"
 
 [html.head.link]
@@ -45,8 +32,7 @@ hidden = { type = "bool" }
 name = "entries"
 source = "."
 
-  # The rule that spends the axes opts the row in (q53 step 2). This one names
-  # both placeholders, so its rows sit on both axes.
+  # Spending the axes opts rows in.
   [[collections.rules]]
   match = { pattern = "page.md", front_matter = true }
   route = "/{palette}/{flavor}/page/"
@@ -55,8 +41,7 @@ source = "."
   match = "**/*"
   route = "/{path}"
 
-# The first value of each axis is canonical: what `rel="canonical"` names and
-# the only member a `*` view sees.
+# The first value is the canonical member.
 [axes.palette]
 values = ["plain", "fancy"]
 field = "palette"
@@ -65,8 +50,7 @@ field = "palette"
 values = ["sweet", "salty"]
 field = "flavor"
 
-# A VIEW across both axes: 4 listing URLs, the product of the two. The path
-# spends each axis with its own segment, the same way the row's rule does.
+# One declaration, one route per member-tuple.
 [views.grid]
 path = "/{palette}/{flavor}/all/"
 from = "entries"

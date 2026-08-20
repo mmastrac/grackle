@@ -1,8 +1,8 @@
 # The grackle manual: outline
 
 Status: outline only. Prose at release. `[unbuilt]` = not built (flag in text).
-Section numbers point at `DESIGN.md`, the design authority. The manual is
-its user-facing projection.
+The manual and the code are the reference for everything built; `DESIGN.md`
+keeps only unbuilt designs and open questions (qNN).
 
 ---
 
@@ -16,7 +16,7 @@ grackle/manual/
   grackle.toml
   .section                 # chapter tree → nav
   .slots/nav.md
-  index.md                 # landing, claims view:chapters (mode B, §5h)
+  index.md                 # landing, claims view:chapters (mode B)
   start/*.md               # Part I
   shape/*.md               # Part II
   scale/*.md               # Part III
@@ -31,34 +31,34 @@ grackle/manual/
 |---|---|
 | tree + pages | every chapter |
 | posts + archives + feed | release notes |
-| `.section` + `order:` | chapter nav, path axis (section 6e) |
-| `toc:` via marker | long chapters, heading axis (section 6e) |
-| widgets | `[unbuilt]` / `note` boxes (section 5d) |
-| row + `view:` links (strict default) | cross-refs (section 6a) |
+| `.section` + `order:` | chapter nav, path axis |
+| `toc:` via marker | long chapters, heading axis |
+| widgets | `[unbuilt]` / `note` boxes |
+| row + `view:` links (strict default) | cross-refs |
 | `[sets]` / `[routes]` | `chapters` set; `/reference/`, `/news/` |
 | landings mode B | `/reference/`, `/` |
 | `.schema.toml` | `reference/` -> `since:`, `status:` |
 | CEL fields | `summary`/`toc`/`hero` on `/news/` |
 | row faces | `card` on `/news/`; `row.html` for chapters |
 | row `shell:` (`raw`/`html`) | one verbatim imported artifact |
-| base config (`extends`) | near-empty `grackle.toml` (section 4d) |
+| base config (`extends`) | near-empty `grackle.toml` |
 | axes | shell-axis md twin per page (q53) |
 | sidecars | title/alt for non-FM files |
-| profiles + `_drafts` | in-progress chapters (section 4a) |
+| profiles + `_drafts` | in-progress chapters |
 | search fold | manual search |
 | root `.style.scss` | accent token override |
 | themes | differences over base only |
-| inspector | `/__debug/` source/URL trees (section 7c) |
+| inspector | `/__debug/` source/URL trees |
 | i18n | `[axes.locale]` + `.fr.md` chapter |
 
 - No engine special-casing for the manual.
-- What the manual can't express becomes a section 11 finding.
+- What the manual can't express becomes a `DESIGN.md` open question.
 
 ### Voice / pedagogy
 
 1. Files before concepts.
 2. Database framing once in ch. 1; quiet until Part III.
-3. One law, three shapes (section 4d): per-key merge, merge-by-source, shadow-by-name: named in ch. 4, referenced forever.
+3. One law, three shapes: per-key merge, merge-by-source, shadow-by-name: named in ch. 4, referenced forever.
 4. Show one real load-time error per mechanism chapter.
 5. `[unbuilt]` everywhere; ch. 36 for unbuilt. No aspirational present tense.
 6. No Part I -> Part III forward refs.
@@ -73,7 +73,7 @@ Reader: Jekyll/Hugo or none. Running site by ch. 3; no "view" before ch. 6.
 - Site = database in git; theme = stylesheet with placement opinions.
 - Pipeline map (unexplained): `file -> row -> query -> doc model -> parts -> slots -> CSS -> URL`.
 - Gets: no template logic, load-time errors, ~225ms builds.
-- Not: comments, memberships, live data, dynamic anything (section 7b -> ch. 34).
+- Not: comments, memberships, live data, dynamic anything (-> ch. 34).
 - Part I alone => working blog.
 
 ### 2. Install and the commands
@@ -96,7 +96,7 @@ Reader: Jekyll/Hugo or none. Running site by ch. 3; no "view" before ch. 6.
 ### 4. Front matter, defaults, and the one precedence law
 - Front matter wins; `permalink:` overrides every rule route (also 33d).
 - Rules: `defaults = {...}` for omitted keys.
-- Three shapes (section 4d):
+- Three shapes:
 - scalars / settings (`[site]`, FM, `defaults`): per key; nearest wins (FM -> tree -> config).
 - collections: merge by source; site rules prepend -> first-writer-wins for routes.
 - registries (`[sets]`, `[routes]`, `[markers]`, `[widgets]`, `[records]`, ...): shadow by name, whole entry (same as theme fragments, ch. 14).
@@ -135,7 +135,7 @@ Reader: Jekyll/Hugo or none. Running site by ch. 3; no "view" before ch. 6.
 
 ### 7. Listings that don't ship the whole blog
 - Problem: full bodies hidden by CSS.
-- Computed field = CEL: `[sets.published.fields] summary = 'truncate_chars(truncate_blocks(content, 4), 700)'`. TOML string = expr; other types = literal. Same surface as `where`/`rank`/head (section 5f).
+- Computed field = CEL: `[sets.published.fields] summary = 'truncate_chars(truncate_blocks(content, 4), 700)'`. TOML string = expr; other types = literal. Same surface as `where`/`rank`/head.
 - Stock: `toc = 'outline(content, 3)'`; `hero = 'cover ? cover : image ? image : images(content)[0]'`.
 - Fields inherit down `from`; nearest wins.
 - `summary` -> card face (ch. 14); no summary => full bodies. `/blog/` 160 KB -> 15.7 KB. `truncate_*` => `truncated` => `data-truncated`.
@@ -215,7 +215,7 @@ Reader: Part I working. One idea (ch. 12), never contradicted.
   ```
 
 - Choose: `[site] theme = "terminal"`. Loads every `themes/*` (skip `_`); `theme.scss` -> `/css/<name>.css`; dir `default` -> `/css/main.css`.
-- Theme cascade (authoritative): per row (section 5a).
+- Theme cascade (authoritative): per row.
   - Row side: FM -> rule `defaults` -> `[site] theme` -> dir named `default` -> base.
   - View side (top rung): route `theme` -> member unanimity (listings) / claimed row (landings) -> `[site] theme`. Declaration beats unanimity. Two URLs / two looks => axis (ch. 20).
 - Body renders through the row's theme as well as the shell.
@@ -264,7 +264,7 @@ Reader: Part I working. One idea (ch. 12), never contradicted.
 - Token contract (authoritative): edit `_tokens.scss`; `theme.scss` = geometry, no literals. Families: palette, type, space, geometry, links/motion, components. Base binds to system colours + `ui-*`. Paste a block across themes -> works. `--rule` = border shorthand.
 - Breakpoints = Sass vars (foot of `_tokens.scss`); media conditions resolve before custom props.
 - Baseline: nesting, `:has()`, container queries, `@layer`, subgrid, `aspect-ratio`.
-- Example: footnotes -> sidenotes ~4 lines grid. [unbuilt] needs notes stream (section 6d B).
+- Example: footnotes -> sidenotes ~4 lines grid. [unbuilt] needs notes stream.
 - `a:not([href])` = placeholder link conditional (current / nowhere).
 - Style engine facts: `aria-current`, `data-relation`, `data-truncated`, `data-tree`.
 - Trap (`marginalia`): flat fragment + CSS Grid = one row per child; floats for "beside", grid for "table".
@@ -453,7 +453,7 @@ Needs: routes (5), shells (19), flags (24). Case: large tree, mostly passthrough
   ```
 
 - Pipeline: `from -> where -> rank (+min_rank) -> limit`.
-- Env: `self` + `candidate` only; bare field = load error. section 5f exception to "other rows => view".
+- Env: `self` + `candidate` only; bare field = load error. the one expression-language exception to "other rows => view".
 - Relation name = membership value (finished limited list).
 - Functions (Rust only): `embedding_similarity`, `year_gap`, `levenshtein`. Bigger wins; distance wears `-`.
 - Grammar = CEL; `!(x in y)` for `not in`.
@@ -557,26 +557,26 @@ Documented limits (real, understood, deliberate: each gets its line here
 or in the chapter that teaches the feature):
 
 - Same-day posts are neither's neighbour: `earlier`/`later` compare
-  day-level dates with strict `<`. (section 6g; ch. teaching relations)
+  day-level dates with strict `<`. (ch. teaching relations)
 - A cross-kind relation pool may compare only fields every candidate
-  carries; the rest errors at load where checkable. (section 6g)
+  carries; the rest errors at load where checkable.
 - A script shell's source is a content file: routed and published unless
-  excluded. (section 5g; ch. 16)
+  excluded. (ch. 16)
 - Silent variant degradation is the design: a row-requested variant the
   theme lacks falls back quietly; a fragment's own `data-fragment=` naming
   a missing fragment is a load error. The contrast is the teachable part.
-  (section 5e. The themes chapter)
+  (the themes chapter)
 - Bare-name invocation is deferred: every invocation writes the path form.
-  bubble-and-bucket returns with page bundles if ever. (section 6a)
+  bubble-and-bucket returns with page bundles if ever.
 - The embedding text is the `embedding` field's own expression (title,
   tags, body by default), so retitling re-embeds: "Related changed" after
-  a refactor is not semantic drift. (section 6b; visible in `[schema.fields]`)
+  a refactor is not semantic drift. (visible in `[schema.fields]`)
 - Footnote `id`s can collide when two footnoted posts list together;
-  theoretical today. (section 6d)
+  theoretical today.
 - The streaming rewriter's selector subset excludes `:first-of-type` and
-  `:has()` until verified. (section 6d)
+  `:has()` until verified.
 - A raw-HTML body's URLs cannot be told engine-derived from authored; one
-  rewrite-stage asymmetry, scoped to unavoidable cases. (section 6d)
+  rewrite-stage asymmetry, scoped to unavoidable cases.
 
 ### 36. What isn't real yet
 Ledger (from `TODO-1.0.md`):
@@ -595,7 +595,7 @@ Ledger (from `TODO-1.0.md`):
 0. Resync against `master` done (row+faces, CEL, shells, routes/sidecars, locale-as-axis). Ch. 16 thin by design (gap).
 1. Chapter count: 16 gap to close later. Consider merges: 3+5+6; 27+28; 34+35. Hold Part I merge until prose.
 2. ~~Part I need a theme?~~ No: base in binary. Residual: ch. 3 screenshot base vs immediate gallery `cp -r`? Lean screenshot-base.
-3. [unbuilt]-heavy ch. 26/27 premature for v1? Hold out; ch. 36 carries until section 6d B.
+3. [unbuilt]-heavy ch. 26/27 premature for v1? Hold out; ch. 36 carries until the notes stream lands.
 4. Release notes as posts imply a publishing schedule. OK?
 5. Deploy: `grackle/manual/` -> `grack.com/grackle/`? Own repo later?
 6. Ch. 25 (migration) half [unbuilt]: ship loud [unbuilt]s, or hold for `<title>` derive / q50 / q28?

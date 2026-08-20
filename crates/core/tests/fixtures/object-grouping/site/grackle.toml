@@ -1,20 +1,4 @@
-# Grouping and pagination over the OBJECTS table (DESIGN.md §5c).
-#
-# Both were refused outright until the two materializers merged: objects went
-# through a second function that never grew them, and its error said "not
-# supported yet". The tell was in `views.rs::check_group_chain`, which carried a
-# `Kind::Objects` arm the dispatch made unreachable — grouping validation for
-# objects had been written and could never run.
-#
-# Three things are visible in the blessed output:
-#
-#   /media/png/            three pngs at two to a page...
-#   /media/png/page/2/     ...so the third is on its own page
-#   /media/jpg/            two jpgs, one page, and NO page/2 — pagination is
-#                          per group, not over the whole partition
-#
-# `extends = "none"` so the base's own routes stay out of the way; this fixture
-# is about one view.
+# Objects table: grouping and pagination.
 extends = "none"
 
 [site]
@@ -44,10 +28,7 @@ name = "objects"
   match = "**/*.{png,jpg}"
   route = "/{path}"
 
-# An objects collection has no `source` — its rules pick its rows out of the
-# tree walk rather than it owning a directory — so something has to root the
-# walk.
-# Without this the site loads zero rows and says nothing about it.
+# Roots the walk; else zero rows.
 [[collections]]
 name = "entries"
 source = "."
@@ -56,10 +37,7 @@ source = "."
   match = "**/*"
   route = "/{path}"
 
-# `ext` is a column of the narrow object vocabulary, which is what makes Matt's
-# case — all the jpegs at one route, the pngs at another — a `group_by` rather
-# than a hand-written route per extension. `order_by` is declared: lexical by
-# luck is not a contract.
+# Lexical order is luck; declare order_by.
 [views.by_ext]
 paths = ["/media/{key}/", "/media/{key}/page/{n}/"]
 from = "objects"

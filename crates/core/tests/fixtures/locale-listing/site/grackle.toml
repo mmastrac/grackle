@@ -1,6 +1,4 @@
-# q47: a listing view renders a language switcher. A French reader on /fr/blog/
-# gets a way back to /blog/ — the axis slot, computed for the view route from its
-# own routes in other locales (the same mechanism a row uses through by_logical).
+# A listing view renders a language switcher.
 extends = "none"
 
 [site]

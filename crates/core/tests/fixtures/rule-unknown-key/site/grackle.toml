@@ -1,7 +1,4 @@
-# A rule is not a bag: it carries `match`, `route`, `front_matter`,
-# `on_demand` and `defaults`, and nothing else. `theme` on a rule reads like
-# it should work — the theme cascade names the rule rung (§5a) — but a rule
-# says it through `defaults`, and the bare key was silently dropped.
+# Stray rule key is a load error.
 extends = "none"
 
 [site]

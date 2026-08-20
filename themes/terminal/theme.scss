@@ -336,8 +336,7 @@ a[data-kind="tag"] {
 	white-space: nowrap;
 }
 
-// The translations axis, relocated (§6f) — a row of bracketed locale
-// switches pinned to the top right, the way a status line would carry it.
+// Locale switcher: bracketed member links.
 [data-kind="relation"][data-relation="translations"] {
 	position: absolute;
 	top: 0;

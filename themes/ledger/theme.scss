@@ -190,9 +190,7 @@ a[data-kind="tag"] {
 	}
 }
 
-// `truncated` is a flag part, so the engine stamps `data-truncated` on the
-// fragment root (§5e) — the fade is a CSS rule on a fact, not a template
-// branch. Nothing renders the word "more" but this.
+// A flag part stamps the fragment root.
 .summary[data-truncated] .summary-body {
 	position: relative;
 
@@ -277,9 +275,7 @@ a[data-kind="tag"] {
 	white-space: nowrap;
 }
 
-// The language switcher is the `translations` relation, relocated by CSS
-// (§6f): it keeps its place in reading order and in the accessibility tree,
-// and only its geometry changes. No engine mechanism was added for it.
+// CSS moves the translations relation here.
 [data-kind="relation"][data-relation="translations"] {
 	position: absolute;
 	top: 0;
@@ -310,8 +306,7 @@ a[data-kind="tag"] {
 }
 
 // -------------------------------------------------- section tree, outline
-// Both come from the same recursive `outline_entry` fragment (§6e); only
-// the framing differs.
+// Same recursive fragment; only framing differs.
 
 .doc-section,
 .doc-outline {

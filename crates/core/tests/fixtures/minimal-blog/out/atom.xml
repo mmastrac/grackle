@@ -15,8 +15,8 @@
 		<updated>2026-02-01T00:00:00+00:00</updated>
 		<id>https://example.com/blog/2026/02/01/second</id>
 		<content type="html"><![CDATA[<p>A post that asks search engines away, so the declared <code class="language-text highlighter-rouge">robots</code> meta has
-something to say on exactly one page — and <code class="language-text highlighter-rouge">noindex</code> being ordinary declared
-schema (§4e) is what lets front matter set it at all.</p>
+something to say on exactly one page. <code class="language-text highlighter-rouge">noindex</code> is ordinary declared schema,
+which is what lets front matter set it at all.</p>
 ]]></content>
 	</entry>
 	<entry>

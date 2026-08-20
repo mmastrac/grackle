@@ -16,10 +16,8 @@
 	--on-accent: #fff;
 }
 
-// Subtheme subselection (§5a): `theme: "recipes:spicy"` stamps
-// data-subtheme="spicy" on <html>, and the only thing spicy repaints is the
-// accent — so its one literal lives here with the rest. The 🌶 flourish that
-// rides along is a rule, and stays in theme.scss.
+// Subthemes stamp data-subtheme on html. Spicy repaints only the accent,
+// so its one literal lives here; the flourish rule stays in theme.scss.
 html[data-subtheme~="spicy"] {
 	--accent: #e04a00;
 }

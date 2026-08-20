@@ -1,23 +1,16 @@
 # The same site as `../minimal`, with nothing inherited.
 #
-# `extends = "none"` turns off the base config (DESIGN.md §4d), so everything
-# the engine would have supplied is written out below. The content tree is
-# byte-identical to minimal's, and a test holds the two builds to the same URL
-# set — which is what keeps this file honest. It is the base config *printed*,
-# and it cannot drift from the compiled one without a test going red.
+# `extends = "none"` turns off the base config, so everything the engine
+# would have supplied is written out below. The content tree is
+# byte-identical to minimal's, and a test holds the two builds to the same
+# URL set, so this file cannot drift from the compiled base.
 #
-# Read it for two reasons:
+# Inheriting is per key: a real site writes the few lines it disagrees with
+# and leaves the rest in the binary. `extends = "none"` is total control, at
+# the price of owning all of it.
 #
-#   1. To see what you get. Every default is a decision, and they are all here.
-#   2. To take one over. Inheriting is per key, so a real site does NOT copy
-#      this file — it writes the four lines it disagrees with and leaves the
-#      rest in the binary. Copying is what `extends = "none"` is for: total
-#      control, at the price of owning all of it forever.
-#
-# What `none` does NOT switch off: the part vocabulary (`parts.toml`) and the
-# base theme. Those are different substrates with their own opt-outs — a config
-# is not a stylesheet, and one switch for all three would be a worse story than
-# three honest ones.
+# `none` leaves on the part vocabulary (`parts.toml`) and the base theme;
+# each has its own opt-out.
 
 extends = "none"
 
@@ -26,17 +19,12 @@ url = "http://localhost:8080"
 title = "A grackle site"
 author = ""
 
-# The flag family is declared schema (§4e), not engine vocabulary — which is
-# why it has to appear here at all. Without these lines `where = "!draft"`
-# below is a load error naming the knowns, and that is the point:
-# `extends = "none"` means the site owns its whole vocabulary.
+# The flag family is declared schema, not engine vocabulary. Without these
+# lines `where = "!draft"` below is a load error naming the knowns.
 #
-# The ones below the flags are what the engine still READS by name — theme,
-# shell, slot, locale — declared so that a marker or a rule setting one is
-# type-checked like every other key. Undeclared, they are not
-# silently accepted either: front matter naming one, or a rule defaulting
-# one, is a load error naming the knowns. Their types are the engine's, so
-# those lines are copied exactly or left out. `toc` is with the flags.
+# `theme`, `shell`, `slot` and `locale` are what the engine still reads by
+# name, declared so a marker or rule setting one is type-checked. Their
+# types are the engine's, so those lines are copied exactly or left out.
 [schema]
 draft = { type = "bool" }
 hidden = { type = "bool" }
@@ -79,38 +67,32 @@ body = 'plain(content)'
 title = 'title ? title : url'
 date = 'date ? date + "T00:00:00+00:00" : ""'
 
-# The head, declared rather than compiled in (§4e). Every tag below is one
-# the engine used to emit from Rust.
+# The head, declared rather than compiled in.
 #
-# Each value is a §5f text expression over the row — or, for a listing, over
-# its route — plus `site.url` / `site.title` / `site.author`. An EMPTY result
-# emits no tag, which is §5e's "an empty part deletes its element" one layer
-# up, and is how every conditional here is spelled.
+# Each value is a text expression over the row (or, for a listing, over its
+# route) plus `site.url` / `site.title` / `site.author`. An empty result
+# emits no tag, which is how every conditional here is spelled.
 #
-# `url` here is the page's published URL, ABSOLUTE (origin + baseurl + path):
-# a head talks to the outside world, so the absolute form is the fact.
-# `relative(url)` recovers the root-relative path; `site.url` is
-# origin + baseurl.
+# `url` is the page's published URL, absolute (origin + baseurl + path): a
+# head talks to the outside world. `relative(url)` recovers the
+# root-relative path; `site.url` is origin + baseurl.
 #
-# A value may also be an *expand*: `{ from = "…", attr = 'expr', … }` emits
-# one tag per member of a candidate pool (`from` is the same word a relation
-# spells). That is how a variable-length list — `rel="alternate" hreflang` ×
-# n — folds into the same tables (§4e residue).
+# A value may also be an expand: `{ from = "...", attr = 'expr', ... }`
+# emits one tag per member of a candidate pool. A variable-length list
+# (`rel="alternate" hreflang` per locale) folds into the same tables.
 #
-# Three tables because there are three head elements, not three mechanisms:
+# Three tables because there are three head elements:
 #   [html.head.meta]      <meta name="K" content="V">
 #   [html.head.property]  <meta property="K" content="V">   (Open Graph)
 #   [html.head.link]      <link rel="K" href="V">
 # Plus a structured document:
 #   [html.head.jsonld]    <script type="application/ld+json">
-# Plus attribute maps on the skeleton (§4e):
+# Plus attribute maps on the skeleton:
 #   [html.html.attribute] <html K="V">
 #   [html.body.attribute] <body K="V">
 #
-# `noindex ? …` is CEL's own conditional, which is why it is spelled with `?`
-# rather than an `if_else()` the engine would have to register. §5d's
-# no-control-flow rule governs TEMPLATES; this is the expression surface, and
-# "which string does this meta take" has no fact-shaped spelling.
+# `noindex ? ...` is CEL's own conditional. The no-control-flow rule
+# governs templates; this is the expression surface.
 
 [html.html.attribute]
 lang = 'locale'
@@ -167,7 +149,7 @@ field = "locale"
 [i18n]
 axis = "locale"
 
-# Display vocabulary (§6f). See base.toml.
+# Display vocabulary. See base.toml.
 [i18n.strings]
 home = "Home"
 blog = "Blog"
@@ -183,8 +165,7 @@ page = "Page {n}"
 search = "Search"
 search_placeholder = "Search posts…"
 search_empty = "No posts match."
-# Chrome parts (themes/DESIGN.md): the feed link, the scheme control, and
-# the skip link.
+# Labels for the chrome parts.
 feed = "Feed"
 scheme_auto = "Colors: auto"
 scheme_light = "Colors: light"
@@ -252,10 +233,9 @@ file = ["{date.year}-{date.month}-{date.day}-{slug}"]
   route = "/blog/{year}/{month:02}/{day:02}/{slug}/"
   defaults = { shell = "html" }
 
-  # Neighbour lists (§6g). Dates are ISO strings and order as such;
-  # `rank(candidate.date)` makes the date itself the rank (biggest wins,
-  # so the nearest earlier post), and the minus sign flips `later` to
-  # smallest-wins, the nearest later one.
+  # Dates are ISO strings and order as such; `rank(candidate.date)` makes
+  # the date itself the rank (biggest wins, so the nearest earlier post),
+  # and the minus sign flips `later` to smallest-wins.
   [collections.relations.earlier]
   from = "published"
   where = "candidate.date < self.date"

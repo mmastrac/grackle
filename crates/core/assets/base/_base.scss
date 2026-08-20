@@ -45,10 +45,7 @@ body {
 	outline-offset: var(--space-xs);
 }
 
-// Links and media. Not typography — a placeholder link is engine
-// vocabulary (§5e rule 4: `<a>` with no href is how the engine says
-// "current page" or "nowhere to go"), and an image that overflows its
-// column is a bug in any theme.
+// Links and media.
 a {
 	color: var(--accent);
 	text-decoration-thickness: var(--underline);
@@ -58,9 +55,7 @@ a {
 a:hover {
 	color: var(--accent-hover);
 }
-// A placeholder link — `<a>` with no href — is the platform's own way to
-// say "this is the current item, or has nowhere to go" (§5e rule 4). It is
-// why crumbs, page numbers and index-less tree nodes need no conditional.
+// A placeholder link marks the current item.
 a:not([href]) {
 	color: var(--fg-muted);
 	text-decoration: none;

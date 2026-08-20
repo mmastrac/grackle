@@ -646,7 +646,7 @@ a[data-kind="tag"] {
 }
 
 
-// Listing-as-concat (THEME.md §3): members land directly in content.
+// Members concatenate directly into content.
 .doc-body:has(> .card) {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

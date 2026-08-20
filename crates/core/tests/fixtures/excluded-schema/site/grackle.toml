@@ -1,26 +1,4 @@
-# An embedded site's field declarations are not this site's vocabulary.
-#
-# `embedded/` is excluded (§4c) exactly the way grack.com excludes
-# `grackle/**` — a whole other site checked out inside this one. Its
-# `.schema.toml` declares `cover`, and the `.schema.toml`/`.section` walk used
-# to scan the root without consulting `exclude`, so `cover` type-checked in
-# THIS site's `where` clauses: two unrelated sites sharing one vocabulary at
-# one rung.
-#
-# So the route below is a typo now, and the load says so. Delete the walk's
-# exclude consultation and `cover` becomes known again — this fixture renders
-# instead of failing.
-#
-# `embedded/broken/.schema.toml` is not valid TOML. It is here for the other
-# half: a walk that reads it fails the load outright, which is why a broken
-# declaration committed anywhere in a repo used to be unsafe. Under an excluded directory it is now inert.
-#
-# `embedded/.schema.toml` — same broken half, one level up — is the boundary
-# itself: `embedded/**` matches this directory's contents but not the
-# directory, so pruning on `keeps` alone let the walk take exactly one step in
-# and read it. Delete the `keeps_dir` question in
-# `store::walker_declarations` and this fixture fails on a TOML parse error
-# instead of the expected `unknown field cover`.
+# An excluded site's declarations stay inert.
 extends = "none"
 
 [site]
@@ -79,9 +57,7 @@ source = "."
   match = { pattern = "**/*.md", front_matter = true }
   route = "/{dir}/{stem}/"
 
-# No `from`: a fold shell reads every output, which is what
-# puts this `where` in the ROUTE vocabulary — the environment `cover` used to
-# leak into.
+# The fold's where uses route vocabulary.
 [views.covered]
 path = "/covered.xml"
 shell = "sitemap"

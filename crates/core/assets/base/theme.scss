@@ -159,11 +159,7 @@ a.neighbor {
 // not hide a page's chrome — neither do we.
 
 // --------------------------------------------------------------- axis slot
-// The switcher (q47): the shell's `data-slot="axes"` renders one <details>
-// dropdown per axis (language, theme), by the search icon. Native <details>,
-// so no JS. Positioning is structure and belongs here; the popup gets a
-// surface too — the one place the base draws one, because a transparent menu
-// over text is broken, not merely undecorated.
+// Native details; a transparent menu is broken.
 [data-slot="axes"] {
 	display: inline-flex;
 	gap: var(--nav-gap);

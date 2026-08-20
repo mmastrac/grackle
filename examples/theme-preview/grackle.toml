@@ -1,51 +1,34 @@
 # The theme gallery's preview site.
 #
-# One server, eight themes and their subthemes, no restart — and since
-# 2026-07-25, ONE content tree. The themes are an axis (q53): a post, a guide
-# page or a shelf entry is a single row published at a route per look — the
-# eight themes plus the showcase subthemes (`ledger:dark`, `miroir:rose`, …) —
-# each rendering differently. `/vanilla/blog/one/` and `/ledger/blog/one/` are
-# the same row, so "the same content in every look" is true by construction
-# rather than by a copy per theme kept in step by hand.
+# One server, eight themes and their subthemes, one content tree. The themes
+# are an axis: a post, a guide page or a shelf entry is a single row
+# published at a route per look, each rendering differently.
+# `/vanilla/blog/one/` and `/ledger/blog/one/` are the same row, so "the
+# same content in every look" holds by construction.
 #
-# Every member wears its `{theme}` segment, canonical included: the axis says
-# WHICH forms exist and the route template says where they land. `vanilla` is
-# canonical, so every member points `rel="canonical"` at the vanilla URL and
-# only it reaches the sitemap — the many looks of one document are not many
-# documents.
+# Every member wears its `{theme}` segment, canonical included: the axis
+# says which forms exist and the route template says where they land.
+# `vanilla` is canonical, so every member points `rel="canonical"` at the
+# vanilla URL and only it reaches the sitemap.
 #
-# The three landings (blog, shelf, wall) merged too: a landing CLAIMS a
-# content row, and the claim is keyed on the VIEW, so one view materialized
-# across the axis claims one row. `blog/index.md` is written once and every
-# theme's `/…/blog/` renders it — three landing files, not three per theme.
+# A landing claims a content row, keyed on the view, so one view
+# materialized across the axis claims one row: three landing files, not
+# three per theme.
 #
-# `themes` is a symlink to ../../themes, the gallery itself, and `serve` watches
-# through it — editing a token file re-renders every page here.
+# `themes` is a symlink to ../../themes, the gallery itself, and `serve`
+# watches through it: editing a token file re-renders every page here.
 #
-# This is a harness, not an example site — for the engine's own kitchen sink
-# (i18n, objects, script shells, embeddings) see examples/field-notes.
+# This is a harness, not an example site. The engine's kitchen sink is
+# examples/field-notes.
 
 root = "."
 
-# No base config (§4d). This harness is atypical: its posts live at
-# `/{theme}/blog/{slug}/` rather than the base's dated `/blog/…` paths, and the
-# base's `published` set would fight the theme axis. The second live user of
-# the escape hatch, after `examples/raw` — a site whose shape the base did not
-# anticipate says so in one line instead of shadowing routes.
+# Declines the base config.
 extends = "none"
 
-# Declining the base means declining its vocabulary too (§4e): the flag family
-# is ordinary declared schema, so a site that inherits nothing declares its own
-# before filtering on it.
-#
-# Blog fields (`tags`, `date`, `description`) sit with the flags because posts
-# wear them and `extends = "none"` declines the base's declarations. `toc` is
-# here for guide pages. `shell` and `slot` join them for
-# the rules below to write. `theme` is still NOT declared — the
-# theme axis sets it per member at render, and declaring what nothing writes
-# is how a vocabulary stops meaning anything. `cover`/`image` are the hero
-# sources the `published` set's `hero` field reads (below): declining the base
-# declined them too, so they are restated here like everything else it wrote.
+# Declining the base declines its vocabulary: the flags, blog fields, `toc`
+# and the hero sources are restated here. `theme` stays undeclared: the
+# axis writes it per member at render.
 [schema]
 draft = { type = "bool" }
 hidden = { type = "bool" }
@@ -59,15 +42,11 @@ shell = { type = "string" }
 cover = { type = "image" }
 image = { type = "image" }
 
-# Computed columns for every row (§5f). Declaring the base means declining its
-# `[schema.fields]` too, so the gallery restates `outline`, which feeds the
-# tokens guide's table of contents.
+# Computed columns for every row.
 [schema.fields]
 outline = 'toc ? outline(content, 3) : outline(content, 0)'
 
-# Declining the base also declines its head (§4e). This block is the base's,
-# copied — which is the honest cost of `extends = "none"` and worth seeing in
-# the repo next to a site that pays nothing for the same thing.
+# The base's head, restated.
 [html.head.meta]
 description = 'description'
 author = 'site.author'
@@ -99,9 +78,8 @@ baseurl = ""
 title = "Theme Gallery"
 author = "grackle"
 
-# `extends = "none"` inherits no display strings, and this site has a search
-# route and the base chrome parts (themes/DESIGN.md) reaching its
-# base-rendered pages — so the labels are declared here.
+# `extends = "none"` inherits no display strings, so the search and chrome
+# labels are declared here.
 [i18n.strings]
 search = "Search"
 search_placeholder = "Search posts…"
@@ -113,26 +91,12 @@ scheme_dark = "Colors: dark"
 skip = "Skip to content"
 
 # ------------------------------------------------------------------ pages
-#
-# ONE content tree. The eight themes (and their subthemes) are an AXIS (q53)
-# over it: one row, a route per look, each rendering differently. Before axes
-# this site kept one byte-identical copy of every post, guide page and shelf
-# entry per theme, because the only way to vary a row's theme was to vary the row.
-#
-# Every member wears its `{theme}` segment, canonical included
-# (`/vanilla/blog/one/`, `/ledger/blog/one/`, `/miroir:rose/blog/one/`): the
-# axis says WHICH forms exist and the route template below says where they
-# land. `vanilla` is canonical, so every member points `rel="canonical"` at the
-# vanilla URL and only it is in the sitemap: the many looks of one document are
-# not many documents.
 
-# The axis carries the eight themes AND their subthemes (§5a subselection): a
-# value of `ledger:dark` renders `ledger` with `data-subtheme="dark"` stamped on
-# <html>, so a subtheme is just another look on the same axis — no new theme, no
-# new mechanism. The showcase set below adds a dark palette-swap, a geometry
-# variant (marginalia:wide), miroir's three accent repaints and recipes:spicy;
-# each lands at its own `/ledger:dark/…` route and joins the picker. The colon
-# only ever appears in root-absolute URLs, so it is never read as a URL scheme.
+# The axis carries the themes and their subthemes: `ledger:dark` renders
+# `ledger` with `data-subtheme="dark"` stamped on <html>, so a subtheme is
+# another look on the same axis. Each member lands at its own route and
+# joins the picker. The colon appears only in root-absolute URLs, so it is
+# never read as a URL scheme.
 [axes.theme]
 values = [
   'vanilla',
@@ -154,9 +118,8 @@ exclude = ["themes/**"]
 name = "entries"
 source = "."
 
-  # The gallery's own landing publishes ONCE, at the root: it is the index of
-  # the eight, not one of them. A rule that does not spend the axis opts its
-  # rows out, which is the whole opt-in mechanism (q53 step 2).
+  # The gallery's own landing publishes once, at the root: a rule that does
+  # not spend the axis opts its rows out.
   [[collections.rules]]
   match = { pattern = "index.md", front_matter = true }
   route = "/"
@@ -185,10 +148,9 @@ source = "."
 
 # ------------------------------------------------------------------ blog
 #
-# One posts collection, where there were six. The theme comes from the axis
-# now, not from a rule default per collection. Routes are blog-shaped
-# (`/{theme}/blog/{slug}/`) without the base's dated URL template, so the
-# theme segment stays the first path part.
+# The theme comes from the axis, not from a rule default per collection.
+# Routes are blog-shaped (`/{theme}/blog/{slug}/`) so the theme segment
+# stays the first path part.
 
 [[collections]]
 name = "posts"
@@ -234,8 +196,8 @@ order_by = "-date"
   [views.published.fields]
   summary = 'truncate_chars(truncate_blocks(content, 1), 180)'
 
-# Path scoping is a clause of the predicate, not a key of its own: `glob` is
-# a registered filter function (§5f), so the subtree narrowing conjoins along
+# Path scoping is a clause of the predicate, not a key of its own: `glob`
+# is a registered filter function, so the subtree narrowing conjoins along
 # `from` with everything else the chain says.
 [views.shelf]
 from = "entries"
@@ -244,15 +206,8 @@ order_by = "-date"
 
 # ----------------------------------------------------------------- routes
 #
-# THREE landing declarations, where there were eighteen. Each is materialized
-# across the theme axis, and the path spends it with a `{theme}` segment — the
-# route decides where the axis lands, because that is where the rest of the URL
-# is decided too.
-#
-# A landing CLAIMS a content row, and a row serves one landing — but that is
-# keyed on the VIEW, so one view materialized across the axis claims one row.
-# The per-theme copies of each landing's prose are gone with the per-theme
-# declarations.
+# Each landing materializes across the theme axis, and the path spends the
+# axis with a `{theme}` segment: the route decides where the axis lands.
 
 [views.blog_index]
 paths = ["/{theme}/blog/", "/{theme}/blog/page/{n}/"]
@@ -285,8 +240,8 @@ axis = "theme"
 content = "wall/index.md"
 title = "Wall"
 
-# `front_mattered` is what `kind == "post" || kind == "page"` always meant
-#: the documents, as opposed to byte copies and minted listings.
+# `front_mattered` selects the documents, as opposed to byte copies and
+# minted listings.
 [views.search]
 path = "/search.bin"
 shell = "search"
