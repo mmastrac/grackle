@@ -797,21 +797,21 @@ mod tests {
     #[test]
     fn twin_pivots_a_candidate_into_selfs_member() {
         let mut en = tree_row("/post/");
-        en.logical = "post".into();
+        en.logical = "post.md".into();
         let mut fr = tree_row("/fr/post/");
         fr.fields
             .insert("locale".into(), grackle_db::Value::Str("fr".into()));
-        fr.logical = "post".into();
+        fr.logical = "post.md".into();
         let mut lone = tree_row("/lone/");
-        lone.logical = "lone".into();
+        lone.logical = "lone.md".into();
         let mut db = SiteDb::seed(vec![en, fr, lone]);
         let paired: Vec<_> = db
             .rows
             .iter()
-            .filter(|r| r.logical == "post")
+            .filter(|r| r.logical == "post.md")
             .map(|r| r.key.clone())
             .collect();
-        db.by_logical.insert("post".into(), paired);
+        db.by_logical.insert("post.md".into(), paired);
         let (cfg, links, backlinks) = (cfg(), HashMap::new(), HashMap::new());
         let eng = Engine::new(&cfg, &db, &[], &[], &links, &backlinks).unwrap();
 

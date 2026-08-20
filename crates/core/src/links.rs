@@ -825,7 +825,7 @@ mod tests {
                 grackle_db::Value::Str("en".into()),
             )]),
             images: Default::default(),
-            logical: "writing/saturn/index".into(),
+            logical: "writing/saturn/index.md".into(),
             claimed: false,
             ..Default::default()
         });
@@ -1094,7 +1094,7 @@ mod axis_tests {
                 "locale".into(),
                 grackle_db::Value::Str("en".into()),
             )]),
-            logical: "note".into(),
+            logical: "note.md".into(),
             axis: vec![grackle_model::RowAxis {
                 name: "look".into(),
             }],
@@ -1127,7 +1127,7 @@ mod axis_tests {
                 "locale".into(),
                 grackle_db::Value::Str("en".into()),
             )]),
-            logical: "flat".into(),
+            logical: "flat.md".into(),
             ..Default::default()
         });
         db.routes.push(Route {
@@ -1150,7 +1150,7 @@ mod axis_tests {
                 "locale".into(),
                 grackle_db::Value::Str("en".into()),
             )]),
-            logical: "later".into(),
+            logical: "later.md".into(),
             axis: vec![grackle_model::RowAxis {
                 name: "look".into(),
             }],
@@ -1249,7 +1249,7 @@ mod axis_tests {
                 "locale".into(),
                 grackle_db::Value::Str("en".into()),
             )]),
-            logical: "page".into(),
+            logical: "page.md".into(),
             axis: ["look", "flavor"]
                 .into_iter()
                 .map(|n| grackle_model::RowAxis { name: n.into() })

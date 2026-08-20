@@ -422,9 +422,9 @@ mod tests {
         // gate the translation ranks first at cosine 1.0.
         let v = vec![1.0, 0.0];
         let (mut en, v0) = post("a", 2020, Some(v.clone()));
-        en.logical = "a".into();
+        en.logical = "a.md".into();
         let (mut fr, v1) = post("a.fr", 2020, Some(v.clone()));
-        fr.logical = "a".into();
+        fr.logical = "a.md".into();
         let (other, v2) = post("b", 2020, Some(v));
         let db = mkdb(vec![en, fr, other]);
         let r = rank(&db, &keys(&db), &[v0, v1, v2], &RankPolicy::default());
