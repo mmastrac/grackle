@@ -669,8 +669,8 @@ impl Config {
                     anyhow::bail!(
                         "{cur}: `from = {}` names something that is neither a set nor a \
                          grouped route. Only sets and grouped, unpaginated routes may be \
-                         composed over; pagination × subdivision is \
-                         punted (open question 30).{}",
+                         composed over. Composing a paginated route with a \
+                         subdivided one is unimplemented.{}",
                         from.display(),
                         self.whose_from(cur, name)
                     );

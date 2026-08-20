@@ -257,7 +257,7 @@ fn non_grouped_over_grouped_is_an_error() {
 }
 
 #[test]
-fn subdividing_a_paginated_view_is_punted() {
+fn subdividing_a_paginated_view_is_unimplemented() {
     let c = cfg(r#"
             [views.yearly]
             from = "blog"
@@ -271,7 +271,7 @@ fn subdividing_a_paginated_view_is_punted() {
             path = "/blog/{year}/{month:02}/"
         "#);
     let e = c.query("monthly").unwrap_err().to_string();
-    assert!(e.contains("punted"), "unexpected error: {e}");
+    assert!(e.contains("unimplemented"), "unexpected error: {e}");
 }
 
 /// Computed fields flow with rows through composition: declared
