@@ -1644,24 +1644,30 @@ impl std::convert::TryFrom<RawRule> for Rule {
             .collect();
         if r.partial && !given.is_empty() {
             return Err(format!(
-                "rule `match = {pattern:?}`: partial = true, but {} answers the                  address question — a partial contributes and never claims.                  Drop `partial`, or drop the answer.",
+                "rule `match = {pattern:?}`: partial = true, but {} answers the \
+                 address question. A partial only contributes defaults. Drop \
+                 `partial`, or drop the answer.",
                 given.join(" and ")
             ));
         }
         if !r.partial && given.is_empty() {
             return Err(format!(
-                "rule `match = {pattern:?}` answers no address question — give                  it a `route`, `embed = true`, or `publish = false`, or mark                  it `partial = true` if it only contributes defaults."
+                "rule `match = {pattern:?}` answers no address question. Give it a \
+                 `route`, `embed = true`, or `publish = false`, or mark it \
+                 `partial = true` if it only contributes defaults."
             ));
         }
         if given.len() > 1 {
             return Err(format!(
-                "rule `match = {pattern:?}`: {} — the address question has one                  answer per rule.",
+                "rule `match = {pattern:?}`: {} both answer, and the address \
+                 question has one answer per rule.",
                 given.join(" and ")
             ));
         }
         if r.publish == Some(true) {
             return Err(format!(
-                "rule `match = {pattern:?}`: publish = true is the default;                  only `publish = false` is declared."
+                "rule `match = {pattern:?}`: publish = true is the default. Only \
+                 `publish = false` is declared."
             ));
         }
         Ok(Rule {
