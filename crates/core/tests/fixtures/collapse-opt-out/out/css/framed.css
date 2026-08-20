@@ -435,7 +435,8 @@ a[data-kind=axis_member][data-current] {
 }
 
 }
-@layer theme {
+@layer theme.framed;
+@layer theme.framed {
 html {
   color: #222;
 }

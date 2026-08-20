@@ -34,10 +34,10 @@ mechanical path back down (`theme derive`, section 4).
 - Identity slots come from `.slots/` files.
 - Token contract: shared `--bg`, `--size`, `--space`, and so on. Every gallery
   theme is written entirely in `var(--...)`.
-- `theme.toml` is the per-theme config section 3 specs: `extends` and
-  `[subthemes]`. The `[subthemes]` half is built: tokens validate at load
-  and the scheme pair feeds section 10's control. `extends` / `contract` are
-  refused as unbuilt until the chain lands.
+- `theme.toml` is the per-theme config: `extends` chains and `[subthemes]`
+  are built. Tokens validate at load, the scheme pair feeds section 10's
+  control, and chains resolve per section 3. `contract` is refused until
+  `theme add` lands.
 - Chrome parts (section 10): capability widgets (`axes`, `search`, `feed`
   and `scheme` built; `profile_notice` pending) fill on the root part map
   from declared facts and delete by the empty-part rule when the fact is
@@ -63,7 +63,7 @@ usage against the contract vocabulary.
 | 0 | a look | `cp -r` a gallery theme, then `[site] theme = "name"` (section 8, built). `grackle theme add <url>` is still specced | none |
 | 1 | different colors/fonts/spacing | site-owned root `.style.scss`: `:root { --accent: ... }`: the overlay layer sits above theme CSS | none |
 | 2 | a variant the theme ships | `theme: ledger:dark` subtheme token | none |
-| 3 | different arrangement | derived theme: `extends` + shadowed fragments and/or `_tokens.scss` (section 3) | none (parent pristine) |
+| 3 | different arrangement | derived theme: `extends` + shadowed fragments and/or `_tokens.scss` (section 3, built) | none (parent pristine) |
 | 4 | full control | edit the installed theme, and the lockfile knows (section 4) | all |
 
 The independence rule: rung *n* must not require understanding rung *n+1*.
@@ -71,18 +71,18 @@ Rung 1 deliberately sits outside the theme mechanism: it needs no new
 machinery, and because the token vocabulary is a contract, a rung-1 override
 survives theme updates and theme *switches* alike. Documentation should state
 that as a guarantee, and `theme check`'s token lint is what keeps it true.
-Each rung below 1 that is still unbuilt has a checkbox in `TODO-1.0.md`.
+Distribution (section 4's add/update/try/derive and the lockfile) has the
+remaining checkboxes in `TODO-1.0.md`.
 
 ## 3. Inheritance: `extends`
 
-`theme.toml` (the `[subthemes]` half built, the `extends` half still
-spec) carries:
+`theme.toml` (built) carries:
 
 ```toml
 name        = "mytheme"          # optional; directory name is identity
 extends     = "ledger"           # a theme directory name
-# extends = { name = "ledger", git = "https://…" }   # installable parent
-contract    = 1                  # part-schema major version (§4)
+# extends = { name = "ledger", git = "https://…" }   # installable parent, refused until `theme add`
+# contract = 1                   # part-schema major version, refused until `theme add`
 
 [subthemes]                      # the token vocabulary, declared (below)
 dark  = { scheme = "dark" }
@@ -90,13 +90,11 @@ light = { scheme = "light" }
 wide  = { }
 ```
 Fragments: shadow, by file name. Effective fragment set = union down the
-chain, child wins. Spec, implemented at load rather than render: `Themes::load_all`
-will resolve chains (cycles and unknown parents will be load errors naming
-the chain), then build each theme's `Fragments` as the merged map. Everything
-downstream (render fallback, identity-slot derivation, variant resolution)
-already works on a `Fragments` value and needs no change. The root fragment
-will resolve the same way, nearest in chain, and identity slots derive from the
-merged result. Its two halves are independent: a chain member may shadow the
+chain, child wins, implemented at load: `Themes::load_all` resolves chains
+(cycles and unknown parents are load errors naming the chain), then builds
+each theme's `Fragments` as the merged map. The root fragment resolves the
+same way, nearest in chain, and identity slots derive from the merged
+result. Its two halves are independent: a chain member may shadow the
 chrome, the head `<style>`, or both, because `split_root` runs per theme
 before the merge.
 
@@ -110,7 +108,8 @@ css(theme) = css(parent)                                  # empty for a root
            | compile(_tokens.scss as :root block)         # else, if present
            + compile(root.html's head <style>)            # if present
 ```
-The last line is built and the chain above it is not. A member's own CSS is
+The whole chain is built, each member in its own nested sub-layer (the
+blockquote below). A member's own CSS is
 two files in a fixed order (the general sheet, then what `root.html` says
 about the theme's own frame) and that order is the same reason the chain is
 ordered child-last: the more specific statement of intent comes later. Both
@@ -241,6 +240,10 @@ commit    = "8c1f2…"                    # resolved at install
 | `theme check [name]` | validate fragments + CSS selectors against engine schemas without a site; lint `--...` names against the token contract, always on the resolved chain (section 3 back-tested edges: split variant pairs, lost identity slots, vars no ancestor defines) |
 | `theme try <url>` | install to cache only (loaded last, never committed); preview via the dev override (section 5); `add` keeps it |
 
+`list`, `new` and `check` are built (chain view, rung-3 scaffold, and the
+section 3 edge lints; the origin and clean/dirty columns wait for the lock).
+`add`, `update`, `try` and `derive` wait for the lockfile.
+
 `derive` is the command that carries the weight: because inheritance is file
 shadowing, "the files you edited" *already are* a valid derived theme: the
 command is nearly `mv` plus two lines of TOML. It converts the classic SSG
@@ -252,13 +255,13 @@ is git's job, and the lock carries the base commit for anyone who wants it.
 
 ## 5. Dev mode
 
-- `?theme=name[:tokens]` query override in the dev server, gated to the dev
-  profile: render any page through any loaded theme, front matter
+- `?theme=name[:tokens]` query override in the dev server (built), gated to
+  the dev profile: render any page through any loaded theme, front matter
   untouched. This is both the experimentation loop and the standing test of
   guarantee 2: flip through every theme on any page.
-- Theme edits already invalidate by `Template(...)` key. The new requirement
-  is that a child theme's pages invalidate on *ancestor* edits (the chain is
-  known at load: invalidate by every chain member's key).
+- Serve rebuilds the whole site per change, so ancestor edits already reach
+  child themes. When serve goes incremental, invalidate by every chain
+  member's key (the chain is known at load).
 - `theme try` caches load last so it can shadow nothing by accident.
 
 ## 6. The vanilla principle

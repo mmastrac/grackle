@@ -1,0 +1,7 @@
+# A derived theme: two files over a parent.
+
+[site]
+url = "https://example.com"
+title = "Derived"
+author = "Tester"
+theme = "mine"

@@ -460,15 +460,27 @@ pub(crate) fn stylesheets(
     let overlay = crate::shells::css::site_overlay(root, &db.style_dirs, stats);
     let mut urls = crate::assets::CssUrls::default();
 
-    // The default theme's dir is passed in. The rest live under themes/<name>.
-    let mut targets: Vec<(Option<&str>, std::path::PathBuf)> =
-        vec![(None, theme_dir.to_path_buf())];
-    for name in themes.names().filter(|n| *n != "default") {
-        targets.push((Some(name), root.join("themes").join(name)));
-    }
-    for (theme, dir) in targets {
-        let head_style = themes.get(theme)?.head_style();
-        let bytes = crate::shells::css::css_pass(&dir, head_style, overlay.as_deref(), stats)?;
+    let mut targets: Vec<Option<&str>> = vec![None];
+    targets.extend(themes.names().filter(|n| *n != "default").map(Some));
+    for theme in targets {
+        let chain = themes.get(theme)?.css_members();
+        // The base theme's chain is empty: one synthesized member.
+        let members: Vec<crate::shells::css::CssMember> = match chain.is_empty() {
+            true => vec![crate::shells::css::CssMember {
+                name: "default",
+                dir: theme_dir,
+                head_style: "",
+            }],
+            false => chain
+                .iter()
+                .map(|m| crate::shells::css::CssMember {
+                    name: &m.name,
+                    dir: &m.dir,
+                    head_style: &m.style,
+                })
+                .collect(),
+        };
+        let bytes = crate::shells::css::css_pass(&members, overlay.as_deref(), stats)?;
         let stable = crate::theme::css_url(&cfg.site.baseurl, theme);
         let url = addressing.css_url(&cfg.site.baseurl, &stable, &bytes);
         out_map.insert(url.clone(), bytes);

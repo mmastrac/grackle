@@ -49,6 +49,9 @@ enum Cmd {
         #[arg(long)]
         pretty: bool,
     },
+    /// List, scaffold, and check themes.
+    #[command(subcommand)]
+    Theme(ThemeCmd),
     /// Render the site to a directory.
     Build {
         #[arg(long, default_value = "_site-grackle")]
@@ -82,6 +85,21 @@ enum Cmd {
         #[arg(long)]
         under: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+enum ThemeCmd {
+    /// Installed themes, chains and subthemes.
+    List,
+    /// Scaffold a derived theme.
+    New {
+        name: String,
+        /// Parent theme directory name.
+        #[arg(long)]
+        extends: Option<String>,
+    },
+    /// Validate themes and lint resolved chains.
+    Check { name: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -145,6 +163,18 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    // Theme tooling runs without the database, and `check` without a site.
+    if let Cmd::Theme(tc) = &cli.cmd {
+        let ctx = grackle_core::theme_tools::ThemeCtx::load(&cli.config, profile.as_deref())?;
+        match tc {
+            ThemeCmd::List => grackle_core::theme_tools::list(&ctx)?,
+            ThemeCmd::New { name, extends } => {
+                grackle_core::theme_tools::new(&ctx, name, extends.as_deref())?
+            }
+            ThemeCmd::Check { name } => grackle_core::theme_tools::check(&ctx, name.as_deref())?,
+        }
+        return Ok(());
+    }
     let cfg = config::Config::load_profile(&cli.config, profile.as_deref())?;
     let mut db = grackle_core::load(&cfg).context("loading site database")?;
     let total_ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -153,7 +183,7 @@ fn main() -> Result<()> {
         Cmd::Query(q) => run_query(q, &cfg, &db, total_ms)?,
         Cmd::Explain { url } => run_query(Query::Explain { url }, &cfg, &db, total_ms)?,
         // Handled above, before the database load.
-        Cmd::Config { .. } => unreachable!(),
+        Cmd::Config { .. } | Cmd::Theme(_) => unreachable!(),
         Cmd::Export { out, pretty } => {
             let json = if pretty {
                 serde_json::to_string_pretty(&db)?

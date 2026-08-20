@@ -8,7 +8,7 @@
 //! document-shaped, with a `<head>` fenced to `<style>` and a `<body>`;
 //! `binder::split_root` is that split, and the engine keeps owning `<html>`
 //! and the computed head either way. The head half leaves as CSS, which the
-//! CSS assembly reads through `head_style()`.
+//! CSS assembly reads through `css_members()`.
 //!
 //! The root's engine-provided parts are `site_title` (config), `axes` (the
 //! language/theme switcher) and `main` (the rendered kind). Every other
@@ -35,7 +35,8 @@ pub struct Theme {
     fills: SlotFills,
     root: PathBuf,
     identity: Vec<(&'static str, bool)>,
-    style: String,
+    /// Root ancestor first, this theme last. Empty for the base theme.
+    chain: Vec<ChainMember>,
     manifest: Manifest,
     /// Positional `.slots/chrome.html` overrides: owner directory -> the
     /// fragment name each registered under. Resolved nearest-wins per page,
@@ -43,14 +44,27 @@ pub struct Theme {
     chrome_overrides: std::collections::BTreeMap<PathBuf, String>,
 }
 
-/// A theme's `theme.toml`: today only `[subthemes]`, the declared token
-/// vocabulary a spec may name after the colon. A token may carry scheme
-/// semantics. A theme with no manifest declares nothing: its tokens stay
-/// unvalidated and it offers no scheme choice.
+/// Parsed `theme.toml`. Absent, nothing validates.
 #[derive(Debug, Default)]
 pub struct Manifest {
     declared: bool,
+    extends: Option<String>,
     subthemes: std::collections::BTreeMap<String, Option<Scheme>>,
+}
+
+/// A fragment source: name, text, file.
+type Sources = Vec<(String, String, String)>;
+
+/// One chain member, root ancestor first.
+pub struct ChainMember {
+    pub name: String,
+    pub dir: PathBuf,
+    /// CSS the member's root head declared.
+    pub style: String,
+    /// Fragment names this directory ships.
+    pub fragment_names: Vec<String>,
+    /// The member's own root slots.
+    pub root_slots: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,10 +95,23 @@ impl Manifest {
     fn parse(src: &str, what: &str, dir_name: Option<&str>) -> Result<Manifest> {
         let file: ManifestFile =
             toml::from_str(src).with_context(|| format!("{what}: theme.toml"))?;
-        if file.extends.is_some() || file.contract.is_some() {
+        let extends = match file.extends {
+            None => None,
+            Some(toml::Value::String(s)) => Some(s),
+            Some(toml::Value::Table(_)) => anyhow::bail!(
+                "{what}: theme.toml declares an installable parent \
+                 (extends = {{ git = ... }}), which is unbuilt. Name a directory \
+                 under themes/ instead"
+            ),
+            Some(other) => anyhow::bail!(
+                "{what}: theme.toml `extends` takes a theme directory name, \
+                 got {other}"
+            ),
+        };
+        if file.contract.is_some() {
             anyhow::bail!(
-                "{what}: theme.toml declares `extends`/`contract`, which are unbuilt. \
-                 Copy the parent's files instead"
+                "{what}: theme.toml declares `contract`, whose consumer is \
+                 `theme add`, unbuilt. Delete the key"
             );
         }
         if let (Some(name), Some(dir)) = (file.name.as_deref(), dir_name) {
@@ -110,8 +137,22 @@ impl Manifest {
         }
         Ok(Manifest {
             declared: true,
+            extends,
             subthemes,
         })
+    }
+
+    /// Child wins per token.
+    fn merge_over(&self, parent: &Manifest) -> Manifest {
+        let mut subthemes = parent.subthemes.clone();
+        for (k, v) in &self.subthemes {
+            subthemes.insert(k.clone(), *v);
+        }
+        Manifest {
+            declared: self.declared || parent.declared,
+            extends: self.extends.clone(),
+            subthemes,
+        }
     }
 
     fn scheme_of(&self, token: &str) -> Option<Scheme> {
@@ -202,6 +243,8 @@ pub struct Themes {
     /// directory or the base, and the stylesheet URL is `/css/main.css`.
     site_name: Option<String>,
     site_sub: Option<String>,
+    /// The dev override: beats every rung, rows included.
+    forced: Option<(String, Option<String>)>,
 }
 
 impl Themes {
@@ -212,7 +255,8 @@ impl Themes {
         site_theme: Option<&str>,
         not: &NotContent,
     ) -> Result<Themes> {
-        let mut map = std::collections::BTreeMap::new();
+        let mut dirs: std::collections::BTreeMap<String, PathBuf> =
+            std::collections::BTreeMap::new();
         if let Ok(rd) = std::fs::read_dir(themes_dir) {
             for e in rd.filter_map(|e| e.ok()) {
                 let name = e.file_name().to_string_lossy().to_string();
@@ -220,9 +264,31 @@ impl Themes {
                 // convention `_posts` and `_includes` already use, room for
                 // a site to keep working files beside its themes.
                 if e.path().is_dir() && !name.starts_with('_') {
-                    map.insert(name, Theme::load(&e.path(), site_root, fields, not)?);
+                    dirs.insert(name, e.path());
                 }
             }
+        }
+        // Chains resolve before any theme loads.
+        let mut manifests: std::collections::BTreeMap<String, Manifest> =
+            std::collections::BTreeMap::new();
+        for (name, dir) in &dirs {
+            let m = match std::fs::read_to_string(dir.join("theme.toml")) {
+                Ok(src) => Manifest::parse(&src, &dir.display().to_string(), Some(name))?,
+                Err(_) => Manifest::default(),
+            };
+            manifests.insert(name.clone(), m);
+        }
+        let mut map = std::collections::BTreeMap::new();
+        for name in dirs.keys() {
+            let chain = resolve_chain(name, &manifests, &dirs, themes_dir)?;
+            let members: Vec<(&str, &Path, &Manifest)> = chain
+                .iter()
+                .map(|n| (n.as_str(), dirs[n].as_path(), &manifests[n]))
+                .collect();
+            map.insert(
+                name.clone(),
+                Theme::load_chain(&members, site_root, fields, not)?,
+            );
         }
         // `default` is the one name that resolves without a directory (it is
         // the base), so it is spellable even by a site with no `themes/`.
@@ -246,6 +312,7 @@ impl Themes {
             null: Theme::null(site_root, fields, not)?,
             site_name,
             site_sub,
+            forced: None,
         };
         if let Some(spec) = site_theme {
             themes
@@ -268,6 +335,9 @@ impl Themes {
     /// own subtheme tokens; the site's tokens are the site's, and reach only
     /// the rows that asked for nothing.
     pub fn resolve<'a>(&'a self, spec: Option<&'a str>) -> (Option<&'a str>, Option<String>) {
+        if let Some((n, sub)) = &self.forced {
+            return (Some(n), sub.clone());
+        }
         match spec {
             Some(s) => {
                 let (n, sub) = split_spec(s);
@@ -275,6 +345,14 @@ impl Themes {
             }
             None => self.site_default(),
         }
+    }
+
+    /// Forces one spec over every rung, for `serve`'s `?theme=` override.
+    pub fn force_spec(&mut self, spec: &str) -> Result<()> {
+        self.check_spec(spec)?;
+        let (n, sub) = split_spec(spec);
+        self.forced = Some((n.to_string(), sub));
+        Ok(())
     }
 
     /// Look up a theme by directory name. `None` and `"default"` both mean
@@ -341,6 +419,38 @@ impl Themes {
     }
 }
 
+/// Resolves `extends` to root-first order.
+fn resolve_chain(
+    leaf: &str,
+    manifests: &std::collections::BTreeMap<String, Manifest>,
+    dirs: &std::collections::BTreeMap<String, PathBuf>,
+    themes_dir: &Path,
+) -> Result<Vec<String>> {
+    let mut walked = vec![leaf.to_string()];
+    let mut cur = leaf.to_string();
+    while let Some(parent) = manifests[&cur].extends.clone() {
+        if walked.contains(&parent) {
+            walked.push(parent);
+            anyhow::bail!("theme {leaf:?}: `extends` cycles — {}", walked.join(" -> "));
+        }
+        if !dirs.contains_key(&parent) {
+            let known: Vec<&str> = dirs.keys().map(String::as_str).collect();
+            walked.push(parent.clone());
+            anyhow::bail!(
+                "theme {cur:?} extends {parent:?}, which is not a theme in {} — \
+                 chain: {}; themes: {}",
+                themes_dir.display(),
+                walked.join(" -> "),
+                crate::util::join_or_none(&known)
+            );
+        }
+        walked.push(parent.clone());
+        cur = parent;
+    }
+    walked.reverse();
+    Ok(walked)
+}
+
 impl Theme {
     /// The null theme as a value, which is the base theme. A site with no
     /// `themes/` directory renders through the fragments the engine carries,
@@ -351,33 +461,23 @@ impl Theme {
         not: &NotContent,
     ) -> Result<Theme> {
         let manifest = Manifest::parse(base::manifest(), "the base theme", None)?;
-        Theme::from_sources(
+        Theme::assemble(
             Vec::new(),
             site_root,
             fields,
-            None,
             "the base theme",
             manifest,
             not,
         )
     }
 
+    /// Loads one directory as a single-member chain.
     pub fn load(
         theme_dir: &Path,
         site_root: &Path,
         fields: &[(String, grackle_source::schema::FieldType)],
         not: &NotContent,
     ) -> Result<Theme> {
-        if theme_dir.join("shell.html").exists() && !theme_dir.join("root.html").exists() {
-            anyhow::bail!(
-                "{}: `shell.html` is `root.html` now — the chrome part kind renamed \
-                 shell → root, and a theme root may carry a <head> as well as a body. \
-                 Rename the file; its contents are the body chrome, unchanged.",
-                theme_dir.display()
-            );
-        }
-        let own = binder::dir_sources(theme_dir)
-            .with_context(|| format!("loading theme {}", theme_dir.display()))?;
         let what = theme_dir.display().to_string();
         let manifest = match std::fs::read_to_string(theme_dir.join("theme.toml")) {
             Ok(src) => {
@@ -386,52 +486,96 @@ impl Theme {
             }
             Err(_) => Manifest::default(),
         };
-        Theme::from_sources(
-            own,
-            site_root,
-            fields,
-            Some(theme_dir),
-            &what,
-            manifest,
-            not,
-        )
+        let name = theme_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        Theme::load_chain(&[(&name, theme_dir, &manifest)], site_root, fields, not)
+    }
+
+    /// Loads a resolved chain, root ancestor first.
+    pub fn load_chain(
+        members: &[(&str, &Path, &Manifest)],
+        site_root: &Path,
+        fields: &[(String, grackle_source::schema::FieldType)],
+        not: &NotContent,
+    ) -> Result<Theme> {
+        let mut prepped: Vec<(ChainMember, Sources)> = Vec::new();
+        for (name, dir, _) in members {
+            if dir.join("shell.html").exists() && !dir.join("root.html").exists() {
+                anyhow::bail!(
+                    "{}: `shell.html` is `root.html` now — the chrome part kind renamed \
+                     shell → root, and a theme root may carry a <head> as well as a body. \
+                     Rename the file; its contents are the body chrome, unchanged.",
+                    dir.display()
+                );
+            }
+            let mut own = binder::dir_sources(dir)
+                .with_context(|| format!("loading theme {}", dir.display()))?;
+            let mut style = String::new();
+            let mut root_slots = Vec::new();
+            if let Some(i) = own.iter().position(|(n, _, _)| n == "root") {
+                let split = binder::split_root(&own[i].1, &own[i].2)?;
+                if let Some(s) = split.style {
+                    style = s.trim().to_string();
+                }
+                match split.body {
+                    Some(body) => own[i].1 = body,
+                    None => {
+                        own.remove(i);
+                    }
+                }
+            }
+            if let Some(i) = own.iter().position(|(n, _, _)| n == "root") {
+                let solo = Fragments::parse(vec![own[i].clone()])
+                    .with_context(|| format!("parsing theme {}", dir.display()))?;
+                root_slots = solo.slot_tags("root").into_iter().map(|(s, _)| s).collect();
+            }
+            let fragment_names = own.iter().map(|(n, _, _)| n.clone()).collect();
+            prepped.push((
+                ChainMember {
+                    name: name.to_string(),
+                    dir: dir.to_path_buf(),
+                    style,
+                    fragment_names,
+                    root_slots,
+                },
+                own,
+            ));
+        }
+        let mut manifest = Manifest::default();
+        for (_, _, m) in members {
+            manifest = m.merge_over(&manifest);
+        }
+        let what = members
+            .last()
+            .map(|(_, d, _)| d.display().to_string())
+            .unwrap_or_else(|| "the base theme".to_string());
+        Theme::assemble(prepped, site_root, fields, &what, manifest, not)
     }
 
     pub fn schemas(&self) -> &Schemas {
         &self.schemas
     }
 
-    fn from_sources(
-        mut own: Vec<(String, String, String)>,
+    fn assemble(
+        mut members: Vec<(ChainMember, Sources)>,
         site_root: &Path,
         fields: &[(String, grackle_source::schema::FieldType)],
-        theme_dir: Option<&Path>,
         what: &str,
         manifest: Manifest,
         not: &NotContent,
     ) -> Result<Theme> {
-        let mut style = String::new();
-        if let Some(i) = own.iter().position(|(n, _, _)| n == "root") {
-            let split = binder::split_root(&own[i].1, &own[i].2)?;
-            if let Some(s) = split.style {
-                style = s.trim().to_string();
-            }
-            match split.body {
-                Some(body) => own[i].1 = body,
-                None => {
-                    own.remove(i);
-                }
-            }
-        }
         let base_sources = base::base_sources();
         let mut fragments =
             Fragments::parse(base_sources).with_context(|| format!("parsing theme {what}"))?;
-        // Overlay after base parse so inline defaults from a replaced parent
-        // (e.g. base `row` -> crumb/tag) remain unless the theme ships that name.
-        if !own.is_empty() {
-            fragments
-                .overlay(own)
-                .with_context(|| format!("parsing theme {what}"))?;
+        // Base first, so replaced parents keep inlines.
+        for (m, own) in &mut members {
+            if !own.is_empty() {
+                fragments
+                    .overlay(std::mem::take(own))
+                    .with_context(|| format!("parsing theme {}", m.dir.display()))?;
+            }
         }
         // The site's cluster overrides: each `.slots/chrome.html` is a binder
         // fragment shadowing `chrome` for its subtree over every theme, and
@@ -449,8 +593,8 @@ impl Theme {
             chrome_overrides.insert(owner, name);
         }
         let mut schemas = Schemas::derive(&fragments, fields);
-        if let Some(dir) = theme_dir {
-            schemas = schemas.extend_theme_dir(dir)?;
+        for (m, _) in &members {
+            schemas = schemas.extend_theme_dir(&m.dir)?;
         }
         fragments
             .validate_against(&schemas)
@@ -476,7 +620,7 @@ impl Theme {
             fills,
             root: site_root.to_path_buf(),
             identity,
-            style,
+            chain: members.into_iter().map(|(m, _)| m).collect(),
             manifest,
             chrome_overrides,
         })
@@ -514,15 +658,17 @@ impl Theme {
         self.identity.iter().map(|(n, _)| *n)
     }
 
-    /// The CSS this theme's `root.html` declared in its `<head>`, empty for
-    /// the body-only roots every theme in the repository writes.
-    ///
-    /// Its one reader is `shells::css::css_pass`, which compiles it into the
-    /// theme's sheet. No page ever sees it: the head fence exists so a
-    /// theme's presentation joins the one CSS artifact, and a page carrying
-    /// an inline `<style>` beside the stylesheet link would be a second one.
-    pub fn head_style(&self) -> &str {
-        &self.style
+    /// The chain, root first. Base: empty.
+    pub fn css_members(&self) -> &[ChainMember] {
+        &self.chain
+    }
+
+    /// Declared subtheme tokens, chain-merged.
+    pub fn subthemes(&self) -> impl Iterator<Item = (&str, Option<Scheme>)> + '_ {
+        self.manifest
+            .subthemes
+            .iter()
+            .map(|(k, v)| (k.as_str(), *v))
     }
 
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -974,8 +1120,12 @@ mod tests {
                 super::Manifest::parse(src, "themes/t", Some("t")).expect_err("should refuse")
             )
         };
-        assert!(err("extends = \"ledger\"").contains("unbuilt"));
+        assert!(err("extends = { git = \"https://x\" }").contains("unbuilt"));
+        assert!(err("extends = 3").contains("directory name"));
         assert!(err("contract = 1").contains("unbuilt"));
+        let m = super::Manifest::parse("extends = \"ledger\"", "themes/t", Some("t"))
+            .expect("a string parent parses");
+        assert_eq!(m.extends.as_deref(), Some("ledger"));
         assert!(err("name = \"other\"").contains("identity"));
         assert!(err("[subthemes]\nd = { scheme = \"drak\" }").contains("\"dark\" or \"light\""));
         assert!(err("wat = 1").contains("wat"));
@@ -1361,5 +1511,107 @@ mod tests {
                     .count()
                     >= 3
         })
+    }
+
+    // ------------------------------------------------- extends chains
+
+    /// A tokens-only child inherits the parent's root whole. A child shipping
+    /// its own root shadows it, and identity slots follow the merged result.
+    #[test]
+    fn a_chain_merges_fragments_and_a_child_root_shadows() {
+        let dir = std::env::temp_dir().join("grackle-theme-chain");
+        let _ = std::fs::remove_dir_all(&dir);
+        let parent = dir.join("themes/parent");
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::write(
+            parent.join("root.html"),
+            "<header><a data-slot=\"site_title\"></a></header>\
+             <main data-slot=\"content\"></main>\
+             <footer><p data-slot=\"copyright\"></p></footer>",
+        )
+        .unwrap();
+        std::fs::write(
+            parent.join("theme.toml"),
+            "[subthemes]\ndark = { scheme = \"dark\" }\n",
+        )
+        .unwrap();
+        let tokens_only = dir.join("themes/tokens-only");
+        std::fs::create_dir_all(&tokens_only).unwrap();
+        std::fs::write(
+            tokens_only.join("theme.toml"),
+            "extends = \"parent\"\n[subthemes]\nlight = { scheme = \"light\" }\n",
+        )
+        .unwrap();
+        std::fs::write(tokens_only.join("_tokens.scss"), ":root { --accent: red; }").unwrap();
+        let own_root = dir.join("themes/own-root");
+        std::fs::create_dir_all(&own_root).unwrap();
+        std::fs::write(own_root.join("theme.toml"), "extends = \"parent\"\n").unwrap();
+        std::fs::write(
+            own_root.join("root.html"),
+            "<nav data-slot=\"nav\"></nav><main data-slot=\"content\"></main>",
+        )
+        .unwrap();
+        let themes = Themes::load_all(&dir.join("themes"), &dir, &[], None, &NotContent::none())
+            .expect("chains load");
+
+        let t = themes.get(Some("tokens-only")).unwrap();
+        let chain: Vec<&str> = t.css_members().iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(chain, ["parent", "tokens-only"]);
+        let slots: Vec<&str> = t.identity_slots().collect();
+        assert!(
+            slots.contains(&"copyright"),
+            "parent root inherited: {slots:?}"
+        );
+        assert!(
+            t.scheme_choice_offered(None),
+            "subthemes union: parent dark + child light"
+        );
+        assert!(
+            !themes
+                .get(Some("parent"))
+                .unwrap()
+                .scheme_choice_offered(None),
+            "the parent alone declares one scheme"
+        );
+
+        let t = themes.get(Some("own-root")).unwrap();
+        let slots: Vec<&str> = t.identity_slots().collect();
+        assert!(slots.contains(&"nav"), "{slots:?}");
+        assert!(
+            !slots.contains(&"copyright"),
+            "child root shadows: {slots:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A cycle and an unknown parent both name the chain.
+    #[test]
+    fn a_bad_chain_is_an_error_naming_it() {
+        let dir = std::env::temp_dir().join("grackle-theme-chain-bad");
+        let _ = std::fs::remove_dir_all(&dir);
+        for (name, parent) in [("a", "b"), ("b", "a")] {
+            let d = dir.join("themes").join(name);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("theme.toml"), format!("extends = \"{parent}\"\n")).unwrap();
+        }
+        let err = Themes::load_all(&dir.join("themes"), &dir, &[], None, &NotContent::none())
+            .map(|_| ())
+            .expect_err("cycles refuse");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("cycles") && msg.contains("a -> b -> a"),
+            "{msg}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let d = dir.join("themes/c");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("theme.toml"), "extends = \"ghost\"\n").unwrap();
+        let err = Themes::load_all(&dir.join("themes"), &dir, &[], None, &NotContent::none())
+            .map(|_| ())
+            .expect_err("unknown parents refuse");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("ghost") && msg.contains("c -> ghost"), "{msg}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

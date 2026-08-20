@@ -1,0 +1,6 @@
+# An extends cycle names itself.
+
+[site]
+url = "https://example.com"
+title = "Loop"
+author = "Tester"

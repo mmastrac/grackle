@@ -53,43 +53,30 @@ Remaining:
 
 ## The theme ladder and distribution
 
-Rung 0 (`[site] theme`) and rung 1 (root `.style.scss`) are built.
-Everything below is `themes/DESIGN.md` section 3-section 5, specced and unbuilt.
+Rungs 0-3 are built: `[site] theme`, root `.style.scss`, subthemes, and
+`extends` chains (fragment union child-wins, per-member `theme.<name>`
+sub-layers, cycle and unknown-parent errors naming the chain), with
+`theme new` / `theme list` / `theme check` (chain lints: split variant
+pairs, dropped identity slots, undefined tokens) and the `?theme=` dev
+override. Ancestor edits rebuild everything, like any edit, until serve
+goes incremental. What remains is distribution, `themes/DESIGN.md`
+section 4:
 
-- [ ] `theme.toml` and `extends` chains: rung 3. `theme.rs` parses
-      `theme.toml` (`[subthemes]`) and refuses `extends` / `contract` as
-      unbuilt, so the file exists and inheritance does not. Remaining:
-      fragment union (child wins), CSS concatenation, cycle/unknown-parent
-      errors naming the chain. (themes/DESIGN.md section 3)
-- [ ] Nested `@layer` down the chain: `@layer theme.root, theme.mid,
-      theme.leaf` so a child always outranks its parent by layer and
-      `revert-layer` walks one step at a time. Plain concatenation recreates the
-      specificity war `@layer` was introduced to settle. Build it this way from
-      the first commit: the failure it prevents is silent and shows up only in
-      someone else's theme.
 - [ ] `theme derive <name>`: the distribution command that carries the weight. Because
       inheritance is file shadowing, "the files you edited" already are a valid
       derived theme, so this is nearly `mv` plus two lines of TOML. It converts
       the classic SSG failure mode (hacked vendor theme, updates now scary) into
-      rung 3 mechanically, which is what makes rung 4 safe to allow.
+      rung 3 mechanically, which is what makes rung 4 safe to allow. Needs the
+      lockfile's hashes.
 - [ ] `theme add <url>[@ref]`: shallow-fetch to cache, copy in, write the
       lock, follow `extends = { git = ... }` recursively, and refuse on a
-      `contract` mismatch naming both versions.
+      `contract` mismatch naming both versions. Unrefuses the `contract`
+      manifest key.
 - [ ] `theme update [name]`: replace wholesale if every local hash matches
       the lock. Else refuse, list the edited files, point at `derive`.
-- [ ] `theme check [name]`: validate fragments + CSS against the engine
-      schemas standalone, and lint token names against the contract on the
-      resolved chain rather than the leaf alone. Catches the three back-tested
-      edges: split `kind`/`kind--variant` pairs, identity slots a child shell
-      dropped, vars no ancestor defines.
-- [ ] `theme list` / `theme new` / `theme try`, and `themes/.lock.toml`:
-      chain and lock status, rung-3 scaffold, cache-only install loaded last,
-      provenance and per-file hashes at install.
-- [ ] `?theme=name[:tokens]` dev override: render any page through any
-      loaded theme, gated to the dev profile. Both the experimentation loop and
-      the standing test of guarantee 2.
-- [ ] Child themes invalidate on ancestor edits: the chain is known at load,
-      so invalidate by every chain member's key.
+- [ ] `theme try <url>`, and `themes/.lock.toml`: cache-only install loaded
+      last, provenance and per-file hashes at install. `list` grows its
+      origin and clean/dirty columns.
 - [ ] `head.html` theme fragment: appended after the computed facts, for
       themes wanting their own head content (fonts). *(from doc prose)*
       (themes/DESIGN.md section 5)

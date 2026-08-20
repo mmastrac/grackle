@@ -435,7 +435,8 @@ a[data-kind=axis_member][data-current] {
 }
 
 }
-@layer theme {
+@layer theme.loud;
+@layer theme.loud {
 [data-kind=listing] {
   outline: 3px solid red;
 }

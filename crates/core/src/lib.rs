@@ -37,6 +37,7 @@ pub mod rewrite;
 pub mod serve;
 pub mod shells;
 pub mod tags;
+pub mod theme_tools;
 
 pub use assemble::{base, binder, parts, slots, theme};
 pub mod thumbs;

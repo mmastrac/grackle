@@ -76,6 +76,15 @@ pub fn build(cfg: &Config, db: &mut SiteDb, out: &Path) -> Result<Stats> {
 }
 
 pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)> {
+    render_site_forced(cfg, db, None)
+}
+
+/// `render_site` with `serve`'s `?theme=` override applied.
+pub fn render_site_forced(
+    cfg: &Config,
+    db: &mut SiteDb,
+    force_theme: Option<&str>,
+) -> Result<(SiteOutput, Stats)> {
     let mut out_map: SiteOutput = BTreeMap::new();
 
     let icon = prepass::site_icon(cfg, db);
@@ -103,7 +112,7 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
     // anything renders. Part vocabulary comes from fragments plus declared
     // field schemas.
     let fields = part_fields_from_cfg(cfg);
-    let themes = theme::Themes::load_all(
+    let mut themes = theme::Themes::load_all(
         &root.join("themes"),
         &root,
         &fields,
@@ -111,6 +120,10 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
         &cfg.not_content()?,
     )
     .context("loading themes")?;
+    if let Some(spec) = force_theme {
+        themes.force_spec(spec).context("?theme= override")?;
+    }
+    let themes = themes;
     prepass::check_theme_names(cfg, db, &themes)?;
     // A `.slots/` file whose stem names no slot any loaded theme places fills
     // nothing, silently. The check lives here because slot names come from the
@@ -230,7 +243,9 @@ pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)>
 }
 
 /// Declared `[schema]` fields as part types for vocabulary derivation.
-fn part_fields_from_cfg(cfg: &Config) -> Vec<(String, grackle_source::schema::FieldType)> {
+pub(crate) fn part_fields_from_cfg(
+    cfg: &Config,
+) -> Vec<(String, grackle_source::schema::FieldType)> {
     cfg.schema
         .decls
         .iter()

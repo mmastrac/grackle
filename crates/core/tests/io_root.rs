@@ -212,8 +212,8 @@ fn a_head_style_lands_in_the_css_and_not_in_the_head() {
     let css = page(&out, "/css/mine.css");
     let at = css.find("rebeccapurple").unwrap_or_else(|| panic!("{css}"));
     let theme_layer = css
-        .find("@layer theme {")
-        .unwrap_or_else(|| panic!("the sheet opens a theme layer: {css}"));
+        .find("@layer theme.mine {")
+        .unwrap_or_else(|| panic!("the sheet opens the theme's sub-layer: {css}"));
     let base_layer = css
         .find("@layer base {")
         .unwrap_or_else(|| panic!("the sheet opens a base layer: {css}"));
@@ -224,8 +224,8 @@ fn a_head_style_lands_in_the_css_and_not_in_the_head() {
 }
 
 /// Given the same selector and property in `theme.scss` and in the root's
-/// head, the root's wins. Both land in the one `theme` layer, so the cascade
-/// decides on source order, and `theme.scss` goes first.
+/// head, the root's wins. Both land in the member's one sub-layer, so the
+/// cascade decides on source order, and `theme.scss` goes first.
 ///
 /// Mutation: swap the two compile calls in `shells::css::css_pass` so the head
 /// style goes in first, and `theme.scss`'s `peru` wins instead of `teal`.
@@ -244,10 +244,9 @@ fn a_root_head_style_outranks_the_themes_own_sheet() {
         .find("teal")
         .unwrap_or_else(|| panic!("the head style reaches the sheet: {css}"));
     assert!(scss < root, "the root's head style comes last: {css}");
-    // One layer block, so source order decides rather than a second
-    // `@layer theme` sorting after the first.
-    assert_eq!(css.matches("@layer theme {").count(), 1, "{css}");
-    let layer = css.find("@layer theme {").expect("a theme layer");
+    // One block per member, so source order decides.
+    assert_eq!(css.matches("@layer theme.mine {").count(), 1, "{css}");
+    let layer = css.find("@layer theme.mine {").expect("a theme sub-layer");
     assert!(layer < scss, "both are inside it: {css}");
 }
 

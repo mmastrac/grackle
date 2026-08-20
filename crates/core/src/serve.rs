@@ -56,6 +56,15 @@ struct Snapshot {
 /// in with `set`, which skips the copy an RCU write lock would make.
 type Shared = SharedMut<Snapshot>;
 
+/// The `?theme=` override: full renders keyed by spec, dev profile only.
+/// An entry is stale when its version is not the snapshot's.
+struct OverrideCtx {
+    config_path: PathBuf,
+    profile: Option<String>,
+    dev: bool,
+    cache: SharedMut<std::collections::BTreeMap<String, (u64, std::sync::Arc<SiteOutput>)>>,
+}
+
 const VERSION_PATH: &str = "/__grackle/version";
 
 pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()> {
@@ -104,14 +113,22 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
             .with_context(|| format!("binding http://{addr}/ (is the port in use?)"))?;
         println!("grackle: serving http://{addr}/  — watching for changes, Ctrl-C to stop");
 
+        let ctx = std::sync::Arc::new(OverrideCtx {
+            config_path: config_path.to_path_buf(),
+            profile: profile.map(str::to_string),
+            dev: profile == Some("dev"),
+            cache: SharedMut::new(std::collections::BTreeMap::new()),
+        });
         loop {
             let (stream, _) = listener.accept().await?;
             let io = TokioIo::new(stream);
             let shared = shared.clone();
+            let ctx = ctx.clone();
             tokio::task::spawn(async move {
                 let service = service_fn(move |req: Request<Incoming>| {
                     let shared = shared.clone();
-                    async move { handle(req, shared).await }
+                    let ctx = ctx.clone();
+                    async move { handle(req, shared, ctx).await }
                 });
                 // Client-side resets (BrokenPipe etc.) are normal, so ignore them.
                 let _ = http1::Builder::new().serve_connection(io, service).await;
@@ -123,12 +140,21 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
 async fn handle(
     req: Request<Incoming>,
     shared: Shared,
+    ctx: std::sync::Arc<OverrideCtx>,
 ) -> Result<Response<Full<Bytes>>, std::convert::Infallible> {
     // RCU read: a cheap snapshot of the current site, no lock held. The whole
     // response is built synchronously below (no `.await`), so the guard never
     // crosses a suspend point.
     let snap = shared.read();
     let path = req.uri().path().to_string();
+    let theme_q = req
+        .uri()
+        .query()
+        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("theme=")))
+        .map(str::to_string);
+    if let Some(spec) = theme_q.filter(|_| ctx.dev && path != VERSION_PATH) {
+        return Ok(themed(&path, &spec, &snap, &ctx));
+    }
 
     // Live-reload: the injected script polls this for the current version.
     if path == VERSION_PATH {
@@ -185,6 +211,63 @@ async fn handle(
         )
         .into_bytes(),
     ))
+}
+
+/// One page through a forced theme.
+fn themed(path: &str, spec: &str, snap: &Snapshot, ctx: &OverrideCtx) -> Response<Full<Bytes>> {
+    let cached = {
+        let g = ctx.cache.read();
+        g.get(spec)
+            .filter(|(v, _)| *v == snap.version)
+            .map(|(_, m)| m.clone())
+    };
+    let pages = match cached {
+        Some(p) => p,
+        None => {
+            let rendered = tokio::task::block_in_place(|| {
+                render_forced(&ctx.config_path, ctx.profile.as_deref(), spec)
+            });
+            match rendered {
+                Ok(map) => {
+                    let map = std::sync::Arc::new(map);
+                    ctx.cache
+                        .write()
+                        .insert(spec.to_string(), (snap.version, map.clone()));
+                    map
+                }
+                Err(e) => {
+                    return reply(
+                        StatusCode::BAD_REQUEST,
+                        "text/html; charset=utf-8",
+                        format!(
+                            "<!doctype html><meta charset=utf-8>\
+                             <title>theme override</title>\
+                             <h1>?theme={} failed</h1><pre>{}</pre>",
+                            crate::render::esc(spec),
+                            crate::render::esc(&format!("{e:#}"))
+                        )
+                        .into_bytes(),
+                    );
+                }
+            }
+        }
+    };
+    match pages.get(path) {
+        Some(bytes) => page(path, bytes),
+        None => reply(
+            StatusCode::NOT_FOUND,
+            "text/plain",
+            b"no route under this theme".to_vec(),
+        ),
+    }
+}
+
+/// One full render under the forced spec.
+fn render_forced(config_path: &Path, profile: Option<&str>, spec: &str) -> Result<SiteOutput> {
+    let cfg = Config::load_profile(config_path, profile)?;
+    let mut db = grackle_source::load(&cfg).context("loading site database")?;
+    let (pages, _) = build::render_site_forced(&cfg, &mut db, Some(spec))?;
+    Ok(pages)
 }
 
 /// Serve a rendered page, injecting the live-reload script into HTML.

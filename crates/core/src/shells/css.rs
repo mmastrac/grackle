@@ -41,108 +41,84 @@ fn compile_theme_layer_fragment(
     Ok(())
 }
 
-/// Theme stylesheet: engine base plus theme additions, compiled to the URL
-/// theme pages link (`default` keeps /css/main.css).
-///
-/// Theme sheet is `theme.scss`, or else `_tokens.scss` alone. Sheets land in
-/// declared layers so theme rules win over the base. `head_style` from the
-/// theme root follows `theme.scss` in the theme layer (chrome rules should
-/// beat the general sheet).
-///
-/// Returns compiled bytes. The caller picks the URL (`crate::assets`).
+/// One chain member's CSS inputs.
+pub(crate) struct CssMember<'a> {
+    pub name: &'a str,
+    pub dir: &'a Path,
+    pub head_style: &'a str,
+}
+
+/// Compiles the base plus one chain.
 pub(crate) fn css_pass(
-    theme_dir: &Path,
-    head_style: &str,
+    members: &[CssMember<'_>],
     overlay: Option<&str>,
     stats: &mut Stats,
 ) -> Result<Vec<u8>> {
-    // `theme.scss` if present, else `_tokens.scss`. `wants_skin` gates only
-    // decorative skins; heading ladder and block rhythm always apply.
-    let full = theme_dir.join("theme.scss");
-    let tokens = theme_dir.join("_tokens.scss");
-    let (own, wants_skin) = match (full.exists(), tokens.exists()) {
-        (true, _) => (Some(full), false),
-        (false, true) => (Some(tokens.clone()), true),
-        (false, false) => (None, true),
-    };
+    // Any member's theme.scss declines the skins.
+    let wants_skin = !members.iter().any(|m| m.dir.join("theme.scss").exists());
 
-    // The declaration lists every layer, including ones nothing emits into
-    // yet. `post` (per-post CSS) is unbuilt; declaring it now fixes the order
-    // so whoever builds it slots in rather than finding that an undeclared
-    // layer sorts last. `reset` is the base's own reset partial, which ships
-    // inside `base`.
+    // Every layer declared, built or not.
     let mut css = format!(
         "@charset \"UTF-8\";\n@layer reset, base, theme, overlay, post;\n\
          @layer base {{\n{}\n}}\n",
         strip_charset(crate::base::css(wants_skin))
     );
-    // The theme layer's contents, in order: the theme's own sheet, then the
-    // CSS its `root.html` head declared. Collected rather than appended
-    // straight to `css` so the layer block is emitted once, and only when
-    // something reached it: a theme with neither writes no `@layer theme`.
-    let mut theme_layer: Vec<String> = Vec::new();
-    // Every partial any of the theme's CSS sources pulled in, both passes
-    // pooled. The orphaned-tokens check below asks whether anything the theme
-    // compiles reads a file, which a per-pass list cannot answer.
-    let mut imported: Vec<String> = Vec::new();
-    // A tokens-only theme (`_tokens.scss`, no `theme.scss`) compiles the
-    // partial itself, so no `@import` names it. That is the one shape where
-    // the file is live and the import list is empty.
-    let tokens_only = own.as_deref() == Some(tokens.as_path());
-    if let Some(src) = own {
-        let text = std::fs::read_to_string(&src)?;
-        let (_, _, body) = split_front_matter(&text);
-        compile_theme_layer_fragment(
-            body,
-            &src,
-            theme_dir,
-            &mut theme_layer,
-            &mut imported,
-            stats,
-        )?;
+    // Member order: sheet, then head style.
+    let mut blocks: Vec<(String, Vec<String>)> = Vec::new();
+    for m in members {
+        let full = m.dir.join("theme.scss");
+        let tokens = m.dir.join("_tokens.scss");
+        let own = match (full.exists(), tokens.exists()) {
+            (true, _) => Some(full),
+            (false, true) => Some(tokens.clone()),
+            (false, false) => None,
+        };
+        let mut layer: Vec<String> = Vec::new();
+        // Pooled imports feed the orphan check.
+        let mut imported: Vec<String> = Vec::new();
+        // Tokens-only compiles the partial itself.
+        let tokens_only = own.as_deref() == Some(tokens.as_path());
+        if let Some(src) = own {
+            let text = std::fs::read_to_string(&src)?;
+            let (_, _, body) = split_front_matter(&text);
+            compile_theme_layer_fragment(body, &src, m.dir, &mut layer, &mut imported, stats)?;
+        }
+        // Head styles compile like theme.scss.
+        if !m.head_style.is_empty() {
+            let root_html = m.dir.join("root.html");
+            compile_theme_layer_fragment(
+                m.head_style,
+                &root_html,
+                m.dir,
+                &mut layer,
+                &mut imported,
+                stats,
+            )?;
+        }
+        // An unread palette is only a warning.
+        if tokens.exists() && !tokens_only && !imported.iter().any(|s| s == "tokens") {
+            let w = format!(
+                "{} has a _tokens.scss that nothing imports — add `@import \
+                 \"tokens\";` to theme.scss, or the palette is dead weight",
+                m.dir.display()
+            );
+            eprintln!("grackle: {w}");
+            stats.css_warnings.push(w);
+        }
+        blocks.push((m.name.to_string(), layer));
     }
-    // The theme root's head styles go through the same pipeline as
-    // `theme.scss`: `@import` inlining, then grass, with the theme directory
-    // on the load path.
-    //
-    // Compiling rather than passing through costs a pass over a few lines and
-    // buys the author what the rest of the theme has: nesting, and
-    // `@import "tokens";` reaching the theme's own partial or the engine
-    // base's. Passing it through verbatim would leave one file in a theme
-    // where the theme's own vocabulary does not work. A style that fails to
-    // compile is reported and recorded, and a publishing build refuses.
-    if !head_style.is_empty() {
-        let root_html = theme_dir.join("root.html");
-        compile_theme_layer_fragment(
-            head_style,
-            &root_html,
-            theme_dir,
-            &mut theme_layer,
-            &mut imported,
-            stats,
-        )?;
-    }
-    // A `_tokens.scss` nobody imports compiles fine and is never read, so the
-    // only symptom is a theme that ignores its own palette. A warning rather
-    // than a failure, because a theme may keep a partial it does not use yet.
-    //
-    // Asked of the whole theme's imports, theme sheet and head alike, so a
-    // tokens-only theme and a head-only `@import` raise no false alarm. What
-    // fires is a `theme.scss` beside a `_tokens.scss` that nothing pulls in.
-    if tokens.exists() && !tokens_only && !imported.iter().any(|s| s == "tokens") {
-        let w = format!(
-            "{} has a _tokens.scss that nothing imports — add `@import \
-             \"tokens\";` to theme.scss, or the palette is dead weight",
-            theme_dir.display()
-        );
-        eprintln!("grackle: {w}");
-        stats.css_warnings.push(w);
-    }
-    if !theme_layer.is_empty() {
-        css.push_str(&format!(
-            "@layer theme {{\n{}\n}}\n",
-            theme_layer.join("\n")
-        ));
+    // Sub-layers: a child outranks its parent.
+    if blocks.iter().any(|(_, l)| !l.is_empty()) {
+        let order: Vec<String> = blocks.iter().map(|(n, _)| format!("theme.{n}")).collect();
+        css.push_str(&format!("@layer {};\n", order.join(", ")));
+        for (name, layer) in &blocks {
+            if !layer.is_empty() {
+                css.push_str(&format!(
+                    "@layer theme.{name} {{\n{}\n}}\n",
+                    layer.join("\n")
+                ));
+            }
+        }
     }
     // Rung 1: the site's own sheet, above every theme's. Appended to each
     // theme's stylesheet rather than served separately, so it applies
@@ -285,7 +261,12 @@ mod css_pass_tests {
             std::fs::write(dir.join(name), body).unwrap();
         }
         let mut stats = Stats::default();
-        let bytes = css_pass(&dir, "", None, &mut stats).unwrap();
+        let members = [CssMember {
+            name: "t",
+            dir: &dir,
+            head_style: "",
+        }];
+        let bytes = css_pass(&members, None, &mut stats).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         String::from_utf8(bytes).unwrap()
     }
