@@ -685,7 +685,12 @@ fn view_link(
                 chain.len()
             );
         }
-        for (field, key) in chain.iter().zip(&keys) {
+        // Innermost level first. `group_params` emits `key` for every level and
+        // `template::param` takes the first match, so this order makes `key`
+        // name the leaf, which is the level `views::route_value` slugs it with.
+        // Each level's own field token is unique, so the order reaches nothing
+        // else.
+        for (field, key) in chain.iter().zip(&keys).rev() {
             // A link names the record id, and the URL carries that record's slug.
             let value = cfg.record_slug(field, key).to_string();
             params.extend(grackle_source::views::group_params(field, &value));
@@ -986,6 +991,39 @@ mod tests {
 
         let err = raw("/blog/2022/3/");
         assert!(err.contains("\"view:monthly/2022/3\""), "{err}");
+    }
+
+    /// `{key}` names the innermost group level. A two-level chain whose fields
+    /// carry different record slugs shows which level fills it.
+    #[test]
+    fn key_names_the_innermost_group_level() {
+        let cfg: Config = Config::from_toml(
+            "root = \".\"\nextends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
+             [[collections]]\nname = \"blog\"\nsource = \"_posts\"\n\
+             [records.topic.rust]\nslug = \"rs\"\n\
+             [records.ext.markdown]\nslug = \"md\"\n\
+             [views.published]\nfrom = \"blog\"\n\
+             [views.bytopic]\nfrom = \"published\"\ngroup_by = \"topic\"\n\
+             path = \"/x/{topic}/\"\nlayout = \"card\"\n\
+             [views.byext]\nfrom = \"bytopic\"\ngroup_by = \"ext\"\n\
+             path = \"/x/{topic}/{key}/\"\nlayout = \"card\"\n",
+        )
+        .unwrap();
+        let mut db = SiteDb::default();
+        db.routes.push(Route::new("/x/rs/md/".to_string()));
+        let space = LinkSpace::new(&cfg, &db, Path::new("."));
+        let url = resolve(
+            &cfg,
+            &space,
+            Path::new(""),
+            "/",
+            "en",
+            "test.md",
+            "view:byext/rust/markdown",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(url, "/x/rs/md/");
     }
 }
 
