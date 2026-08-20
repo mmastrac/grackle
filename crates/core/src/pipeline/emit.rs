@@ -228,13 +228,15 @@ pub(crate) fn run(
                         .unwrap_or_default()
                 };
                 chain::tree_faces(
-                    view,
-                    v.first_child.as_deref(),
-                    v.next_sibling.as_deref(),
+                    chain::TreeSpec {
+                        view,
+                        first_child: v.first_child.as_deref(),
+                        next_sibling: v.next_sibling.as_deref(),
+                        depth: v.depth,
+                    },
                     row_thm,
                     &member_rows,
                     &r.url,
-                    v.depth,
                     &outline_of,
                 )
                 .with_context(|| format!("view {view}"))?
@@ -310,7 +312,12 @@ pub(crate) fn run(
         let pairing_keep = cfg
             .pairing_axis()
             .map(|(_, a)| (a.field.as_str(), a.canonical().unwrap_or("")));
-        let own = crate::outline::own_toc(row, bodies.get(&row.key).or_else(|| page_bodies.get(&r.url).and_then(|pb| pb.doc.as_ref())));
+        let own = crate::outline::own_toc(
+            row,
+            bodies
+                .get(&row.key)
+                .or_else(|| page_bodies.get(&r.url).and_then(|pb| pb.doc.as_ref())),
+        );
         let section = section_parts(db, &mut section_trees, &row.rel, &r.url, pairing_keep, &own);
         let groups = parts::relation_groups(
             cfg,

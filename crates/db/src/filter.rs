@@ -1546,15 +1546,18 @@ const FUNCS: &[Func] = &[
     // indexing also Null, neighbour arithmetic is total: `list[index_of(list,
     // self) + 1]` is Null at the boundary, and an empty part deletes its
     // element.
-    Func::simple("index_of", &[Type::List, Type::Any], Type::Int, |_, args, _| {
-        match (&args[0], &args[1]) {
+    Func::simple(
+        "index_of",
+        &[Type::List, Type::Any],
+        Type::Int,
+        |_, args, _| match (&args[0], &args[1]) {
             (Value::List(items), needle) if !matches!(needle, Value::Null) => items
                 .iter()
                 .position(|v| v == needle)
                 .map_or(Value::Null, |i| Value::Int(i as i64)),
             _ => Value::Null,
-        }
-    }),
+        },
+    ),
     Func::simple("to_json", &[Type::Any], Type::Str, eval_to_json),
 ];
 

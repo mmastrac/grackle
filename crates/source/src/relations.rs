@@ -336,9 +336,8 @@ order_by = "-date"
     /// neighbour list) has none, and the error says what does.
     #[test]
     fn walk_names_over_a_derived_pool_are_a_load_error() {
-        let e = err(
-            "[collections.relations.x]\nfrom=\"linked_from\"\nwhere=\"candidate in next\"\n",
-        );
+        let e =
+            err("[collections.relations.x]\nfrom=\"linked_from\"\nwhere=\"candidate in next\"\n");
         assert!(e.contains("adjacency in the pool's order"), "{e}");
     }
 

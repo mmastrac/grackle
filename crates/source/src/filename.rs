@@ -271,7 +271,10 @@ pub fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
 /// matches nothing passes through whole. Returns the logical path and the
 /// last component's `{order}` capture, the shelf position of the immediate
 /// directory.
-pub fn logical_dir(patterns: &[FilePattern], dir: &std::path::Path) -> (std::path::PathBuf, Option<String>) {
+pub fn logical_dir(
+    patterns: &[FilePattern],
+    dir: &std::path::Path,
+) -> (std::path::PathBuf, Option<String>) {
     let mut out = std::path::PathBuf::new();
     let mut last_order = None;
     for comp in dir.iter() {

@@ -251,13 +251,15 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
         // No heading descent in an embed, since bodies are out of context
         // here.
         return crate::assemble::chain::tree_faces(
-            name,
-            proto.and_then(|p| p.first_child.as_deref()),
-            proto.and_then(|p| p.next_sibling.as_deref()),
+            crate::assemble::chain::TreeSpec {
+                view: name,
+                first_child: proto.and_then(|p| p.first_child.as_deref()),
+                next_sibling: proto.and_then(|p| p.next_sibling.as_deref()),
+                depth: proto.and_then(|p| p.depth),
+            },
             theme,
             &rows,
             "",
-            proto.and_then(|p| p.depth),
             &|_| Vec::new(),
         )
         .with_context(|| format!("{}: view {name}", cx.source));

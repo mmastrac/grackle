@@ -808,11 +808,13 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
     let (mut rows, picture_rels) = walk::walk_site(
         cfg,
         &scopes,
-        &markers,
-        &sidecars,
-        &schemas,
-        &dir_patterns,
-        &not_content,
+        walk::Declarations {
+            markers: &markers,
+            sidecars: &sidecars,
+            schemas: &schemas,
+            dirs: &dir_patterns,
+            not_content: &not_content,
+        },
         &mut db.warnings,
     )?;
     db.stats.read_ms += t.elapsed().as_secs_f64() * 1000.0;

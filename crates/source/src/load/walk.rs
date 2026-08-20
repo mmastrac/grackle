@@ -4,17 +4,29 @@ use super::*;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
+/// Products of the declaration walk, read per file.
+pub(crate) struct Declarations<'a> {
+    pub markers: &'a Markers,
+    pub sidecars: &'a Sidecars,
+    pub schemas: &'a Schemas,
+    pub dirs: &'a [filename::FilePattern],
+    pub not_content: &'a store::NotContent,
+}
+
 /// One walk, scopes in order, first rule wins.
 pub(crate) fn walk_site(
     cfg: &Config,
     scopes: &[Scope],
-    markers: &Markers,
-    sidecars: &Sidecars,
-    schemas: &Schemas,
-    dirs: &[filename::FilePattern],
-    not_content: &store::NotContent,
+    declared: Declarations<'_>,
     warnings: &mut Vec<String>,
 ) -> Result<(Vec<Row>, Vec<PathBuf>)> {
+    let Declarations {
+        markers,
+        sidecars,
+        schemas,
+        dirs,
+        not_content,
+    } = declared;
     // Two physical directories must not share one logical name: the
     // identity would be ambiguous everywhere logical paths reach.
     let mut dir_spaces: std::collections::HashMap<PathBuf, PathBuf> =

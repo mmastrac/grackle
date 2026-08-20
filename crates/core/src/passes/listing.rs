@@ -64,8 +64,11 @@ impl Pass for Listing {
             .context("listing pass only sees layouted views")?;
         let content = match layout {
             "tree" => {
-                let rows: Vec<&crate::model::Row> =
-                    r.members.iter().filter_map(|k| ctx.db.rows.get(k)).collect();
+                let rows: Vec<&crate::model::Row> = r
+                    .members
+                    .iter()
+                    .filter_map(|k| ctx.db.rows.get(k))
+                    .collect();
                 let outline_of = |row: &crate::model::Row| -> Vec<crate::outline::Node> {
                     let doc = ctx
                         .bodies
@@ -75,13 +78,15 @@ impl Pass for Listing {
                         .unwrap_or_default()
                 };
                 chain::tree_faces(
-                    view,
-                    v.first_child.as_deref(),
-                    v.next_sibling.as_deref(),
+                    chain::TreeSpec {
+                        view,
+                        first_child: v.first_child.as_deref(),
+                        next_sibling: v.next_sibling.as_deref(),
+                        depth: v.depth,
+                    },
                     row_thm,
                     &rows,
                     &r.url,
-                    v.depth,
                     &outline_of,
                 )
                 .with_context(|| format!("view {view}"))?

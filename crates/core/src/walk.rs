@@ -87,7 +87,11 @@ pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
         .enumerate()
         .map(|(i, r)| (r.rel.to_string_lossy().replace('\\', "/"), i))
         .collect();
-    let by_url: HashMap<&str, usize> = urls.iter().enumerate().map(|(i, u)| (u.as_str(), i)).collect();
+    let by_url: HashMap<&str, usize> = urls
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.as_str(), i))
+        .collect();
 
     // Parent of each member, by index: URL containment first, then the
     // `parent:` override, then `prev_sibling:` (which implies the named
@@ -202,7 +206,12 @@ pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
 
 /// Depth-first preorder from the roots. Anything unreached loops, a row made
 /// its own ancestor, and that fails the build.
-fn traverse(view: &str, rows: &[&Row], roots: Vec<usize>, children: Vec<Vec<usize>>) -> Result<Forest> {
+fn traverse(
+    view: &str,
+    rows: &[&Row],
+    roots: Vec<usize>,
+    children: Vec<Vec<usize>>,
+) -> Result<Forest> {
     let mut seq: Vec<usize> = Vec::new();
     let mut stack: Vec<usize> = roots.iter().rev().copied().collect();
     while let Some(i) = stack.pop() {
@@ -338,7 +347,7 @@ fn family(rows: &[&Row], forest: &Forest) -> Result<Tables> {
             tables.entry(urls[w[1]].clone()).or_default().prev_sibling = vec![urls[w[0]].clone()];
         }
     };
-    sibling_chain(&roots, &mut tables);
+    sibling_chain(roots, &mut tables);
     for (i, kids) in children.iter().enumerate() {
         sibling_chain(kids, &mut tables);
         if let (Some(&first), Some(&last)) = (kids.first(), kids.last()) {
@@ -417,9 +426,18 @@ mod tests {
         let refs: Vec<&Row> = rows.iter().collect();
         let t = tables("chapters", &refs).unwrap();
         // Into the part:
-        assert_eq!(family(&t, "/manual/start/").next, ["/manual/start/install/"]);
-        assert_eq!(family(&t, "/manual/start/").first_child, ["/manual/start/install/"]);
-        assert_eq!(family(&t, "/manual/start/").last_child, ["/manual/start/first/"]);
+        assert_eq!(
+            family(&t, "/manual/start/").next,
+            ["/manual/start/install/"]
+        );
+        assert_eq!(
+            family(&t, "/manual/start/").first_child,
+            ["/manual/start/install/"]
+        );
+        assert_eq!(
+            family(&t, "/manual/start/").last_child,
+            ["/manual/start/first/"]
+        );
         // Across the part boundary: the last chapter of I goes to the opening
         // page of II.
         assert_eq!(family(&t, "/manual/start/first/").next, ["/manual/shape/"]);
@@ -514,7 +532,10 @@ mod tests {
         ];
         let refs: Vec<&Row> = rows.iter().collect();
         let e = format!("{:#}", tables("v", &refs).unwrap_err());
-        assert!(e.contains("names no member") && e.contains("nope.md"), "{e}");
+        assert!(
+            e.contains("names no member") && e.contains("nope.md"),
+            "{e}"
+        );
     }
 
     /// Declaring both overrides on one row is ambiguous and refused.

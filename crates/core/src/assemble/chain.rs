@@ -126,6 +126,14 @@ pub fn light_page(
     )
 }
 
+/// The tree keys a view declares: name, edge overrides, descent depth.
+pub struct TreeSpec<'a> {
+    pub view: &'a str,
+    pub first_child: Option<&'a str>,
+    pub next_sibling: Option<&'a str>,
+    pub depth: Option<usize>,
+}
+
 /// `layout = "tree"`: the members render as one recursive `outline_entry`
 /// stream in the walk's shape, entries concatenated the way member faces are
 /// (the arrangement's content element wraps; entries carry their kind for the
@@ -133,16 +141,19 @@ pub fn light_page(
 /// outside the member set escapes the query, so this returns an error naming
 /// the row.
 pub fn tree_faces(
-    view: &str,
-    first_child: Option<&str>,
-    next_sibling: Option<&str>,
+    spec: TreeSpec<'_>,
     theme: &Theme,
     rows: &[&Row],
     page_url: &str,
-    depth: Option<usize>,
     outline_of: &dyn Fn(&Row) -> Vec<crate::outline::Node>,
 ) -> Result<String> {
     use anyhow::Context;
+    let TreeSpec {
+        view,
+        first_child,
+        next_sibling,
+        depth,
+    } = spec;
     let base = crate::walk::forest(view, rows)?;
     let forest = match (first_child, next_sibling) {
         (None, None) => base,
