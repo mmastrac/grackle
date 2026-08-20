@@ -82,7 +82,7 @@ Reader: Jekyll/Hugo or none. Running site by ch. 3; no "view" before ch. 6.
 - `urls --against <dir>`: URL-set parity (ch. 25): missing => exit non-zero; extra => report only. Body `diff` is spot-check, not a gate.
 - Build ~0.4s. Jekyll retired (say once).
 - `serve`: full rebuild ~0.3s, poll reload; no SSE/TLS (v2).
-- Write manual to `grackle explain`; today `query explain`; top-level alias pre-1.0.
+- `grackle explain <url>` is top-level (built).
 - `grackle config --effective`: merged config + per-key provenance (beside `explain`).
 
 ### 3. Your first site: nothing but content
@@ -418,7 +418,10 @@ Needs: routes (5), shells (19), flags (24). Case: large tree, mostly passthrough
 ### 26. Widgets, and the line at control flow
 - `[widgets] callout = "<callout><div>\n\n{body}\n\n</div></callout>"`.
 - `{% callout %}...{% endcallout %}`; body = markdown.
-- No args, no conditionals. Args => you want a template engine.
+- Named args fill `{name}` holes: quoted = literal, bare = expression over
+  the row. `head` key pulls per-page head assets (deduped). `$$...$$`
+  desugars to the `math` widget. No conditionals: control flow => you want
+  a template engine.
 - Skin ships default `callout` rule (decoration, ch. 14).
 - errors: no `{body}`; missing end tag. Unregistered paired tags verbatim.
 - Dogfood: `[unbuilt]` / `note` boxes.
@@ -579,7 +582,8 @@ or in the chapter that teaches the feature):
 Ledger (from `TODO-1.0.md`):
 - `.slots/` typed fills; authored `.rewrite.toml`; notes/footnote stream + sidenotes; per-post `<style>`; `md` shell; board kind; serve v2 (fanout built, still full rebuild); pagination with subdivision (q30); per-block facts; audio/video types; faceted filter; transclusion; profile `baseurl`; JSON-LD from `records` (q40); `light_html` into one chain; collapse `variant`/`layout` to one face key.
 - Theme distribution [unbuilt]: `theme.toml` extends, `head.html`, `grackle theme` subcommands + lockfile, `?theme=` override, nested `@layer`, child-on-ancestor invalidation. Today: `cp -r` + `[site] theme`.
-- Pre-1.0 tooling `explain` alias, `config --effective`, `explain --parts`.
+- Pre-1.0 tooling: `explain --parts` (`explain` alias and `config
+  --effective` are built).
 - Each row: look, blocker, q number.
 - Still open for readers: q48 (`type:` as row data); q50 transplant + forgotten-hole warning; q28 redirects; q30 paginate with subdivision.
 - Keep current or delete. Stale worse than absent.

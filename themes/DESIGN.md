@@ -39,9 +39,10 @@ mechanical path back down (`theme derive`, section 4).
   `[subthemes]`. The `[subthemes]` half is built: tokens validate at load
   and the scheme pair feeds section 10's control. `extends` / `contract` are
   refused as unbuilt until the chain lands.
-- Chrome parts (section 10): capability widgets (`axes` (built), `search`,
-  `feed`, `scheme`, `profile_notice`) fill on the root part map from
-  declared facts and delete by the empty-part rule when the fact is absent.
+- Chrome parts (section 10): capability widgets (`axes`, `search`, `feed`
+  and `scheme` built; `profile_notice` pending) fill on the root part map
+  from declared facts and delete by the empty-part rule when the fact is
+  absent.
 
 ## 1. The two guarantees
 
@@ -347,7 +348,9 @@ build actually referenced) is a pass this design does not invent.
 
 ## 10. Chrome parts: a widget is a fact's chrome
 
-Fill rules and `[subthemes]` are built. The rest is tracked in
+Fill rules, `[subthemes]`, the `axes`/`search`/`feed`/`scheme` parts, the
+cluster and the scheme boot script are built. What remains
+(`profile_notice`, the capability-without-slot warning) is tracked in
 `TODO-1.0.md` ("Chrome parts"). The pull model replaced hand-pasted
 per-theme search buttons that drifted per root.
 

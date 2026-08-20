@@ -22,6 +22,12 @@ read out of the code, so check them before acting.
       The last is a partial answer to q50's forgotten-vs-deliberate hole that
       needs no settlement first.
 
+## The manual
+
+- [ ] Write the manual: `manual/OUTLINE.md` is the chapter spec, prose at
+      release. `manual/ZOLA-PORTING.md` is draft prose for the migration
+      chapter. The outline's own open questions live at its foot.
+
 ## Assembly (THEME.md)
 
 The row-face / listing-as-concat model is built. What remains:
@@ -34,10 +40,9 @@ The row-face / listing-as-concat model is built. What remains:
 ## Chrome parts (themes/DESIGN.md section 10)
 
 The pull model: a widget is a fact's chrome. A route, an axis or a theme
-declaration activates it, and nothing registers. Specced 2026-08-05. The scar is
-search shipping as a hand-pasted button (correct in 5 of 9 gallery roots,
-silently absent after a switch to the other 3, and 404ing in both example
-sites via the `SEARCH_VER` path coupling).
+declaration activates it, and nothing registers. Built for `axes`, `search`,
+`feed` and `scheme` (the cluster in every root, the scheme boot script).
+Remaining:
 
 - [ ] `profile_notice` part: fills from a non-default active profile
       (serve only). The root already stamps `data-profile`, and this is its
@@ -108,8 +113,10 @@ Everything here is specced somewhere and owned by nobody. *(all from doc prose)*
 - [ ] Authored `.rewrite.toml` rules: the full rule table with selectors and
       wrapping. Stage A shipped the narrow HTML-source-link rewrite, and the general
       form waits for a second consumer. (section 6d)
-- [ ] Embedded views follow their embedding page's locale: specced,
-      pending. (section 6f, section 5h)
+- [ ] Routeless `{% view %}` embeds follow their embedding page's locale:
+      landing self-embeds already render the route's own partition, but
+      routeless members are computed once at the canonical locale
+      (`views.rs` `insert_routeless`). (section 6f, section 5h)
 - [ ] Orphaned translation warning: `index.fr.md` with no French rows should
       warn. (section 5h)
 - [ ] Mode-B prose is structurally excluded from the search index: a
