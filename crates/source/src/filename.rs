@@ -16,6 +16,8 @@ pub struct FilePattern {
     axes: Vec<Group>,
     /// Every other group, keyed by capture key such as `date.year`.
     caps: Vec<Group>,
+    /// The pattern names a `/`, so it matches against the whole path key.
+    spans_dirs: bool,
 }
 
 #[derive(Debug)]
@@ -203,6 +205,7 @@ impl FilePattern {
         Ok(Self {
             logical,
             re: Regex::new(&re)?,
+            spans_dirs: fmt.contains('/'),
             axes: axis_caps,
             caps,
         })
@@ -343,20 +346,15 @@ pub fn logical_dir(
     (out, last_order)
 }
 
-/// Returns the first match. Each pattern is tried against the whole
-/// `path_key` and then against its last `/` component before the next
-/// pattern is tried. The whole key goes first so a pattern such as
-/// `{axis:locale}/{stem}` can span a directory.
+/// Returns the first match. A pattern naming a `/` is matched against the
+/// whole `path_key`, so `{axis:locale}/{stem}` can span a directory. Every
+/// other pattern is matched against the last component, since `{stem}` is
+/// `.+` and would otherwise reach across a `/`.
 pub fn extract(patterns: &[FilePattern], path_key: &str) -> Option<FileMatch> {
     let name = path_key.rsplit('/').next().unwrap_or(path_key);
-    patterns.iter().find_map(|f| {
-        f.parse(path_key).or_else(|| {
-            if name != path_key {
-                f.parse(name)
-            } else {
-                None
-            }
-        })
+    patterns.iter().find_map(|f| match f.spans_dirs {
+        true => f.parse(path_key),
+        false => f.parse(name),
     })
 }
 
@@ -447,6 +445,30 @@ mod tests {
         let en = extract(&patterns, "dal").unwrap();
         assert_eq!(en.logical_stem, "dal");
         assert!(en.axes.is_empty());
+    }
+
+    /// `{stem}` is `.+`, so the whole key matched with the stem crossing `/`.
+    #[test]
+    fn a_dirless_pattern_takes_the_basename() {
+        let axes = BTreeMap::new();
+        let patterns = [
+            FilePattern::compile("{order}-{stem}", &axes).unwrap(),
+            FilePattern::compile("{stem}", &axes).unwrap(),
+        ];
+        let m = extract(&patterns, "20-more/5-deep").expect("a match");
+        assert_eq!(m.get("order"), Some("5"));
+        assert_eq!(m.get("stem"), Some("deep"));
+    }
+
+    #[test]
+    fn a_pattern_naming_a_slash_spans() {
+        let axes = locale_axis();
+        let patterns = [
+            FilePattern::compile("{axis:locale}/{stem}", &axes).unwrap(),
+            FilePattern::compile("{stem}", &axes).unwrap(),
+        ];
+        let m = extract(&patterns, "fr/notes").expect("a match");
+        assert_eq!(m.logical_stem, "notes");
     }
 
     #[test]
