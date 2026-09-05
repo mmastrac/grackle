@@ -8,7 +8,7 @@ use crate::model::SiteDb;
 use crate::render::Site;
 use anyhow::{bail, Context, Result};
 use grackle_model::{Ask, Rendition};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Everything the tag handlers read. `Ctx::new` sets every optional field to
 /// None, and each field's doc says what its tag does without it.
@@ -39,6 +39,8 @@ pub struct Ctx<'a> {
     /// Gives `{% image %}` the content address of an unrouted source. None
     /// links `baseurl/src`.
     pub links: Option<&'a crate::links::LinkSpace>,
+    /// Include files open on the stack, innermost last.
+    pub open_includes: Vec<PathBuf>,
     /// (view name, html) for a landing page whose row places `{% view name %}`.
     /// The html stands in for the lookup. The caller passes a sentinel so the
     /// markdown parser sees only the sentinel, and swaps the real HTML in
@@ -62,6 +64,7 @@ impl<'a> Ctx<'a> {
             cfg: None,
             row: None,
             links: None,
+            open_includes: Vec::new(),
             embed: None,
         }
     }
@@ -260,7 +263,7 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
         .with_context(|| format!("{}: view {name}", cx.source))
 }
 
-fn include(arg: &str, cx: &Ctx) -> Result<String> {
+fn include(arg: &str, cx: &Ctx, used: &mut std::collections::BTreeSet<String>) -> Result<String> {
     let arg = arg.trim();
     if arg.contains('=') {
         bail!(
@@ -276,13 +279,28 @@ fn include(arg: &str, cx: &Ctx) -> Result<String> {
         );
     };
     let path = dir.join(arg);
+    if cx.open_includes.contains(&path) {
+        bail!(
+            "{}: {{% include {arg} %}} is a cycle: {}",
+            cx.source,
+            chain_of(&cx.open_includes, &path)
+        );
+    }
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("{}: {{% include {arg} %}} -> {}", cx.source, path.display()))?;
-    let inner = Ctx {
+    let mut inner = Ctx {
         source: path.display().to_string(),
         ..cx.clone()
     };
-    expand(&text, &inner)
+    inner.open_includes.push(path);
+    expand_used(&text, &inner, used)
+}
+
+/// Open includes plus `last`, arrow separated.
+fn chain_of(open: &[PathBuf], last: &Path) -> String {
+    let mut parts: Vec<String> = open.iter().map(|p| p.display().to_string()).collect();
+    parts.push(last.display().to_string());
+    parts.join(" -> ")
 }
 
 /// Liquid's `{{ '/blog' | prepend: site.baseurl }}` form, matched as one
@@ -367,7 +385,9 @@ pub fn expand_used(
     cx: &Ctx,
     used: &mut std::collections::BTreeSet<String>,
 ) -> Result<String> {
-    scan::expand(
+    // The scan holds `used`, so an include's widgets land here.
+    let nested = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let out = scan::expand(
         body,
         &cx.source,
         cx.widgets,
@@ -375,7 +395,7 @@ pub fn expand_used(
         |name, arg| match name {
             "image" => Ok(Some(image(arg, cx)?)),
             "view" => Ok(Some(view(arg, cx)?)),
-            "include" => Ok(Some(include(arg, cx)?)),
+            "include" => Ok(Some(include(arg, cx, &mut nested.borrow_mut())?)),
             _ => Ok(None),
         },
         |inner| {
@@ -386,7 +406,9 @@ pub fn expand_used(
             }
         },
         |expr| eval_arg(cx, expr),
-    )
+    )?;
+    used.extend(nested.into_inner());
+    Ok(out)
 }
 
 /// A bare widget argument is a filter-language expression over the row.
@@ -614,6 +636,75 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("no includes directory"), "{e}");
+    }
+
+    /// `who` keeps each test's directory apart under parallel threads.
+    fn includes(who: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("grackle-includes-{who}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, body) in files {
+            std::fs::write(dir.join(name), body).unwrap();
+        }
+        dir
+    }
+
+    /// A file including itself recursed until the stack overflowed.
+    #[test]
+    fn a_self_include_is_refused() {
+        let dir = includes("self", &[("a.html", "{% include a.html %}")]);
+        let db = SiteDb::default();
+        let c = Ctx {
+            includes: Some(dir),
+            ..Ctx::new(&db, "", "t")
+        };
+        let e = expand("{% include a.html %}", &c).unwrap_err().to_string();
+        assert!(e.contains("is a cycle"), "{e}");
+        assert!(e.contains("a.html -> "), "{e}");
+    }
+
+    /// Two files including each other recursed the same way.
+    #[test]
+    fn a_mutual_include_is_refused() {
+        let dir = includes(
+            "mutual",
+            &[
+                ("a.html", "{% include b.html %}"),
+                ("b.html", "{% include a.html %}"),
+            ],
+        );
+        let db = SiteDb::default();
+        let c = Ctx {
+            includes: Some(dir),
+            ..Ctx::new(&db, "", "t")
+        };
+        let e = expand("{% include a.html %}", &c).unwrap_err().to_string();
+        assert!(e.contains("is a cycle"), "{e}");
+        assert!(e.contains("a.html -> ") && e.contains("b.html -> "), "{e}");
+    }
+
+    /// An include's widgets were dropped, so their heads never reached the page.
+    #[test]
+    fn an_includes_widgets_count_as_used() {
+        let dir = includes("widget", &[("w.html", "{% note %}hi{% endnote %}")]);
+        let db = SiteDb::default();
+        let mut w = std::collections::BTreeMap::new();
+        w.insert(
+            "note".to_string(),
+            crate::config::WidgetDef {
+                template: "<n>{body}</n>".to_string(),
+                head: Some("<link rel=\"note\">".to_string()),
+            },
+        );
+        let c = Ctx {
+            includes: Some(dir),
+            widgets: Some(&w),
+            ..Ctx::new(&db, "", "t")
+        };
+        let mut used = std::collections::BTreeSet::new();
+        let out = expand_used("{% include w.html %}", &c, &mut used).unwrap();
+        assert!(out.contains("<n>hi</n>"), "{out}");
+        assert!(used.contains("note"), "{used:?}");
     }
 }
 
