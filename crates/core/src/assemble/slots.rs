@@ -286,11 +286,9 @@ fn load_dir(owner: &Path, slots_dir: &Path, fills: &mut SlotFills) -> Result<()>
     Ok(())
 }
 
-/// Counts top-level nodes in `html` and returns the inner html of the
-/// first element when the count is 1. Elements, void elements and text
-/// runs each count once. Comments are skipped. The tag scan trusts the
-/// markup: a hand-written `.html` fill with unbalanced tags miscounts, and
-/// the error at `inline_or_err` names the file.
+/// Counts top-level nodes: elements, void elements and text runs.
+/// Returns the first element's inner html when the count is 1.
+/// Skips comments. Unbalanced tags miscount.
 fn block_shape(html: &str) -> (usize, Option<String>) {
     let s = html.trim();
     let mut depth = 0usize;
@@ -324,13 +322,11 @@ fn block_shape(html: &str) -> (usize, Option<String>) {
             }
             i += close;
         } else {
-            if depth == 0 && !s[i..].chars().next().is_some_and(char::is_whitespace) {
+            let end = s[i..].find('<').map(|e| i + e).unwrap_or(s.len());
+            if depth == 0 && !s[i..end].trim().is_empty() {
                 count += 1;
-                let end = s[i..].find('<').map(|e| i + e).unwrap_or(s.len());
-                i = end;
-                continue;
             }
-            i += 1;
+            i = end;
         }
     }
     let inline = if count == 1 {
@@ -376,6 +372,13 @@ mod tests {
         let (n, inline) = block_shape("<ul>\n<li>x</li>\n<li>y</li>\n</ul>");
         assert_eq!(n, 1);
         assert_eq!(inline.as_deref(), Some("\n<li>x</li>\n<li>y</li>\n"));
+    }
+
+    /// Byte-stepping over U+00A0 sliced mid-char and panicked.
+    #[test]
+    fn multibyte_whitespace_separates_blocks() {
+        let (n, _) = block_shape("<p>a</p>\u{a0}<p>b</p>");
+        assert_eq!(n, 2);
     }
 
     #[test]
