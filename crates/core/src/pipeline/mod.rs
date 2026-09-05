@@ -1,14 +1,17 @@
 //! Render the database to a set of URL -> bytes outputs.
 //!
-//! `render_site` produces the whole site in memory, keyed by URL. `build`
-//! writes the map to disk (AOT). `serve` holds it resident and answers
-//! requests from it, so dev needs no output directory.
+//! `prepare` computes everything the route emitters share (bodies, themes,
+//! the link graph, stylesheets). `render_site` runs it and emits the whole
+//! site in memory, keyed by URL. `build` writes that map to disk (AOT).
+//! `serve` holds a [`Prep`] resident and materializes routes on request
+//! (`pull`).
 
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
+use crate::markdown::Doc;
 use crate::model::SiteDb;
 use crate::passes::preview;
 use crate::render::{self, Site};
@@ -18,6 +21,7 @@ pub mod bodies;
 pub mod emit;
 pub mod postpass;
 pub mod prepass;
+pub mod pull;
 pub mod types;
 
 pub use crate::shells::search::search_docs;
@@ -85,8 +89,103 @@ pub fn render_site_forced(
     db: &mut SiteDb,
     force_theme: Option<&str>,
 ) -> Result<(SiteOutput, Stats)> {
-    let mut out_map: SiteOutput = BTreeMap::new();
+    let (mut prep, mut stats) = prepare(cfg, db, force_theme)?;
+    let mut out_map = std::mem::take(&mut prep.base);
+    let warnings = {
+        let db = &*db;
+        let site = prep.site(cfg);
+        let ctx = prep.ctx(cfg, db, &site);
+        emit::run(&ctx, &mut out_map, &mut stats)?;
+        postpass::search(
+            cfg,
+            db,
+            &prep.bodies,
+            &prep.page_bodies,
+            &prep.linkspace,
+            &mut out_map,
+            &mut stats,
+        )?
+    };
+    db.warnings.extend(warnings);
+    postpass::citations(cfg, db, &prep.thumbs, &mut out_map, &mut stats)?;
 
+    Ok((out_map, stats))
+}
+
+/// Everything the route emitters share, computed once per database load.
+///
+/// Owns its data, so `serve` can keep one beside the `SiteDb` it came from
+/// and render single routes across requests. [`Prep::ctx`] borrows it back
+/// into the [`crate::passes::Ctx`] the emitters read.
+pub struct Prep {
+    /// The site icon's published URL, or empty when the tree has none.
+    pub icon: String,
+    pub metas: render::Metas,
+    pub attrs: render::HtmlAttrs,
+    pub themes: theme::Themes,
+    pub thumbs: crate::thumbs::Renditions,
+    /// Post bodies by row key. Tree bodies live in `page_bodies`.
+    pub bodies: HashMap<grackle_db::Key, Doc>,
+    pub page_bodies: HashMap<String, PageBody>,
+    pub linkspace: crate::links::LinkSpace,
+    pub backlinks: HashMap<String, Vec<Backlink>>,
+    /// Relation groups per rendered row URL.
+    pub rel_groups: HashMap<String, Vec<crate::relate::Group>>,
+    pub css_urls: crate::assets::CssUrls,
+    pub chrome: preview::ChromeFacts,
+    /// Outputs the prepass already produced: thumbnails and stylesheets.
+    pub base: SiteOutput,
+}
+
+impl Prep {
+    /// The site facts at the canonical locale. Emitters re-title per route.
+    pub fn site<'a>(&'a self, cfg: &'a Config) -> Site<'a> {
+        let canon = cfg.pairing_canonical().unwrap_or("");
+        Site {
+            url: &cfg.site.url,
+            baseurl: &cfg.site.baseurl,
+            title: cfg.site_title(canon),
+            author: &cfg.site.author,
+            email: cfg.site.email.as_deref(),
+            icon: &self.icon,
+        }
+    }
+
+    /// The emitters' read context over this prep and the database it came
+    /// from.
+    pub fn ctx<'a>(
+        &'a self,
+        cfg: &'a Config,
+        db: &'a SiteDb,
+        site: &'a Site<'a>,
+    ) -> crate::passes::Ctx<'a> {
+        crate::passes::Ctx {
+            cfg,
+            db,
+            site,
+            themes: &self.themes,
+            thumbs: &self.thumbs,
+            bodies: &self.bodies,
+            page_bodies: &self.page_bodies,
+            linkspace: &self.linkspace,
+            backlinks: &self.backlinks,
+            rel_groups: &self.rel_groups,
+            css_urls: &self.css_urls,
+            root: cfg.root(),
+            profile: cfg.profile.as_deref(),
+            metas: &self.metas,
+            attrs: &self.attrs,
+            objects: db.by_name.values().flatten().collect(),
+            chrome: &self.chrome,
+        }
+    }
+}
+
+/// Runs every prepass: bodies, themes, the link graph, relations, thumbnails
+/// and stylesheets. Load warnings land in `db.warnings`. Pending embeddings
+/// and stylesheet errors land in the returned [`Stats`] for the caller to
+/// act on.
+pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Result<(Prep, Stats)> {
     let icon = prepass::site_icon(cfg, db);
     let canon = cfg.pairing_canonical().unwrap_or("");
     let site = Site {
@@ -97,7 +196,6 @@ pub fn render_site_forced(
         email: cfg.site.email.as_deref(),
         icon: &icon,
     };
-    let profile = cfg.profile.as_deref();
     let metas = render::compile_metas(cfg, &db.declared)?;
     let attrs = render::compile_attrs(cfg, &db.declared)?;
     let mut stats = Stats::default();
@@ -105,7 +203,8 @@ pub fn render_site_forced(
     let root = cfg.root();
     let theme_dir = root.join("themes/default");
 
-    let thumbs = prepass::thumbs_pass(cfg, db, &root, &mut out_map, &mut stats)?;
+    let mut base: SiteOutput = BTreeMap::new();
+    let thumbs = prepass::thumbs_pass(cfg, db, &root, &mut base, &mut stats)?;
 
     // Every theme directory under themes/, loaded once. Theme errors
     // (malformed fragment, unknown slot, arity violation) surface here, before
@@ -195,51 +294,30 @@ pub fn render_site_forced(
     // Stylesheets compile ahead of the pages that link them: in `hashed` mode
     // a sheet's URL is its content address, so the `<head>` must know it at
     // render time.
-    let css_urls = postpass::stylesheets(
-        cfg,
-        db,
-        &themes,
-        &root,
-        &theme_dir,
-        &mut out_map,
-        &mut stats,
-    )?;
+    let css_urls =
+        postpass::stylesheets(cfg, db, &themes, &root, &theme_dir, &mut base, &mut stats)?;
 
-    emit::run(
-        cfg,
-        db,
-        &site,
-        &metas,
-        &attrs,
-        &themes,
-        &thumbs,
-        &bodies,
-        &page_bodies,
-        &linkspace,
-        &backlinks,
-        &rel_groups,
-        &css_urls,
-        &root,
-        profile,
-        &mut out_map,
-        &mut stats,
-    )?;
+    let chrome = preview::ChromeFacts::of(cfg, db);
+    prepass::check_required_expands(&metas, db)?;
 
-    let warnings = postpass::search(
-        cfg,
-        db,
-        &bodies,
-        &page_bodies,
-        &linkspace,
-        &mut out_map,
-        &mut stats,
-    )?;
-    drop(bodies);
-    drop(page_bodies);
-    db.warnings.extend(warnings);
-    postpass::citations(cfg, db, &thumbs, &mut out_map, &mut stats)?;
-
-    Ok((out_map, stats))
+    Ok((
+        Prep {
+            icon,
+            metas,
+            attrs,
+            themes,
+            thumbs,
+            bodies,
+            page_bodies,
+            linkspace,
+            backlinks,
+            rel_groups,
+            css_urls,
+            chrome,
+            base,
+        },
+        stats,
+    ))
 }
 
 /// Declared `[schema]` fields as part types for vocabulary derivation.

@@ -205,9 +205,9 @@ fn one_graph_holds_both_edge_kinds() {
     assert_eq!(needs(&g, &inp("pics/unseen.png")), vec![]);
 }
 
-/// The pull orders dependencies before dependents, the output last. It is
-/// tested standalone because `serve` still rebuilds the world, so the entry
-/// point has no caller yet.
+/// The pull orders dependencies before dependents, the output last. `serve`
+/// walks this order per request (`serve::respond`). The test pins it
+/// standalone.
 ///
 /// The fold is where the two labels do different work. A content edge
 /// recurses, so whatever the dependency itself needs comes before it. A facts
@@ -397,11 +397,11 @@ fn an_output_minted_by_the_pull_sees_rung_zero() {
 }
 
 /// Invalidation is a traversal of this graph, so every output whose bytes move
-/// after an edit must lie inside `fanout(that input)`. `serve` rebuilds the
-/// world today, so there is no live key set to compare against, and the test
-/// compares the fanout against a rebuild instead. An output that moves and is
-/// outside the set is a missing edge, which an incremental rebuild would ship
-/// as a stale page.
+/// after an edit must lie inside `fanout(that input)`. `serve` drops exactly
+/// this set from its cache on a body edit (`pull::invalidation`), and the
+/// test compares the fanout against a full rebuild, the stronger oracle. An
+/// output that moves and is outside the set is a missing edge, which `serve`
+/// would ship as a stale page.
 ///
 /// The fanout is asserted non-trivial first, because a subset test that passes
 /// by covering everything checks nothing.

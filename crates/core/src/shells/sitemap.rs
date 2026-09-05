@@ -2,9 +2,7 @@
 
 use std::fmt::Write as _;
 
-use crate::config::Config;
 use crate::model::SiteDb;
-use crate::pipeline::types::{SiteOutput, Stats};
 use crate::render::{self, Site};
 
 /// The XML sitemap (sitemap.xml). Entries are `(absolute loc, optional
@@ -25,47 +23,30 @@ pub fn xml(entries: &[(String, Option<String>)]) -> String {
     s
 }
 
-/// Emit every `shell = "sitemap"` fold into `out_map`.
+/// One `shell = "sitemap"` fold's bytes.
 ///
 /// The fold counted its matches at load; this reads them back. `lastmod` is
 /// emitted only for dated rows, from the content date. jekyll-sitemap also
 /// stamps static files with their file mtime, which is checkout-time noise
 /// (every clone differs), so that is dropped. The URL set is unaffected.
-pub(crate) fn emit(
-    cfg: &Config,
-    db: &SiteDb,
-    site: &Site<'_>,
-    out_map: &mut SiteOutput,
-    stats: &mut Stats,
-) {
-    for fold in &db.routes {
-        let Some(view) = &fold.view else { continue };
-        let Some(v) = cfg.views.get(view) else {
-            continue;
-        };
-        if v.shell.as_deref() != Some("sitemap") {
-            continue;
-        }
-        // Resolved at load like every other view's, rather than re-derived
-        // from the filter's source text here.
-        let entries: Vec<(String, Option<String>)> = fold
-            .route_members
-            .iter()
-            .filter_map(|k| db.routes.get(k))
-            .map(|r| {
-                let loc = site.absolute(&r.url);
-                // `lastmod` follows the date rather than the table, so a
-                // dated tree row gets one too. Same `modified` source the
-                // feed's `<updated>` reads, so the two agree by construction.
-                let lastmod = db
-                    .row_by_url(&r.url)
-                    .and_then(super::modified::of)
-                    .map(render::xmlschema);
-                (loc, lastmod)
-            })
-            .collect();
-        let body = xml(&entries);
-        out_map.insert(fold.url.clone(), body.into_bytes());
-        stats.serialized += 1;
-    }
+pub(crate) fn one(db: &SiteDb, site: &Site<'_>, fold: &crate::model::Route) -> Vec<u8> {
+    // Resolved at load like every other view's, rather than re-derived
+    // from the filter's source text here.
+    let entries: Vec<(String, Option<String>)> = fold
+        .route_members
+        .iter()
+        .filter_map(|k| db.routes.get(k))
+        .map(|r| {
+            let loc = site.absolute(&r.url);
+            // `lastmod` follows the date rather than the table, so a
+            // dated tree row gets one too. Same `modified` source the
+            // feed's `<updated>` reads, so the two agree by construction.
+            let lastmod = db
+                .row_by_url(&r.url)
+                .and_then(super::modified::of)
+                .map(render::xmlschema);
+            (loc, lastmod)
+        })
+        .collect();
+    xml(&entries).into_bytes()
 }

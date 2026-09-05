@@ -296,7 +296,7 @@ pub(crate) fn thumbs_pass(
 /// because it must see splice links.
 pub(crate) fn backlinks_map(
     db: &SiteDb,
-    bodies: &HashMap<&grackle_db::Key, Doc>,
+    bodies: &HashMap<grackle_db::Key, Doc>,
     page_bodies: &HashMap<String, PageBody>,
     site_url: &str,
 ) -> (HashMap<String, Vec<Backlink>>, HashMap<String, Vec<String>>) {

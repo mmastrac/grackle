@@ -1,25 +1,17 @@
 //! `grackle serve`: the resident database behind a raw-hyper HTTP server.
 //!
-//! The `SiteDb` and the rendered output live in the process across requests
-//! and are served from memory, with no output directory. A file watcher turns
-//! saves into a background re-render and pings the browser to reload.
-//!
-//! The watcher rebuilds the whole site on any content change. At about 0.4s
-//! warm that is imperceptible for this site. Incremental invalidation,
-//! rebuilding only the pages that depend on the changed row, comes later.
-//!
-//! `grackle_model::graph` builds the dependency graph at planning and answers
-//! both halves of the pull model (`Graph::fanout` for what a changed input
-//! invalidates, `Graph::pull` for the ordered work one output stands on).
-//! Nothing here calls either yet. The two upgrades this file owes: `render`
-//! becoming a fanout-scoped re-render, and `handle` materializing a route it
-//! has not built yet rather than 404ing. Both want an output map that can be
-//! written into mid-flight, which this does not have.
+//! Nothing renders at startup: a worker thread runs `pipeline::prepare` and
+//! materializes routes per request (`pipeline::pull`), caching each one. A
+//! save invalidates the changed inputs' fanout (a body edit) or the whole
+//! cache (anything planning can see), and the browser's reload pulls fresh
+//! pages through.
 
 use anyhow::{Context, Result};
-use keepcalm::SharedMut;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use http_body_util::Full;
@@ -31,38 +23,45 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::net::TcpListener;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::build::{self, SiteOutput};
 use crate::config::Config;
+use crate::model::graph::Node;
+use crate::model::{Key, SiteDb};
+use crate::pipeline::{emit, pull};
 use grackle_source::store::NotContent;
-use std::sync::atomic::{AtomicBool, Ordering};
 
-/// A rendered snapshot plus a version the browser polls to know when to reload.
-///
-/// `new_rcu` requires `Clone` to build its copy-on-write cloner. The watcher
-/// replaces the whole snapshot with `set` rather than `write`, so the map is
-/// never deep-copied at runtime.
-#[derive(Clone)]
-struct Snapshot {
-    version: u64,
-    pages: SiteOutput,
-    /// The inspector's payload, rebuilt with the site so it always describes
-    /// the database the pages came from.
-    debug: Vec<u8>,
+/// What the render worker answers a request with.
+enum Reply {
+    Bytes(Vec<u8>),
+    Redirect(String),
+    NotFound,
+    /// The last reload failed and the cache has no answer. Carries the
+    /// build error.
+    Failed(String),
 }
 
-/// An RCU cell (keepcalm): a read is a lock-free clone of the current snapshot
-/// and does not contend with the writer. The watcher swaps a whole new snapshot
-/// in with `set`, which skips the copy an RCU write lock would make.
-type Shared = SharedMut<Snapshot>;
+/// One message to the render worker.
+enum Req {
+    Page {
+        path: String,
+        reply: oneshot::Sender<Reply>,
+    },
+    /// The inspector's payload for the current database.
+    Inspect { reply: oneshot::Sender<Vec<u8>> },
+    /// Saved files, debounced. Empty means invalidate everything.
+    Changed { paths: Vec<PathBuf> },
+}
 
 /// The `?theme=` override: full renders keyed by spec, dev profile only.
-/// An entry is stale when its version is not the snapshot's.
+/// An entry is stale when its version is not the current one.
 struct OverrideCtx {
     config_path: PathBuf,
     profile: Option<String>,
     dev: bool,
-    cache: SharedMut<std::collections::BTreeMap<String, (u64, std::sync::Arc<SiteOutput>)>>,
+    version: Arc<AtomicU64>,
+    cache: keepcalm::SharedMut<BTreeMap<String, (u64, Arc<SiteOutput>)>>,
 }
 
 const VERSION_PATH: &str = "/__grackle/version";
@@ -75,37 +74,26 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
     if crate::base::enable_dev_source() {
         println!("grackle: base theme is live from the source tree (dev build)");
     }
-    let t = Instant::now();
-    let (snap, pending) = render(config_path, 1, profile)?;
-    println!(
-        "grackle: rendered {} routes in {:.0}ms",
-        snap.pages.len(),
-        t.elapsed().as_secs_f64() * 1000.0
-    );
-    let shared: Shared = SharedMut::new_rcu(snap);
-
     let cfg = Config::load(config_path)?;
     let root = cfg.root();
     let not_content = cfg.not_content()?;
+
+    let version = Arc::new(AtomicU64::new(0));
+    let (tx, rx) = mpsc::unbounded_channel::<Req>();
+    {
+        let config_path = config_path.to_path_buf();
+        let profile = profile.map(str::to_string);
+        let tx = tx.clone();
+        let version = version.clone();
+        std::thread::spawn(move || worker(&config_path, profile.as_deref(), rx, tx, &version));
+    }
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     rt.block_on(async move {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<()>();
         // Keep the watcher alive for the process lifetime by binding it here.
-        let _watcher = spawn_watcher(
-            config_path.to_path_buf(),
-            root.clone(),
-            not_content,
-            profile.map(str::to_string),
-            shared.clone(),
-            tx.clone(),
-            rx,
-        )?;
-        // Stale-while-revalidate: the first render served whatever embeddings
-        // the cache had. Bring them current off-thread and re-render when done.
-        embed_in_background(&root, pending, tx);
+        let _watcher = spawn_watcher(root, not_content, tx.clone())?;
 
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
         let listener = TcpListener::bind(addr)
@@ -113,22 +101,25 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
             .with_context(|| format!("binding http://{addr}/ (is the port in use?)"))?;
         println!("grackle: serving http://{addr}/  — watching for changes, Ctrl-C to stop");
 
-        let ctx = std::sync::Arc::new(OverrideCtx {
+        let ctx = Arc::new(OverrideCtx {
             config_path: config_path.to_path_buf(),
             profile: profile.map(str::to_string),
             dev: profile == Some("dev"),
-            cache: SharedMut::new(std::collections::BTreeMap::new()),
+            version: version.clone(),
+            cache: keepcalm::SharedMut::new(BTreeMap::new()),
         });
         loop {
             let (stream, _) = listener.accept().await?;
             let io = TokioIo::new(stream);
-            let shared = shared.clone();
+            let tx = tx.clone();
+            let version = version.clone();
             let ctx = ctx.clone();
             tokio::task::spawn(async move {
                 let service = service_fn(move |req: Request<Incoming>| {
-                    let shared = shared.clone();
+                    let tx = tx.clone();
+                    let version = version.clone();
                     let ctx = ctx.clone();
-                    async move { handle(req, shared, ctx).await }
+                    async move { handle(req, tx, version, ctx).await }
                 });
                 // Client-side resets (BrokenPipe etc.) are normal, so ignore them.
                 let _ = http1::Builder::new().serve_connection(io, service).await;
@@ -137,15 +128,265 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
     })
 }
 
+/// The render worker: owns the database and the prepass products, answers
+/// page requests by materializing routes, and reloads on `Changed`. The
+/// outer loop runs once per version. The emitters borrow the config and
+/// database for the whole version, so those borrows live inside one
+/// iteration and only the store and the last planning facts cross it.
+fn worker(
+    config_path: &Path,
+    profile: Option<&str>,
+    mut rx: mpsc::UnboundedReceiver<Req>,
+    tx: mpsc::UnboundedSender<Req>,
+    version: &AtomicU64,
+) {
+    let mut store = Store::default();
+    let mut prev: Option<pull::Facts> = None;
+    let mut changed: Option<Vec<PathBuf>> = None;
+    let mut debug: Vec<u8> = Vec::new();
+    loop {
+        let v = version.fetch_add(1, Ordering::SeqCst) + 1;
+        let t = Instant::now();
+        let built = (|| -> Result<(Config, SiteDb, build::Prep, build::Stats)> {
+            let cfg = Config::load_profile(config_path, profile)?;
+            let mut db = grackle_source::load(&cfg).context("loading site database")?;
+            let (prep, stats) = build::prepare(&cfg, &mut db, None)?;
+            Ok((cfg, db, prep, stats))
+        })();
+        let (cfg, db, prep, mut stats) = match built {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("grackle: reload failed: {e:#}");
+                // Cached pages keep serving. A miss carries the error to
+                // the browser, and the next save retries.
+                let msg = format!("{e:#}");
+                match hold(&mut rx, &store, &debug, &msg) {
+                    // The failed batch stays pending, so the eventual
+                    // successful build invalidates for both saves.
+                    Some(paths) => changed = Some(merge(changed.take(), paths)),
+                    None => return,
+                }
+                continue;
+            }
+        };
+        for e in &stats.css_errors {
+            eprintln!("grackle: {e}");
+        }
+        let facts = pull::Facts::of(&db, &prep);
+        let root = cfg.root();
+        match prev.take().map(|old| {
+            match pull::changed_keys(&root, changed.as_deref().unwrap_or_default()) {
+                Some(keys) => pull::invalidation(&old, &facts, &keys, &store.cited),
+                None => pull::Invalidate::All,
+            }
+        }) {
+            None | Some(pull::Invalidate::All) => store.clear(),
+            Some(pull::Invalidate::Urls(urls)) => {
+                let dropped = urls.iter().filter(|u| store.remove(u)).count();
+                println!(
+                    "grackle: invalidated {} outputs ({dropped} cached), kept {} cached",
+                    urls.len(),
+                    store.pages.len()
+                );
+            }
+        }
+        debug = match crate::debug::payload(&cfg, &db) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("grackle: inspector payload failed: {e:#}");
+                Vec::new()
+            }
+        };
+        println!(
+            "grackle: planned {} routes in {:.0}ms (v{v}), rendering on request",
+            facts.urls.len(),
+            t.elapsed().as_secs_f64() * 1000.0
+        );
+        // Stale-while-revalidate: pages render with whatever embeddings the
+        // cache had. Bring them current off-thread and reload when done.
+        embed_in_background(&root, std::mem::take(&mut stats.embed_pending), tx.clone());
+
+        let site = prep.site(&cfg);
+        let ctx = prep.ctx(&cfg, &db, &site);
+        let mut trees = emit::Trees::new();
+        // The search artifacts refresh per version: `/search.js` and the wasm
+        // have no route of their own to request through.
+        match pull::search(&ctx) {
+            Ok(pairs) => store.put(&ctx, pairs),
+            Err(e) => eprintln!("grackle: search index failed: {e:#}"),
+        }
+
+        loop {
+            match rx.blocking_recv() {
+                None => return,
+                Some(Req::Changed { paths }) => {
+                    changed = Some(paths);
+                    break;
+                }
+                Some(Req::Inspect { reply }) => {
+                    let _ = reply.send(debug.clone());
+                }
+                Some(Req::Page { path, reply }) => {
+                    let r = respond(&ctx, &facts, &prep.base, &path, &mut store, &mut trees, v);
+                    let _ = reply.send(r);
+                }
+            }
+        }
+        prev = Some(facts);
+    }
+}
+
+/// Pending change batches joined, where an empty batch means "invalidate
+/// everything" and wins the merge.
+fn merge(pending: Option<Vec<PathBuf>>, next: Vec<PathBuf>) -> Vec<PathBuf> {
+    match pending {
+        Some(mut prior) if !prior.is_empty() && !next.is_empty() => {
+            prior.extend(next);
+            prior
+        }
+        Some(_) => Vec::new(),
+        None => next,
+    }
+}
+
+/// Serves requests from the cache while the last reload's error stands.
+/// Returns the next change batch, or `None` when the channel closed.
+fn hold(
+    rx: &mut mpsc::UnboundedReceiver<Req>,
+    store: &Store,
+    debug: &[u8],
+    error: &str,
+) -> Option<Vec<PathBuf>> {
+    loop {
+        match rx.blocking_recv()? {
+            Req::Changed { paths } => return Some(paths),
+            Req::Inspect { reply } => {
+                let _ = reply.send(debug.to_vec());
+            }
+            Req::Page { path, reply } => {
+                let _ = reply.send(match store.pages.get(&path) {
+                    Some(b) => Reply::Bytes(b.clone()),
+                    None => Reply::Failed(error.to_string()),
+                });
+            }
+        }
+    }
+}
+
+/// One request against the current version: cache, prepass outputs, then a
+/// materialization walk of `Graph::pull`.
+fn respond(
+    ctx: &crate::passes::Ctx,
+    facts: &pull::Facts,
+    base: &SiteOutput,
+    path: &str,
+    store: &mut Store,
+    trees: &mut emit::Trees,
+    v: u64,
+) -> Reply {
+    if let Some(b) = store.pages.get(path) {
+        return Reply::Bytes(b.clone());
+    }
+    // Prepass outputs: stylesheets and thumbnails, fresh every version.
+    if let Some(b) = base.get(path) {
+        return Reply::Bytes(b.clone());
+    }
+    let target = Node::Output(Key::new(path));
+    if ctx.db.routes.get(&Key::new(path)).is_some() {
+        let t = Instant::now();
+        // Dependencies first: today's planning graph orders only input rows
+        // ahead of the target, so the walk mostly guards the target's own
+        // membership, but an output standing on another output renders here.
+        for n in facts.graph.pull(&target) {
+            let Node::Output(k) = n else { continue };
+            if store.pages.contains_key(k.as_str()) {
+                continue;
+            }
+            let Some(r) = ctx.db.routes.get(&k) else {
+                continue;
+            };
+            match pull::route(ctx, r, trees) {
+                Ok(Some(pairs)) => store.put(ctx, pairs),
+                Ok(None) => {}
+                Err(e) if k.as_str() == path => return fail(path, &e),
+                Err(e) => eprintln!("grackle: rendering {k} failed: {e:#}"),
+            }
+        }
+        if let Some(b) = store.pages.get(path) {
+            println!(
+                "grackle: rendered {path} in {:.0}ms (v{v})",
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+            return Reply::Bytes(b.clone());
+        }
+        return Reply::NotFound; // a planned route that emits nothing (skipped)
+    }
+    match pull::on_demand(ctx.db, path) {
+        Ok(Some((key, bytes))) => {
+            store.put(ctx, vec![(path.to_string(), bytes.clone())]);
+            // The file's own edge: a PNG cites nothing, and the row must
+            // still invalidate its URL.
+            store.cited.entry(path.to_string()).or_default().insert(key);
+            return Reply::Bytes(bytes);
+        }
+        Ok(None) => {}
+        Err(e) => return fail(path, &e),
+    }
+    // A directory URL requested without its trailing slash (e.g. the
+    // `/blog/page/2` pagination links) redirects to the real route.
+    if !path.ends_with('/') {
+        let slashed = format!("{path}/");
+        if facts.urls.contains(&slashed) {
+            return Reply::Redirect(slashed);
+        }
+    }
+    Reply::NotFound
+}
+
+/// Materialized outputs and the rows each one's bytes cite, kept across
+/// versions so unaffected pages survive a reload.
+#[derive(Default)]
+struct Store {
+    pages: BTreeMap<String, Vec<u8>>,
+    /// Citation edges per URL; `pull::invalidation` reads them.
+    cited: HashMap<String, HashSet<Key>>,
+}
+
+impl Store {
+    /// Enters materialized outputs with their citation record.
+    fn put(&mut self, ctx: &crate::passes::Ctx, pairs: pull::Outputs) {
+        for (url, bytes) in pairs {
+            let keys = pull::cited_keys(ctx, &url, &bytes);
+            if !keys.is_empty() {
+                self.cited.insert(url.clone(), keys);
+            }
+            self.pages.insert(url, bytes);
+        }
+    }
+
+    /// Drops one URL. True if its bytes were cached.
+    fn remove(&mut self, url: &str) -> bool {
+        self.cited.remove(url);
+        self.pages.remove(url).is_some()
+    }
+
+    fn clear(&mut self) {
+        self.pages.clear();
+        self.cited.clear();
+    }
+}
+
+fn fail(path: &str, e: &anyhow::Error) -> Reply {
+    eprintln!("grackle: rendering {path} failed: {e:#}");
+    Reply::Failed(format!("{e:#}"))
+}
+
 async fn handle(
     req: Request<Incoming>,
-    shared: Shared,
-    ctx: std::sync::Arc<OverrideCtx>,
+    tx: mpsc::UnboundedSender<Req>,
+    version: Arc<AtomicU64>,
+    ctx: Arc<OverrideCtx>,
 ) -> Result<Response<Full<Bytes>>, std::convert::Infallible> {
-    // RCU read: a cheap snapshot of the current site, no lock held. The whole
-    // response is built synchronously below (no `.await`), so the guard never
-    // crosses a suspend point.
-    let snap = shared.read();
     let path = req.uri().path().to_string();
     let theme_q = req
         .uri()
@@ -153,7 +394,7 @@ async fn handle(
         .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("theme=")))
         .map(str::to_string);
     if let Some(spec) = theme_q.filter(|_| ctx.dev && path != VERSION_PATH) {
-        return Ok(themed(&path, &spec, &snap, &ctx));
+        return Ok(themed(&path, &spec, &ctx));
     }
 
     // Live-reload: the injected script polls this for the current version.
@@ -161,7 +402,7 @@ async fn handle(
         return Ok(reply(
             StatusCode::OK,
             "text/plain",
-            snap.version.to_string().into_bytes(),
+            version.load(Ordering::SeqCst).to_string().into_bytes(),
         ));
     }
 
@@ -170,11 +411,13 @@ async fn handle(
     // cannot shadow it.
     if crate::debug::is_debug_path(&path) {
         if path == "/__debug/site.json" {
-            return Ok(reply(
-                StatusCode::OK,
-                "application/json",
-                snap.debug.clone(),
-            ));
+            let (rtx, rrx) = oneshot::channel();
+            let sent = tx.send(Req::Inspect { reply: rtx }).is_ok();
+            let bytes = match sent {
+                true => rrx.await.unwrap_or_default(),
+                false => Vec::new(),
+            };
+            return Ok(reply(StatusCode::OK, "application/json", bytes));
         }
         return Ok(match crate::debug::asset(&path) {
             Some((ct, bytes)) => reply(StatusCode::OK, ct, bytes.to_vec()),
@@ -186,39 +429,56 @@ async fn handle(
         });
     }
 
-    if let Some(bytes) = snap.pages.get(&path) {
-        return Ok(page(&path, bytes));
-    }
-    // A directory URL requested without its trailing slash (e.g. the
-    // `/blog/page/2` pagination links) redirects to the real route.
-    if !path.ends_with('/') {
-        let slashed = format!("{path}/");
-        if snap.pages.contains_key(&slashed) {
-            return Ok(Response::builder()
-                .status(StatusCode::FOUND)
-                .header(LOCATION, slashed)
-                .body(Full::new(Bytes::new()))
-                .unwrap());
-        }
-    }
-    Ok(reply(
-        StatusCode::NOT_FOUND,
-        "text/html; charset=utf-8",
-        format!(
-            "<!doctype html><meta charset=utf-8><title>404</title>\
+    let (rtx, rrx) = oneshot::channel();
+    let answer = match tx.send(Req::Page {
+        path: path.clone(),
+        reply: rtx,
+    }) {
+        Ok(()) => rrx.await.ok(),
+        Err(_) => None,
+    };
+    Ok(match answer {
+        Some(Reply::Bytes(bytes)) => page(&path, &bytes),
+        Some(Reply::Redirect(to)) => Response::builder()
+            .status(StatusCode::FOUND)
+            .header(LOCATION, to)
+            .body(Full::new(Bytes::new()))
+            .unwrap(),
+        Some(Reply::Failed(msg)) => reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "text/html; charset=utf-8",
+            format!(
+                "<!doctype html><meta charset=utf-8><title>render error</title>\
+                 <h1>render failed</h1><pre>{}</pre>{RELOAD_SCRIPT}",
+                crate::render::esc(&msg)
+            )
+            .into_bytes(),
+        ),
+        Some(Reply::NotFound) => reply(
+            StatusCode::NOT_FOUND,
+            "text/html; charset=utf-8",
+            format!(
+                "<!doctype html><meta charset=utf-8><title>404</title>\
                  <h1>404 — no route</h1><p><code>{}</code> is not in the database.</p>",
-            crate::render::esc(&path)
-        )
-        .into_bytes(),
-    ))
+                crate::render::esc(&path)
+            )
+            .into_bytes(),
+        ),
+        None => reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "text/plain",
+            b"render worker exited".to_vec(),
+        ),
+    })
 }
 
 /// One page through a forced theme.
-fn themed(path: &str, spec: &str, snap: &Snapshot, ctx: &OverrideCtx) -> Response<Full<Bytes>> {
+fn themed(path: &str, spec: &str, ctx: &OverrideCtx) -> Response<Full<Bytes>> {
+    let v = ctx.version.load(Ordering::SeqCst);
     let cached = {
         let g = ctx.cache.read();
         g.get(spec)
-            .filter(|(v, _)| *v == snap.version)
+            .filter(|(cv, _)| *cv == v)
             .map(|(_, m)| m.clone())
     };
     let pages = match cached {
@@ -229,10 +489,8 @@ fn themed(path: &str, spec: &str, snap: &Snapshot, ctx: &OverrideCtx) -> Respons
             });
             match rendered {
                 Ok(map) => {
-                    let map = std::sync::Arc::new(map);
-                    ctx.cache
-                        .write()
-                        .insert(spec.to_string(), (snap.version, map.clone()));
+                    let map = Arc::new(map);
+                    ctx.cache.write().insert(spec.to_string(), (v, map.clone()));
                     map
                 }
                 Err(e) => {
@@ -289,49 +547,24 @@ fn reply(status: StatusCode, ct: &'static str, body: Vec<u8>) -> Response<Full<B
         .unwrap()
 }
 
-/// Reloads config and database and renders the whole site into memory.
-///
-/// Config and db are re-read every time, so an edit to `grackle.toml`, a post,
-/// a page or the SCSS all take effect.
-///
-/// Also returns the missing or stale embeddings. The render used the old
-/// vectors, and the caller re-embeds off-thread.
-fn render(
-    config_path: &Path,
-    version: u64,
-    profile: Option<&str>,
-) -> Result<(Snapshot, Vec<crate::embed::Pending>)> {
-    let cfg = Config::load_profile(config_path, profile)?;
-    let db = grackle_source::load(&cfg).context("loading site database")?;
-    let mut db = db;
-    let (pages, mut stats) = build::render_site(&cfg, &mut db)?;
-    let pending = std::mem::take(&mut stats.embed_pending);
-    let debug = crate::debug::payload(&cfg, &db)?;
-    Ok((
-        Snapshot {
-            version,
-            pages,
-            debug,
-        },
-        pending,
-    ))
-}
-
-/// Embeds pending posts on a plain thread, then pokes the rebuild channel so
-/// the next render picks up the fresh vectors.
-///
-/// One flight at a time. A failure (an offline model download, say) logs and
-/// leaves the channel alone, so the next rebuild retries instead of spinning.
+/// Embeds pending posts on a plain thread, then pokes the worker with the
+/// re-embedded rows, so the reload invalidates as a body edit would: fresh
+/// vectors move only relation groups, and the group delta names the pages
+/// that show them. One flight at a time. A failure (an offline model
+/// download, say) logs and leaves the channel alone, so the next reload
+/// retries instead of spinning.
 fn embed_in_background(
     root: &Path,
     pending: Vec<crate::embed::Pending>,
-    tx: tokio::sync::mpsc::UnboundedSender<()>,
+    tx: mpsc::UnboundedSender<Req>,
 ) {
     static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
     if pending.is_empty() || IN_FLIGHT.swap(true, Ordering::SeqCst) {
         return;
     }
     let cache = root.join("_cache/embeddings");
+    // `Pending.name` is the row's root-relative path.
+    let paths: Vec<PathBuf> = pending.iter().map(|p| root.join(&p.name)).collect();
     std::thread::spawn(move || {
         let n = pending.len();
         let t = Instant::now();
@@ -340,10 +573,10 @@ fn embed_in_background(
         match ok {
             Ok(()) => {
                 println!(
-                    "grackle: embedded {n} posts in {:.1}s (background), re-rendering",
+                    "grackle: embedded {n} posts in {:.1}s (background), reloading",
                     t.elapsed().as_secs_f64()
                 );
-                let _ = tx.send(());
+                let _ = tx.send(Req::Changed { paths });
             }
             Err(e) => eprintln!("grackle: background embedding failed: {e:#}"),
         }
@@ -351,15 +584,11 @@ fn embed_in_background(
 }
 
 fn spawn_watcher(
-    config_path: PathBuf,
     root: PathBuf,
     not_content: NotContent,
-    profile: Option<String>,
-    shared: Shared,
-    tx: tokio::sync::mpsc::UnboundedSender<()>,
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<()>,
+    tx: mpsc::UnboundedSender<Req>,
 ) -> Result<notify::RecommendedWatcher> {
-    let watch_tx = tx.clone();
+    let (ptx, mut prx) = mpsc::unbounded_channel::<Vec<PathBuf>>();
     let content_root = root.clone();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
@@ -368,12 +597,14 @@ fn spawn_watcher(
         if matches!(ev.kind, EventKind::Access(_)) {
             return;
         }
-        if ev
+        let paths: Vec<PathBuf> = ev
             .paths
             .iter()
-            .any(|p| is_content(&content_root, &not_content, p))
-        {
-            let _ = watch_tx.send(());
+            .filter(|p| is_content(&content_root, &not_content, p))
+            .cloned()
+            .collect();
+        if !paths.is_empty() {
+            let _ = ptx.send(paths);
         }
     })
     .context("creating file watcher")?;
@@ -402,31 +633,17 @@ fn spawn_watcher(
     }
 
     tokio::spawn(async move {
-        let mut version = 1u64;
-        while rx.recv().await.is_some() {
+        while let Some(first) = prx.recv().await {
             // Debounce the save-storm (write + rename + chmod), then drain.
+            let mut paths = first;
             tokio::time::sleep(Duration::from_millis(150)).await;
-            while rx.try_recv().is_ok() {}
-            version += 1;
-            let t = Instant::now();
-            let cp = config_path.clone();
-            let pr = profile.clone();
-            let result =
-                tokio::task::spawn_blocking(move || render(&cp, version, pr.as_deref())).await;
-            match result {
-                Ok(Ok((snap, pending))) => {
-                    let n = snap.pages.len();
-                    shared.set(snap); // RCU full replace, no copy of the old map
-                    println!(
-                        "grackle: rebuilt {n} routes in {:.0}ms (v{version})",
-                        t.elapsed().as_secs_f64() * 1000.0
-                    );
-                    // An edited post rendered with its stale embedding.
-                    // Refresh it off-thread and re-render on completion.
-                    embed_in_background(&root, pending, tx.clone());
-                }
-                Ok(Err(e)) => eprintln!("grackle: rebuild failed: {e:#}"),
-                Err(e) => eprintln!("grackle: rebuild task panicked: {e}"),
+            while let Ok(more) = prx.try_recv() {
+                paths.extend(more);
+            }
+            paths.sort();
+            paths.dedup();
+            if tx.send(Req::Changed { paths }).is_err() {
+                return;
             }
         }
     });
@@ -434,15 +651,12 @@ fn spawn_watcher(
     Ok(watcher)
 }
 
-/// Whether a changed path is content worth rebuilding for.
-///
-/// Prunes what the site's `exclude` calls not-content, reading the same
-/// `NotContent` the render walk does, so watcher and build agree. That covers
-/// `_cache/`, which a rebuild writes thumbnails into and watching would loop.
-/// VCS and editor scratch are the watcher's own to know: the walk prunes
-/// `.git` in `is_git_dir`, and a `.swp` is not a tree file. A path outside the
-/// root (a watched theme symlink target, the dev base) has no `exclude` to
-/// answer to and counts as content.
+/// Whether a changed path is content worth rebuilding for. Prunes what the
+/// site's `exclude` calls not-content, reading the render walk's own
+/// `NotContent`. `_cache/` is pruned unconditionally: the engine writes it
+/// during builds, so watching it loops, and a site's `exclude` can replace
+/// the base glob that covered it. A path outside the root (a theme symlink
+/// target, the dev base) has no `exclude` to answer to and counts as content.
 fn is_content(root: &Path, not: &NotContent, p: &Path) -> bool {
     let s = p.to_string_lossy();
     if s.contains("/.git")
@@ -454,7 +668,7 @@ fn is_content(root: &Path, not: &NotContent, p: &Path) -> bool {
         return false;
     }
     match p.strip_prefix(root) {
-        Ok(rel) => not.keeps(rel),
+        Ok(rel) => !rel.starts_with("_cache") && not.keeps(rel),
         Err(_) => true,
     }
 }

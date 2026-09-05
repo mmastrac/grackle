@@ -101,17 +101,23 @@ pub(crate) fn citation_map(out: &SiteOutput, site_url: &str) -> Vec<(String, Vec
 /// and are skipped.
 pub(crate) fn strip_view_markers(out: &mut SiteOutput) {
     for bytes in out.values_mut() {
-        let Ok(s) = std::str::from_utf8(bytes) else {
-            continue;
-        };
-        if !s.contains("<!--grackle:view-->") {
-            continue;
-        }
-        *bytes = s
-            .replace("<!--grackle:view-->", "")
-            .replace("<!--/grackle:view-->", "")
-            .into_bytes();
+        strip_markers(bytes);
     }
+}
+
+/// The per-page half of [`strip_view_markers`], so `pull` can finish one
+/// materialized output the way the build pass finishes the whole map.
+pub(crate) fn strip_markers(bytes: &mut Vec<u8>) {
+    let Ok(s) = std::str::from_utf8(bytes) else {
+        return;
+    };
+    if !s.contains("<!--grackle:view-->") {
+        return;
+    }
+    *bytes = s
+        .replace("<!--grackle:view-->", "")
+        .replace("<!--/grackle:view-->", "")
+        .into_bytes();
 }
 
 /// Enter the artifacts `thumbs_pass` published into the outputs database, with
@@ -493,7 +499,7 @@ pub(crate) fn stylesheets(
 pub(crate) fn search(
     cfg: &Config,
     db: &SiteDb,
-    bodies: &HashMap<&grackle_db::Key, Doc>,
+    bodies: &HashMap<grackle_db::Key, Doc>,
     page_bodies: &HashMap<String, PageBody>,
     linkspace: &crate::links::LinkSpace,
     out_map: &mut SiteOutput,

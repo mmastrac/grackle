@@ -5,14 +5,13 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::config::Config;
 use crate::markdown::Doc;
 use crate::model::SiteDb;
 use crate::pipeline::bodies;
-use crate::pipeline::types::{PageBody, SiteOutput, Stats};
+use crate::pipeline::types::PageBody;
 use crate::render::{self, Site};
 
-/// Emit every view whose `shell` names a `[shells.*]` registration.
+/// One view route through its `[shells.*]` registration.
 ///
 /// A `[shells.name] command = "..."` entry plus `shell = "name"` on a view
 /// pipes the view's member rows as JSON into the command's stdin, and
@@ -21,63 +20,49 @@ use crate::render::{self, Site};
 /// "grackle-shell/0") and gets versioned the day anything beyond an
 /// experiment depends on it.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn emit(
-    cfg: &Config,
+pub(crate) fn one(
     db: &SiteDb,
     site: &Site<'_>,
-    bodies: &HashMap<&grackle_db::Key, Doc>,
+    bodies: &HashMap<grackle_db::Key, Doc>,
     page_bodies: &HashMap<String, PageBody>,
     root: &Path,
-    out_map: &mut SiteOutput,
-    stats: &mut Stats,
-) -> Result<()> {
-    for r in &db.routes {
-        let Some(view) = &r.view else { continue };
-        let Some(v) = cfg.views.get(view) else {
-            continue;
-        };
-        let Some(shell) = v.shell.as_deref() else {
-            continue;
-        };
-        let Some(def) = cfg.shells.get(shell) else {
-            continue;
-        };
-        let rows: Vec<serde_json::Value> = r
-            .members
-            .iter()
-            .filter_map(|k| db.rows.get(k))
-            .map(|p| {
-                let fields: serde_json::Map<String, serde_json::Value> = p
-                    .fields
-                    .iter()
-                    .map(|(k, v)| (k.clone(), field_json(v)))
-                    .collect();
-                serde_json::json!({
-                    "url": p.url,
-                    "title": p.title,
-                    "date": p.as_date("date").map(render::xmlschema),
-                    "fields": fields,
-                    "html": bodies::row_body_html(p, bodies, page_bodies).unwrap_or(""),
-                })
+    r: &crate::model::Route,
+    view: &str,
+    shell: &str,
+    command: &str,
+) -> Result<Vec<u8>> {
+    let rows: Vec<serde_json::Value> = r
+        .members
+        .iter()
+        .filter_map(|k| db.rows.get(k))
+        .map(|p| {
+            let fields: serde_json::Map<String, serde_json::Value> = p
+                .fields
+                .iter()
+                .map(|(k, v)| (k.clone(), field_json(v)))
+                .collect();
+            serde_json::json!({
+                "url": p.url,
+                "title": p.title,
+                "date": p.as_date("date").map(render::xmlschema),
+                "fields": fields,
+                "html": bodies::row_body_html(p, bodies, page_bodies).unwrap_or(""),
             })
-            .collect();
-        let payload = serde_json::json!({
-            "schema": "grackle-shell/0",
-            "shell": shell,
-            "view": view,
-            "route": r.url,
-            // `url` is origin + baseurl, the same fact the head's `site.url`
-            // binds: a script joining it with a row's path gets the
-            // published URL on a subpath deployment too.
-            "site": { "url": site.base(), "title": site.title, "author": site.author },
-            "rows": rows,
-        });
-        let bytes = run(root, &def.command, &payload)
-            .with_context(|| format!("view {view}: script shell {shell:?} ({})", def.command))?;
-        out_map.insert(r.url.clone(), bytes);
-        stats.serialized += 1;
-    }
-    Ok(())
+        })
+        .collect();
+    let payload = serde_json::json!({
+        "schema": "grackle-shell/0",
+        "shell": shell,
+        "view": view,
+        "route": r.url,
+        // `url` is origin + baseurl, the same fact the head's `site.url`
+        // binds: a script joining it with a row's path gets the
+        // published URL on a subpath deployment too.
+        "site": { "url": site.base(), "title": site.title, "author": site.author },
+        "rows": rows,
+    });
+    run(root, command, &payload)
+        .with_context(|| format!("view {view}: script shell {shell:?} ({command})"))
 }
 
 fn field_json(v: &crate::filter::Value) -> serde_json::Value {

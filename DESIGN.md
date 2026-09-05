@@ -98,15 +98,6 @@ is the concrete argument for AST-level access.
 A markdown serialization of part maps. The forcing consumer is `/llms.txt`,
 which today runs as a script-shell experiment (`shells/llms.py`).
 
-### Incremental serve
-
-`Graph::fanout` and `Graph::pull` are built and consistency-tested
-(`io_graph.rs`); `serve` still re-renders the whole site per change. The
-consumer walks backwards from a changed input instead of re-rendering the
-map, and materializes on request instead of at startup. Non-row dependencies
-(theme files, `.slots/` fills, config) stay typed invalidation keys: they
-are not rows, so they are not graph nodes.
-
 ## Open questions
 
 Only open *design* questions live here: not a task list. A settled question
@@ -114,9 +105,6 @@ moves its design into the code and leaves one line in the ledger below, so
 `qNN` references always resolve. Numbers are never reused. Where a question
 has 1.0 exposure it also has one line in `TODO-1.0.md`.
 
-1. Dependency tracking: hand-rolled typed invalidation keys vs `salsa`.
-   Leaning hand-rolled: at this scale precision bugs are cheaper than
-   framework complexity.
 2. Row version: content hash vs mtime+size vs mtime-then-hash pre-check
    (specced).
 4. Highlighting fidelity: half-settled: wrapper/inline-code shape is done;
@@ -283,3 +271,4 @@ One line per retired question. The code carries the design.
 | 52 | relations are declared queries in CEL |
 | 46 | `collection.crumb`/`index` dissolved into the climb |
 | 53 | axes: one row, N routes keyed by the member-tuple; reuse vs file axes |
+| 1 | hand-rolled: `serve` pulls per request, invalidates by fanout (`pipeline/pull.rs`) |

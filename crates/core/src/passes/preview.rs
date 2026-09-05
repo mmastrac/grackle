@@ -343,7 +343,7 @@ pub(crate) fn member_rows(
     view: &str,
     members: &[grackle_model::Key],
     thumbs: &crate::thumbs::Renditions,
-    bodies: &std::collections::HashMap<&grackle_model::Key, crate::markdown::Doc>,
+    bodies: &std::collections::HashMap<grackle_model::Key, crate::markdown::Doc>,
     page_bodies: &std::collections::HashMap<String, PageBody>,
     is_object: impl Fn(&grackle_model::Key) -> bool,
 ) -> anyhow::Result<Vec<parts::PartMap>> {

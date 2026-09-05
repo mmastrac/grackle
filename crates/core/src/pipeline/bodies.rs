@@ -33,18 +33,18 @@ fn widget_heads(cfg: &Config, used: &std::collections::BTreeSet<String>) -> Vec<
 /// document (posts, feed) and the block sequence each listing view projects its
 /// summaries from. The Doc is kept whole because truncation is view policy
 /// (`summary = { max_blocks, max_chars }`).
-pub(crate) fn render_bodies<'a>(
+pub(crate) fn render_bodies(
     cfg: &Config,
-    db: &'a SiteDb,
+    db: &SiteDb,
     thumbs: &crate::thumbs::Renditions,
     linkspace: &crate::links::LinkSpace,
-) -> Result<HashMap<&'a grackle_db::Key, Doc>> {
+) -> Result<HashMap<grackle_db::Key, Doc>> {
     let root = cfg.root();
     // Keyed by row: a body is a property of the row, and a row need not have
     // a URL.
     let held: Vec<&Row> = db.rows.iter().filter(|p| cfg.body_held(p)).collect();
     held.into_par_iter()
-        .map(|p| -> Result<(&grackle_db::Key, Doc)> {
+        .map(|p| -> Result<(grackle_db::Key, Doc)> {
             let cx = tags::Ctx {
                 thumbs: Some(thumbs),
                 widgets: Some(&cfg.widgets),
@@ -93,7 +93,7 @@ pub(crate) fn render_bodies<'a>(
                 heads: widget_heads(cfg, &used),
                 ..doc
             };
-            Ok((&p.key, doc))
+            Ok((p.key.clone(), doc))
         })
         .collect()
 }
@@ -219,7 +219,7 @@ pub(crate) fn render_page_bodies(
 /// Post body if held, else non-skipped page body.
 pub(crate) fn row_body_html<'a>(
     p: &Row,
-    bodies: &'a HashMap<&grackle_model::Key, Doc>,
+    bodies: &'a HashMap<grackle_model::Key, Doc>,
     page_bodies: &'a HashMap<String, PageBody>,
 ) -> Option<&'a str> {
     bodies.get(&p.key).map(|d| d.whole.as_str()).or_else(|| {

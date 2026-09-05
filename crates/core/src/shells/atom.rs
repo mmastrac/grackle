@@ -3,11 +3,10 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use crate::config::Config;
 use crate::markdown::Doc;
 use crate::model::{Row, SiteDb};
 use crate::pipeline::bodies;
-use crate::pipeline::types::{PageBody, SiteOutput, Stats};
+use crate::pipeline::types::PageBody;
 use crate::render::{self, Site};
 
 /// `expand_urls: site.url` (expand_urls.rb): make root-relative `href`/`src`
@@ -114,53 +113,40 @@ pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]
     s
 }
 
-/// Emit every `shell = "atom"` fold into `out_map`.
+/// One `shell = "atom"` fold's bytes.
 ///
 /// A serialization that bypasses themes. The route already carries its
 /// members, newest first; this renders each body and applies the feed's
 /// content transforms.
-pub(crate) fn emit(
-    cfg: &Config,
+pub(crate) fn one(
     db: &SiteDb,
     site: &Site<'_>,
-    bodies: &HashMap<&grackle_db::Key, Doc>,
+    bodies: &HashMap<grackle_db::Key, Doc>,
     page_bodies: &HashMap<String, PageBody>,
-    out_map: &mut SiteOutput,
-    stats: &mut Stats,
-) {
-    for r in &db.routes {
-        let Some(view) = &r.view else { continue };
-        let Some(v) = cfg.views.get(view) else {
-            continue;
-        };
-        if v.shell.as_deref() != Some("atom") {
-            continue;
-        }
-        // `members` indexes one row store whatever the view's base table, so
-        // the kind does not enter into it. Finding the row's HTML does: posts
-        // hold their body, tree rows are re-read, and the two maps below
-        // answer that. A dated tree collection can have a feed.
-        let entries: Vec<(&Row, &str)> = r
-            .members
-            .iter()
-            .filter_map(|k| db.rows.get(k))
-            .map(|p| {
-                (
-                    p,
-                    bodies::row_body_html(p, bodies, page_bodies).unwrap_or(""),
-                )
-            })
-            .collect();
-        // The feed's <updated> is the newest entry it carries, a pure function
-        // of the posts. A feed with no dated entry falls back to build time,
-        // so the required element stays valid.
-        let updated = super::modified::latest(entries.iter().map(|(p, _)| *p))
-            .map(render::xmlschema)
-            .unwrap_or_else(build_time);
-        let body = xml(site, &r.url, &updated, &entries);
-        out_map.insert(r.url.clone(), body.into_bytes());
-        stats.serialized += 1;
-    }
+    r: &crate::model::Route,
+) -> Vec<u8> {
+    // `members` indexes one row store whatever the view's base table, so
+    // the kind does not enter into it. Finding the row's HTML does: posts
+    // hold their body, tree rows are re-read, and the two maps below
+    // answer that. A dated tree collection can have a feed.
+    let entries: Vec<(&Row, &str)> = r
+        .members
+        .iter()
+        .filter_map(|k| db.rows.get(k))
+        .map(|p| {
+            (
+                p,
+                bodies::row_body_html(p, bodies, page_bodies).unwrap_or(""),
+            )
+        })
+        .collect();
+    // The feed's <updated> is the newest entry it carries, a pure function
+    // of the posts. A feed with no dated entry falls back to build time,
+    // so the required element stays valid.
+    let updated = super::modified::latest(entries.iter().map(|(p, _)| *p))
+        .map(render::xmlschema)
+        .unwrap_or_else(build_time);
+    xml(site, &r.url, &updated, &entries).into_bytes()
 }
 
 /// Build wall-clock: the fallback that keeps a dateless feed's required

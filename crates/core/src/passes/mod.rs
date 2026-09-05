@@ -30,10 +30,12 @@ pub struct Ctx<'a> {
     pub thumbs: &'a crate::thumbs::Renditions,
     /// Post bodies, held from the loader. Tree bodies are re-read into
     /// `page_bodies`, and a listing over tree rows finds them there.
-    pub bodies: &'a HashMap<&'a grackle_db::Key, Doc>,
+    pub bodies: &'a HashMap<grackle_db::Key, Doc>,
     pub page_bodies: &'a HashMap<String, PageBody>,
     pub linkspace: &'a crate::links::LinkSpace,
     pub backlinks: &'a HashMap<String, Vec<Backlink>>,
+    /// Relation groups per row URL, evaluated once after the link graph.
+    pub rel_groups: &'a HashMap<String, Vec<crate::relate::Group>>,
     /// Theme-to-URL map for stylesheets, resolved once after they compile.
     pub css_urls: &'a crate::assets::CssUrls,
     pub root: PathBuf,
@@ -60,6 +62,14 @@ impl<'a> Ctx<'a> {
     /// The route's pairing-axis member, or the site default.
     pub fn pairing_member(&self, r: &Route) -> String {
         self.cfg.pairing_member(r)
+    }
+
+    /// A source's published asset URL: its default rendition when one exists,
+    /// else the original under `baseurl`.
+    pub fn asset_of(&self, src: &str) -> String {
+        crate::thumbs::default_of(self.thumbs, src)
+            .map(|t| t.url.clone())
+            .unwrap_or_else(|| preview::asset_url(&self.cfg.site.baseurl, src))
     }
 
     pub fn root_path(&self) -> &Path {

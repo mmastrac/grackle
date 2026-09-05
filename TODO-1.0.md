@@ -58,9 +58,9 @@ Rungs 0-3 are built: `[site] theme`, root `.style.scss`, subthemes, and
 sub-layers, cycle and unknown-parent errors naming the chain), with
 `theme new` / `theme list` / `theme check` (chain lints: split variant
 pairs, dropped identity slots, undefined tokens) and the `?theme=` dev
-override. Ancestor edits rebuild everything, like any edit, until serve
-goes incremental. What remains is distribution, `themes/DESIGN.md`
-section 4:
+override. An ancestor edit invalidates every cached page in `serve`: a
+theme file is not a row, so no fanout scopes it. What remains is
+distribution, `themes/DESIGN.md` section 4:
 
 - [ ] `theme derive <name>`: the distribution command that carries the weight. Because
       inheritance is file shadowing, "the files you edited" already are a valid
@@ -118,10 +118,6 @@ and owned by nobody. *(all from doc prose)*
       landing (`route = "/"`, `content = "index.html"`), and the manual waits for
       the section tree to be a landing's listing. The example search's `stem
       != "index"` filter survives until they do.
-- [ ] `serve` walks the fanout: `Graph::fanout` / `Graph::pull` are built
-      and serve still re-renders the whole map. The item that turns the typed
-      invalidation keys from a design into machinery. (DESIGN.md, incremental
-      serve)
 
 ## Design questions with 1.0 exposure
 

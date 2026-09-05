@@ -78,7 +78,7 @@ pub(crate) const SEARCH_VER: &str = "v1";
 pub(crate) fn search_pass(
     cfg: &Config,
     db: &SiteDb,
-    bodies: &HashMap<&grackle_db::Key, Doc>,
+    bodies: &HashMap<grackle_db::Key, Doc>,
     page_bodies: &HashMap<String, PageBody>,
     out_map: &mut SiteOutput,
     stats: &mut Stats,

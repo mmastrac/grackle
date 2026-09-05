@@ -108,7 +108,7 @@ fn render_rank(name: &str) -> (u8, &str) {
 /// One relation's finished output: a heading and its neighbours, ready for the
 /// `relation` part. Items are row URLs, resolved to full row part maps when
 /// rendered, and the `row--neighbor` face decides what the fragment places.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Group {
     pub name: String,
     pub label: String,
