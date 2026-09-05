@@ -8,6 +8,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use super::binder::Source;
+
 const FRAGMENTS: &[(&str, &str)] = &[
     ("root", include_str!("../../assets/base/root.html")),
     ("row", include_str!("../../assets/base/row.html")),
@@ -53,7 +55,7 @@ pub fn dev_source() -> Option<&'static Path> {
 // The text is leaked so the return type matches the embedded `&'static str`.
 // Each call leaks again.
 fn from_disk(file: &str) -> Option<&'static str> {
-    let dir = DEV_SOURCE.get()?.as_ref()?;
+    let dir = dev_source()?;
     let text = std::fs::read_to_string(dir.join(file)).ok()?;
     Some(Box::leak(text.into_boxed_str()))
 }
@@ -62,7 +64,7 @@ fn from_disk(file: &str) -> Option<&'static str> {
 /// each call re-reads every file, keeps the embedded text for a file that
 /// fails to read, and leaks the result.
 pub fn fragments() -> &'static [(&'static str, &'static str)] {
-    if DEV_SOURCE.get().is_some_and(Option::is_some) {
+    if dev_source().is_some() {
         let live: Vec<(&'static str, &'static str)> = FRAGMENTS
             .iter()
             .map(|(n, embedded)| (*n, from_disk(&format!("{n}.html")).unwrap_or(embedded)))
@@ -73,10 +75,14 @@ pub fn fragments() -> &'static [(&'static str, &'static str)] {
 }
 
 /// The `<base>/name.html` label is the file name parse errors report.
-pub(crate) fn base_sources() -> Vec<(String, String, String)> {
+pub(crate) fn base_sources() -> Vec<Source> {
     fragments()
         .iter()
-        .map(|(n, s)| (n.to_string(), s.to_string(), format!("<base>/{n}.html")))
+        .map(|(n, s)| Source {
+            name: n.to_string(),
+            text: s.to_string(),
+            file: format!("<base>/{n}.html"),
+        })
         .collect()
 }
 
@@ -142,7 +148,7 @@ pub fn css(with_skin: bool) -> &'static str {
         }
     };
     // The dev source can change between calls, so skip the caches and leak.
-    if DEV_SOURCE.get().is_some_and(Option::is_some) {
+    if dev_source().is_some() {
         return Box::leak(compile().into_boxed_str());
     }
     let slot = if with_skin { &WITH_SKIN } else { &NO_SKIN };

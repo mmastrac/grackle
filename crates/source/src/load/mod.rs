@@ -163,7 +163,6 @@ fn apply_rules<'a>(
     let mut pattern: &str = "";
     let mut formats: Option<&[filename::FilePattern]> = None;
     let mut embed = false;
-    let mut addressed = false;
     let mut on_demand = false;
     let mut on_demand_cover: Vec<&str> = Vec::new();
     let mut defaults: BTreeMap<&str, &toml::Value> = BTreeMap::new();
@@ -194,26 +193,21 @@ fn apply_rules<'a>(
         // Marked before the winner check: a rule that matches but loses
         // the route is not dead.
         rule.governed.set(true);
-        if !rule.partial {
-            claimed.get_or_insert(rule.pattern);
-        }
         if rule.on_demand && !rule.route.is_empty() {
             on_demand_cover.push(rule.pattern);
         }
-        if !addressed && !rule.partial {
+        // A non-partial rule always answers the address question, so the
+        // first one to match claims the row and addresses it.
+        if claimed.is_none() && !rule.partial {
+            claimed = Some(rule.pattern);
+            pattern = rule.pattern;
             if !rule.route.is_empty() {
                 templates = rule.route;
-                pattern = rule.pattern;
                 on_demand = rule.on_demand;
-                addressed = true;
             } else if rule.embed {
                 embed = true;
-                pattern = rule.pattern;
-                addressed = true;
             } else if rule.publish == Some(false) {
                 published = false;
-                pattern = rule.pattern;
-                addressed = true;
             }
         }
         if formats.is_none() && !rule.formats.is_empty() {
@@ -314,16 +308,16 @@ struct Cascaded {
 }
 
 fn cascade(fields: &schema::Fields, whose: &Path) -> Result<Cascaded> {
-    let worn = |key: &str| match fields.values.get(key) {
+    let text = |key: &str| match fields.values.get(key) {
         Some(grackle_db::Value::Str(s)) => Some(s.clone()),
         _ => None,
     };
-    let shell = worn("shell");
+    let shell = text("shell");
     if let Some(sh) = shell.as_deref() {
         crate::shell::check_row(sh, whose)?;
     }
     Ok(Cascaded {
-        theme: worn("theme"),
+        theme: text("theme"),
         shell,
     })
 }
@@ -375,7 +369,7 @@ fn row_axes(
     file: &[filename::FilePattern],
 ) -> Vec<grackle_model::RowAxis> {
     let file_spent: std::collections::HashSet<&str> =
-        file.iter().flat_map(|p| p.spent_axes()).collect();
+        file.iter().flat_map(|p| p.consumed_axes()).collect();
     cfg.axes
         .keys()
         .filter(|n| templates.iter().any(|t| spends(t, n)))
@@ -486,20 +480,16 @@ impl RouteTokens<'_> {
         if let Some(v) = path_tokens(self.rel, k) {
             return Some(v);
         }
+        let date_part = |fmt: &str| {
+            self.date
+                .map(|d| d.format(fmt).to_string())
+                .or_else(|| self.extracted?.date_part(k).map(str::to_owned))
+        };
         match k {
-            "year" => self
-                .date
-                .map(|d| d.format("%Y").to_string())
-                .or_else(|| self.extracted?.date_part("year").map(str::to_owned)),
+            "year" => date_part("%Y"),
             // Unpadded. `{month:02}` pads in the template.
-            "month" => self
-                .date
-                .map(|d| d.format("%-m").to_string())
-                .or_else(|| self.extracted?.date_part("month").map(str::to_owned)),
-            "day" => self
-                .date
-                .map(|d| d.format("%-d").to_string())
-                .or_else(|| self.extracted?.date_part("day").map(str::to_owned)),
+            "month" => date_part("%-m"),
+            "day" => date_part("%-d"),
             "slug" => Some(self.slug.to_string()),
             "hash" => self.content_hash(),
             k if self.extracted.is_some_and(|m| m.captures.contains_key(k)) => {
@@ -618,11 +608,15 @@ fn tidy(url: String) -> String {
     out
 }
 
+enum Source {
+    Objects,
+    Tree,
+    Owned(PathBuf),
+}
+
 struct Scope<'a> {
     name: &'a str,
-    // `None`: an objects collection. `Some("")`: the tree (`source =
-    // "."`). Otherwise an owned subtree.
-    source: Option<PathBuf>,
+    source: Source,
     rules: Vec<CompiledRule<'a>>,
     formats: Vec<filename::FilePattern>,
     found: Cell<usize>,
@@ -632,15 +626,19 @@ struct Scope<'a> {
 impl Scope<'_> {
     fn owned(&self) -> Option<&Path> {
         match &self.source {
-            Some(p) if !p.as_os_str().is_empty() => Some(p.as_path()),
-            _ => None,
+            Source::Owned(p) => Some(p.as_path()),
+            Source::Objects | Source::Tree => None,
         }
+    }
+
+    fn is_objects(&self) -> bool {
+        matches!(self.source, Source::Objects)
     }
 
     fn relative(&self, rel: &Path) -> Option<PathBuf> {
         match &self.source {
-            Some(src) => rel.strip_prefix(src).ok().map(Path::to_path_buf),
-            None => Some(rel.to_path_buf()),
+            Source::Owned(src) => rel.strip_prefix(src).ok().map(Path::to_path_buf),
+            Source::Objects | Source::Tree => Some(rel.to_path_buf()),
         }
     }
 }
@@ -649,10 +647,11 @@ fn scopes(cfg: &Config) -> Result<Vec<Scope<'_>>> {
     let axes = cfg.axis_values_for_file();
     let mut out: Vec<Scope> = Vec::new();
     for (name, c) in &cfg.collections {
-        let source = c.source.as_deref().map(|s| match s {
-            "." => PathBuf::new(),
-            other => PathBuf::from(other),
-        });
+        let source = match c.source.as_deref() {
+            None => Source::Objects,
+            Some(".") => Source::Tree,
+            Some(owned) => Source::Owned(PathBuf::from(owned)),
+        };
         out.push(Scope {
             name,
             source,
@@ -668,9 +667,9 @@ fn scopes(cfg: &Config) -> Result<Vec<Scope<'_>>> {
     // tree. Site-written scopes go before inherited ones.
     out.sort_by_key(|s| {
         let (class, depth) = match &s.source {
-            Some(p) if !p.as_os_str().is_empty() => (0u8, p.components().count()),
-            None => (1, 0),
-            Some(_) => (2, 0),
+            Source::Owned(p) => (0u8, p.components().count()),
+            Source::Objects => (1, 0),
+            Source::Tree => (2, 0),
         };
         let inherited = !s.rules.is_empty() && s.rules.iter().all(|r| r.inherited);
         (class, std::cmp::Reverse(depth), inherited, s.name)
@@ -713,6 +712,23 @@ fn under_themes(rel: &Path) -> bool {
     parts.next().is_some_and(|c| c.as_os_str() == store::THEMES) && parts.next().is_some()
 }
 
+/// The pairing axis coord for `value`, when a template consumes that axis.
+pub(crate) fn pairing_coord<'a>(
+    cfg: &'a Config,
+    templates: &[impl AsRef<str>],
+    value: &'a str,
+) -> Option<Coord<'a>> {
+    let (axis, a) = cfg.pairing_axis()?;
+    if !templates.iter().any(|t| spends(t.as_ref(), axis)) {
+        return None;
+    }
+    Some(Coord {
+        axis,
+        value,
+        canonical: value == a.canonical().unwrap_or(""),
+    })
+}
+
 fn canonical_url(
     cfg: &Config,
     templates: &[String],
@@ -728,16 +744,7 @@ fn canonical_url(
             canonical: true,
         })
         .collect();
-    if let Some((axis_name, _)) = cfg.pairing_axis() {
-        if templates.iter().any(|t| spends(t, axis_name)) {
-            let canon = cfg.pairing_canonical().unwrap_or("");
-            coords.push(Coord {
-                axis: axis_name,
-                value: pairing_value,
-                canonical: pairing_value == canon,
-            });
-        }
-    }
+    coords.extend(pairing_coord(cfg, templates, pairing_value));
     select_path(templates, &coords)
 }
 
@@ -752,7 +759,7 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
     db.stats.markers_ms = t_m.elapsed().as_secs_f64() * 1000.0;
     db.stats.markers = markers.found;
 
-    let mut schemas = Schemas::new(grackle_model::row_schema());
+    let mut schemas = Schemas::new();
     schemas.set_site(cfg.schema.decls.clone(), "grackle.toml [schema]")?;
     for (cname, c) in &cfg.collections {
         schemas.add_collection(
@@ -852,9 +859,9 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
             use grackle_db::Value::Str;
             let md = &mut row.metadata;
             md.insert("git.commit".into(), Str(m.commit.clone()));
-            md.insert("git.lastmod".into(), Str(m.date.clone()));
+            md.insert("git.lastmod".into(), Str(m.lastmod.clone()));
             md.insert("git.author".into(), Str(m.author.clone()));
-            md.insert("git.comment".into(), Str(m.subject.clone()));
+            md.insert("git.comment".into(), Str(m.comment.clone()));
         }
     }
     db.stats.index_ms += t_index.elapsed().as_secs_f64() * 1000.0;
@@ -916,11 +923,10 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
                 })
                 .collect();
         }
-        let pairing = cfg.pairing_axis();
-        let pairing_value = pairing
+        let pairing_value = cfg
+            .pairing_axis()
             .and_then(|(n, _)| cfg.axis_on(p, n))
             .unwrap_or_default();
-        let pairing_canon = pairing.and_then(|(_, a)| a.canonical()).unwrap_or("");
         for tuple in tuples {
             let url = {
                 let mut coords: Vec<Coord> = tuple
@@ -931,15 +937,7 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
                         canonical: m.canonical,
                     })
                     .collect();
-                if let Some((axis_name, _)) = pairing {
-                    if p.route_templates.iter().any(|t| spends(t, axis_name)) {
-                        coords.push(Coord {
-                            axis: axis_name,
-                            value: pairing_value.as_str(),
-                            canonical: pairing_value == pairing_canon,
-                        });
-                    }
-                }
+                coords.extend(pairing_coord(cfg, &p.route_templates, &pairing_value));
                 select_path(&p.route_templates, &coords)?
             };
             new_routes.push(one(url, tuple));
@@ -1220,7 +1218,7 @@ mod cascade_tests {
     }
 
     /// The calls `walk_site` makes, in the same order.
-    fn worn(
+    fn cascaded(
         schema: &BTreeMap<&str, schema::FieldType>,
         yaml: &str,
         pairs: &[(&'static str, toml::Value)],
@@ -1229,14 +1227,14 @@ mod cascade_tests {
         let mut fields = schema::validate(schema, &fm.extra, Path::new("p.md"))?;
         schema::cascade_front(schema, &fm, &mut fields, Path::new("p.md"))?;
         schema::apply_defaults(schema, &defaults(pairs), &mut fields, Path::new("p.md"))?;
-        let worn = cascade(&fields, Path::new("p.md"))?;
-        Ok((worn, fields))
+        let c = cascade(&fields, Path::new("p.md"))?;
+        Ok((c, fields))
     }
 
     #[test]
     fn front_matter_beats_a_default() {
         let d = [("theme", text("inherited")), ("toc", yes())];
-        let (c, fields) = worn(&governed(), "theme: own\ntoc: false\n", &d).unwrap();
+        let (c, fields) = cascaded(&governed(), "theme: own\ntoc: false\n", &d).unwrap();
         assert_eq!(c.theme.as_deref(), Some("own"));
         assert_eq!(
             fields.values.get("toc"),
@@ -1251,7 +1249,7 @@ mod cascade_tests {
             ("shell", text("light_html")),
             ("toc", yes()),
         ];
-        let (c, fields) = worn(&governed(), "{}", &d).unwrap();
+        let (c, fields) = cascaded(&governed(), "{}", &d).unwrap();
         assert_eq!(c.theme.as_deref(), Some("t"));
         assert_eq!(c.shell.as_deref(), Some("light_html"));
         assert_eq!(
@@ -1262,7 +1260,7 @@ mod cascade_tests {
 
     #[test]
     fn an_unset_field_stays_unset() {
-        let (c, fields) = worn(&governed(), "{}", &[]).unwrap();
+        let (c, fields) = cascaded(&governed(), "{}", &[]).unwrap();
         assert_eq!(c.theme, None);
         assert!(!fields.values.contains_key("toc"));
     }
@@ -1270,28 +1268,28 @@ mod cascade_tests {
     #[test]
     fn a_shell_outside_the_vocabulary_is_a_load_error() {
         for bad in ["htlm", "none", "light"] {
-            let e = worn(&governed(), &format!("shell: {bad}\n"), &[])
+            let e = cascaded(&governed(), &format!("shell: {bad}\n"), &[])
                 .unwrap_err()
                 .to_string();
             assert!(e.contains("is not a shell"), "{bad}: {e}");
             assert!(e.contains("p.md"), "{bad}: {e}");
         }
         for ok in crate::shell::MAP {
-            assert!(worn(&governed(), &format!("shell: {ok}\n"), &[]).is_ok());
+            assert!(cascaded(&governed(), &format!("shell: {ok}\n"), &[]).is_ok());
         }
     }
 
     #[test]
     fn a_fold_shell_on_a_row_names_what_it_eats() {
         for fold in crate::shell::FOLD {
-            let e = worn(&governed(), &format!("shell: {fold}\n"), &[])
+            let e = cascaded(&governed(), &format!("shell: {fold}\n"), &[])
                 .unwrap_err()
                 .to_string();
             assert!(e.contains("is a fold shell"), "{fold}: {e}");
             assert!(e.contains("belongs on a view"), "{fold}: {e}");
             assert!(e.contains("raw, html, light_html"), "{fold}: {e}");
         }
-        let e = worn(&governed(), "shell: atom\n", &[])
+        let e = cascaded(&governed(), "shell: atom\n", &[])
             .unwrap_err()
             .to_string();
         assert!(e.contains("a feed's worth of entries"), "{e}");
@@ -1300,19 +1298,19 @@ mod cascade_tests {
     #[test]
     fn an_inherited_shell_is_checked() {
         let d = [("shell", text("lite"))];
-        let e = worn(&governed(), "{}", &d).unwrap_err();
+        let e = cascaded(&governed(), "{}", &d).unwrap_err();
         assert!(e.to_string().contains("is not a shell"), "{e}");
     }
 
     #[test]
     fn a_mistyped_default_is_a_load_error_naming_the_type() {
         let d = [("toc", text("true"))];
-        let e = worn(&governed(), "{}", &d).unwrap_err().to_string();
+        let e = cascaded(&governed(), "{}", &d).unwrap_err().to_string();
         assert!(e.contains("p.md"), "it names the file: {e}");
         assert!(e.contains("declared bool"), "and the type: {e}");
 
         let d = [("theme", toml::Value::Integer(1))];
-        let e = worn(&governed(), "{}", &d).unwrap_err().to_string();
+        let e = cascaded(&governed(), "{}", &d).unwrap_err().to_string();
         assert!(e.contains("p.md"), "it names the file: {e}");
         assert!(e.contains("declared string"), "and the type: {e}");
     }
@@ -1320,12 +1318,14 @@ mod cascade_tests {
     #[test]
     fn an_undeclared_cascade_key_is_a_load_error() {
         let empty = BTreeMap::new();
-        let e = worn(&empty, "slot: root\n", &[]).unwrap_err().to_string();
+        let e = cascaded(&empty, "slot: root\n", &[])
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("not declared"), "{e}");
         assert!(e.contains("p.md"), "{e}");
 
         let d = [("theme", text("ledger"))];
-        let e = worn(&empty, "{}", &d).unwrap_err().to_string();
+        let e = cascaded(&empty, "{}", &d).unwrap_err().to_string();
         assert!(e.contains("no schema declares"), "{e}");
     }
 
@@ -1390,7 +1390,7 @@ mod cascade_tests {
 
     #[test]
     fn a_cascade_key_may_not_be_redeclared_at_another_type() {
-        let mut s = schema::Schemas::new(grackle_model::row_schema());
+        let mut s = schema::Schemas::new();
         let e = s
             .set_site("theme = { type = \"int\" }".parse().unwrap(), "[schema]")
             .unwrap_err()

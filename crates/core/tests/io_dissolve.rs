@@ -12,34 +12,10 @@
 use std::path::{Path, PathBuf};
 
 mod support;
-
-/// A 2 by 3 pixel PNG. The header read is under test, so the bytes are real.
-const PNG: &[u8] = &[
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
-    0xd6, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x10, 0x91, 0x03,
-    0x21, 0x2e, 0x11, 0x39, 0x2e, 0x10, 0x4b, 0x44, 0x0e, 0x88, 0x00, 0x0d, 0x49, 0x01, 0x69, 0x37,
-    0x8b, 0x8f, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-];
+use support::{load, picture_count, render, row, sitemap_urls, text, PNG};
 
 fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-dissolve", who, files)
-}
-
-use support::{load, render};
-
-fn page(dir: &Path, url: &str) -> String {
-    let out = render(dir);
-    String::from_utf8(
-        out.get(url)
-            .unwrap_or_else(|| panic!("no page at {url}, routes: {:?}", out.keys()))
-            .clone(),
-    )
-    .expect("a page is utf-8")
-}
-
-fn selected(dir: &Path, route: &str) -> Vec<String> {
-    support::sitemap_locs(&page(dir, route))
 }
 
 /// `by_name` holds the rows whose path matches an objects rule. The counts
@@ -70,7 +46,7 @@ fn the_objects_index_keys_off_the_extension_fact() {
 
     // The binder drops an element whose slot is empty, and a picture has no
     // `title`. A picture the index lost would render with no `<a>`.
-    let gallery = page(&dir, "/photos/");
+    let gallery = text(&render(&dir), "/photos/");
     assert_eq!(
         gallery.matches("href=\"/gallery/").count(),
         3,
@@ -82,11 +58,7 @@ fn the_objects_index_keys_off_the_extension_fact() {
     );
 
     let db = load(&dir);
-    assert_eq!(
-        db.by_name.values().map(|v| v.len()).sum::<usize>(),
-        3,
-        "three pictures"
-    );
+    assert_eq!(picture_count(&db), 3, "three pictures");
     assert_eq!(
         db.by_name.len(),
         2,
@@ -134,7 +106,7 @@ fn a_marker_reaches_a_former_object_row() {
             ("public.png", PNG),
         ],
     );
-    let hidden = selected(&dir, "/hidden.xml");
+    let hidden = sitemap_urls(&dir, "/hidden.xml");
     assert!(
         hidden.contains(&"/gallery/private.png".to_string()),
         "the marker's defaults reach the image beneath it: {hidden:?}"
@@ -148,11 +120,7 @@ fn a_marker_reaches_a_former_object_row() {
         "a marker applies to its own directory only: {hidden:?}"
     );
     let db = load(&dir);
-    let img = db
-        .rows
-        .iter()
-        .find(|o| o.rel.to_string_lossy() == "gallery/private.png")
-        .expect("the image is a row");
+    let img = row(&db, "gallery/private.png");
     assert_eq!(
         img.fields.get("noindex"),
         Some(&grackle_core::filter::Value::Bool(true)),
@@ -193,7 +161,7 @@ fn an_image_is_not_a_translation_of_itself() {
             ),
         ],
     );
-    let urls = selected(&dir, "/all.xml");
+    let urls = sitemap_urls(&dir, "/all.xml");
     assert!(
         urls.contains(&"/gallery/photo.fr.png".to_string()),
         "the image keeps the name it was given: {urls:?}"
@@ -208,11 +176,7 @@ fn an_image_is_not_a_translation_of_itself() {
     );
 
     let db = load(&dir);
-    let img = db
-        .rows
-        .iter()
-        .find(|o| o.rel.to_string_lossy() == "gallery/photo.fr.png")
-        .expect("the image is a row");
+    let img = row(&db, "gallery/photo.fr.png");
     assert_eq!(
         img.string("locale").unwrap_or(""),
         "en",
@@ -304,7 +268,7 @@ fn the_front_matter_gate_still_works_where_a_scope_parses() {
             ("_posts/2020-01-02-bare.md", b"Just bytes.\n"),
         ],
     );
-    let urls = selected(&dir, "/all.xml");
+    let urls = sitemap_urls(&dir, "/all.xml");
 
     assert!(urls.contains(&"/about/".to_string()), "{urls:?}");
     assert!(urls.contains(&"/notes.md".to_string()), "{urls:?}");

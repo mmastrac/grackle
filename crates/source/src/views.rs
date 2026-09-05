@@ -487,16 +487,20 @@ fn build_view(
         vec![""]
     };
 
-    let tmpls: Vec<String> = if v.routes.is_empty() {
-        v.route.iter().cloned().collect()
-    } else {
-        v.routes.clone()
-    };
+    let tmpls = v.route_templates();
     if tmpls.is_empty() {
         bail!("view {name} needs a route");
     }
-    let page1: Vec<&String> = tmpls.iter().filter(|t| !t.contains("{n}")).collect();
-    let paged: Vec<&String> = tmpls.iter().filter(|t| t.contains("{n}")).collect();
+    let page1: Vec<&str> = tmpls
+        .iter()
+        .copied()
+        .filter(|t| !t.contains("{n}"))
+        .collect();
+    let paged: Vec<&str> = tmpls
+        .iter()
+        .copied()
+        .filter(|t| t.contains("{n}"))
+        .collect();
     if v.paginate.is_some() && paged.is_empty() {
         bail!(
             "view {name} paginates but no path spends {{n}}, so page 2 would reuse \
@@ -522,7 +526,6 @@ fn build_view(
         }
     };
 
-    let pairing = cfg.pairing_axis();
     let pairing_canon = pairing.and_then(|(_, a)| a.canonical()).unwrap_or("");
     for axis_value in &axis_values {
         let row_ix = rows_for(axis_value);
@@ -572,20 +575,8 @@ fn build_view(
                     canonical: m.canonical,
                 })
                 .collect();
-            if let Some((axis_name, _)) = pairing {
-                if page1
-                    .iter()
-                    .chain(paged.iter())
-                    .any(|t| crate::load::spends(t, axis_name))
-                {
-                    coords.push(crate::load::Coord {
-                        axis: axis_name,
-                        value: axis_value,
-                        canonical: *axis_value == pairing_canon,
-                    });
-                }
-            }
-            let pick = |cands: &[&String], n: Option<usize>| -> Result<String> {
+            coords.extend(crate::load::pairing_coord(cfg, &tmpls, axis_value));
+            let pick = |cands: &[&str], n: Option<usize>| -> Result<String> {
                 let rendered: Vec<String> =
                     cands.iter().map(|t| render(t, n)).collect::<Result<_>>()?;
                 crate::load::select_path(&rendered, &coords)
@@ -738,7 +729,7 @@ mod object_view_tests {
         let c = cfg("[views.g]\nfrom = \"objects\"\n\
              where = 'glob(path, \"photos/**\")'\n\
              order_by = \"name\"\npath = \"/p/\"\nlayout = \"card\"\n");
-        build_views(&c, &mut SiteDb::default(), &Schemas::new(row_schema()))
+        build_views(&c, &mut SiteDb::default(), &Schemas::new())
             .expect("a path glob is object vocabulary");
     }
 }
@@ -789,7 +780,7 @@ mod posts_order_tests {
     #[test]
     fn a_where_may_name_a_declared_field() {
         use std::path::Path;
-        let mut schemas = Schemas::new(row_schema());
+        let mut schemas = Schemas::new();
         schemas
             .add(
                 Path::new(""),
@@ -802,7 +793,7 @@ mod posts_order_tests {
         build_views(&cfg(clauses), &mut db(), &schemas)
             .expect("a declared field is nameable in `where`");
 
-        let e = build_views(&cfg(clauses), &mut db(), &Schemas::new(row_schema())).unwrap_err();
+        let e = build_views(&cfg(clauses), &mut db(), &Schemas::new()).unwrap_err();
         // `{:#}` prints the context chain. The top frame is only
         // "view s: filter ...".
         assert!(format!("{e:#}").contains("unknown field"), "{e:#}");
@@ -810,13 +801,9 @@ mod posts_order_tests {
 
     #[test]
     fn order_by_names_a_field_or_it_is_a_load_error() {
-        let e = build_views(
-            &cfg("order_by = \"ordre\"\n"),
-            &mut db(),
-            &Schemas::new(row_schema()),
-        )
-        .unwrap_err()
-        .to_string();
+        let e = build_views(&cfg("order_by = \"ordre\"\n"), &mut db(), &Schemas::new())
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("unknown field \"ordre\""), "{e}");
         assert!(e.contains("order"), "the diagnostic lists what exists: {e}");
     }
@@ -980,10 +967,6 @@ mod adjacency_tests {
         r
     }
 
-    fn db_with(rows: Vec<Row>) -> SiteDb {
-        SiteDb::seed(rows)
-    }
-
     fn cfg(extra: &str) -> Config {
         Config::from_toml(&format!(
             "root = \".\"\nextends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
@@ -995,7 +978,7 @@ mod adjacency_tests {
     }
 
     fn schemas(c: &Config) -> Schemas {
-        let mut s = Schemas::new(row_schema());
+        let mut s = Schemas::new();
         s.set_site(c.schema.decls.clone(), "[schema]")
             .expect("test schema");
         s
@@ -1013,7 +996,7 @@ mod adjacency_tests {
     fn each_collection_gets_its_own_sequence() {
         let c = cfg("[[collections]]\nname = \"notes\"\n\
                      source = \"_notes\"\nfile = [\"{{date.year}}-{{date.month}}-{{date.day}}-{{slug}}\"]\n");
-        let mut db = db_with(vec![
+        let mut db = SiteDb::seed(vec![
             post("posts", "/blog/jan/", Some("2026-01-01"), false),
             post("notes", "/notes/feb/", Some("2026-02-01"), false),
             post("posts", "/blog/mar/", Some("2026-03-01"), false),
@@ -1027,7 +1010,7 @@ mod adjacency_tests {
     #[test]
     fn the_diagnostic_walk_is_chronological_and_unfiltered() {
         let c = cfg("");
-        let mut db = db_with(vec![
+        let mut db = SiteDb::seed(vec![
             post("posts", "/blog/jan/", Some("2026-01-01"), false),
             post("posts", "/blog/feb/", Some("2026-02-01"), true), // dated draft
             post("posts", "/blog/mar/", Some("2026-03-01"), false),

@@ -77,18 +77,20 @@ impl Graph {
     /// Edges ending at `n`, in insertion order. Each `from` is something `n`
     /// depends on.
     pub fn needs(&self, n: &Node) -> impl Iterator<Item = &Edge> {
-        self.into
-            .get(n)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-            .iter()
-            .map(|i| &self.edges[*i])
+        self.edges_at(&self.into, n)
     }
 
     /// Edges starting at `n`, in insertion order. Each `to` depends on `n`.
     pub fn needed_by(&self, n: &Node) -> impl Iterator<Item = &Edge> {
-        self.from
-            .get(n)
+        self.edges_at(&self.from, n)
+    }
+
+    fn edges_at<'a>(
+        &'a self,
+        map: &'a HashMap<Node, Vec<usize>>,
+        n: &Node,
+    ) -> impl Iterator<Item = &'a Edge> {
+        map.get(n)
             .map(Vec::as_slice)
             .unwrap_or(&[])
             .iter()
@@ -181,7 +183,7 @@ impl Graph {
         let mut indeg: HashMap<&Node, usize> = self.nodes.iter().map(|n| (n, 0)).collect();
         for e in &self.edges {
             if e.demand == Demand::Content && e.from != e.to {
-                *indeg.entry(&e.to).or_insert(0) += 1;
+                *indeg.get_mut(&e.to).expect("every node has a degree") += 1;
             }
         }
         let mut ready: Vec<&Node> = indeg

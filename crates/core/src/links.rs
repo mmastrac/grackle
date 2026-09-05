@@ -33,25 +33,48 @@ pub struct LinkSpace {
     /// Source path -> the axes the row's route templates consume. A selector
     /// on an axis absent here names a member the row cannot have.
     source_to_axis: HashMap<String, Vec<grackle_model::RowAxis>>,
-    /// (source path, axis, member) -> the URL the build issued for that
+    /// Source path plus axis member -> the URL the build issued for that
     /// member with every other axis at its canonical member. A lookup,
     /// because `select_path` picks the shortest template covering the
     /// non-canonical members, and rebuilding the URL from the first template
     /// names a URL the build never issued.
-    member_url: HashMap<(String, String, String), String>,
+    member_url: HashMap<MemberKey, String>,
     /// Collected under a lock because `resolve` runs on rayon workers. A set,
     /// so a link repeated across pages warns once.
     warnings: Mutex<BTreeSet<String>>,
     /// Source path -> the logical path its file-axis twins share.
     source_to_logical: HashMap<String, String>,
-    /// (logical path, axis, member) -> URL. A file axis puts each member in
+    /// Logical path plus axis member -> URL. A file axis puts each member in
     /// its own row, so a selector on one resolves to a sibling row here.
-    sibling: HashMap<(String, String, String), String>,
+    sibling: HashMap<MemberKey, String>,
     /// Source path -> content address, for rows an `embed = true` rule left
     /// unrouted. Kept apart from `source_to_url` so an embed can reach it and
     /// an authored link cannot. The address changes with the bytes, so a link
     /// to it would break on the next edit.
     source_to_strong: HashMap<String, String>,
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct MemberKey {
+    path: String,
+    axis: String,
+    member: String,
+}
+
+impl MemberKey {
+    fn new(path: &str, axis: &str, member: &str) -> MemberKey {
+        MemberKey {
+            path: path.to_string(),
+            axis: axis.to_string(),
+            member: member.to_string(),
+        }
+    }
+}
+
+struct AxisSel<'a> {
+    name: &'a str,
+    axis: &'a crate::config::Axis,
+    value: &'a str,
 }
 
 impl LinkSpace {
@@ -118,14 +141,14 @@ impl LinkSpace {
                     },
                 };
                 sibling.insert(
-                    (p.logical.clone(), axis_name.to_string(), member),
+                    MemberKey::new(&p.logical, axis_name, &member),
                     p.url.clone(),
                 );
             }
         }
         let mut routes = HashSet::new();
         let mut url_form = HashMap::new();
-        let mut member_url: HashMap<(String, String, String), String> = HashMap::new();
+        let mut member_url: HashMap<MemberKey, String> = HashMap::new();
         for p in db.rows.iter().filter(|p| p.on_demand && !p.url.is_empty()) {
             routes.insert(p.url.clone());
         }
@@ -178,10 +201,7 @@ impl LinkSpace {
                 if r.axis.iter().any(|o| o.axis != m.axis && !o.canonical) {
                     continue;
                 }
-                member_url.insert(
-                    (rel.clone(), m.axis.clone(), m.value.clone()),
-                    r.url.clone(),
-                );
+                member_url.insert(MemberKey::new(&rel, &m.axis, &m.value), r.url.clone());
             }
         }
         LinkSpace {
@@ -301,16 +321,22 @@ pub fn resolve(
     let cut = href.find(['#', '?']).unwrap_or(href.len());
     let (path_part, suffix) = href.split_at(cut);
 
-    let axis_sel: Option<(&str, &crate::config::Axis, &str)> = suffix
+    let axis_sel: Option<AxisSel> = suffix
         .strip_prefix('?')
         .and_then(|q| q.split_once('='))
-        .and_then(|(k, v)| cfg.axes.get(k).map(|a| (k, a, v)));
-    if let Some((_, axis, value)) = axis_sel {
-        if !axis.values.iter().any(|x| x == value) {
+        .and_then(|(k, v)| {
+            cfg.axes.get(k).map(|a| AxisSel {
+                name: k,
+                axis: a,
+                value: v,
+            })
+        });
+    if let Some(sel) = &axis_sel {
+        if !sel.axis.values.iter().any(|x| x == sel.value) {
             bail!(
                 "{source}: link {href:?} names no member of that axis\n  \
                  members: {}",
-                axis.values.join(", ")
+                sel.axis.values.join(", ")
             );
         }
     }
@@ -329,15 +355,7 @@ pub fn resolve(
     if (path_part.is_empty() || path_part == "." || path_part == "./") && axis_sel.is_some() {
         candidates.push((source.to_string(), false));
     }
-    if !path_part.starts_with('/') {
-        candidates.push((
-            normalize(&linking_dir.join(path_part))
-                .to_string_lossy()
-                .to_string(),
-            true,
-        ));
-    }
-    candidates.push((path_part.trim_start_matches('/').to_string(), false));
+    candidates.extend(source_candidates(linking_dir, path_part));
     for (c, was_relative) in candidates.clone() {
         for index in ["index.md", "index.html"] {
             let joined = if c.is_empty() {
@@ -371,49 +389,8 @@ pub fn resolve(
                     return Ok(None);
                 }
             }
-            // A file-axis member is a sibling row. A route-axis member is a
-            // route of this row.
-            if let Some((sel_name, _axis, value)) = axis_sel {
-                if cfg.is_file_axis(sel_name) {
-                    let url = space.source_to_logical.get(c).and_then(|lg| {
-                        space
-                            .sibling
-                            .get(&(lg.clone(), sel_name.to_string(), value.to_string()))
-                    });
-                    match url {
-                        Some(u) => return Ok(Some(u.clone())),
-                        None => bail!(
-                            "{source}: link {href:?} selects {sel_name}={value:?}, but {c:?} \
-                             has no such sibling"
-                        ),
-                    }
-                }
-                let spent = space
-                    .source_to_axis
-                    .get(c)
-                    .is_some_and(|axes| axes.iter().any(|a| a.name == sel_name));
-                if !spent {
-                    bail!(
-                        "{source}: link {href:?} selects an axis member that does not \
-                         exist — {url:?} is not on that axis, because the rule that routed \
-                         it does not spend a {{{sel_name}}} segment"
-                    );
-                }
-                let key = (c.clone(), sel_name.to_string(), value.to_string());
-                if let Some(u) = space.member_url.get(&key) {
-                    return Ok(Some(u.clone()));
-                }
-                // A row absent from `member_url` (on demand, with no route
-                // yet) still answers for its canonical member with its own
-                // URL.
-                if cfg.axes.get(sel_name).and_then(|a| a.canonical()) == Some(value) {
-                    return Ok(Some(url.clone()));
-                }
-                bail!(
-                    "{source}: link {href:?} selects {sel_name}={value:?}, which is not \
-                     materialized — {c:?} spends the {sel_name:?} axis but publishes no \
-                     route for that member"
-                );
+            if let Some(sel) = &axis_sel {
+                return member_url_for(cfg, space, source, href, c, url, sel).map(Some);
             }
             return Ok(Some(format!("{url}{suffix}")));
         }
@@ -443,24 +420,85 @@ pub fn resolve(
     }
 }
 
+// The bool marks the candidate relative to `linking_dir`.
+fn source_candidates(linking_dir: &Path, path_part: &str) -> Vec<(String, bool)> {
+    let mut candidates = Vec::new();
+    if !path_part.starts_with('/') {
+        candidates.push((
+            normalize(&linking_dir.join(path_part))
+                .to_string_lossy()
+                .to_string(),
+            true,
+        ));
+    }
+    candidates.push((path_part.trim_start_matches('/').to_string(), false));
+    candidates
+}
+
+// A file-axis member is a sibling row. A route-axis member is a route of
+// this row.
+fn member_url_for(
+    cfg: &Config,
+    space: &LinkSpace,
+    source: &str,
+    href: &str,
+    path: &str,
+    url: &str,
+    sel: &AxisSel,
+) -> Result<String> {
+    let AxisSel {
+        name: sel_name,
+        value,
+        ..
+    } = *sel;
+    if cfg.is_file_axis(sel_name) {
+        let url = space
+            .source_to_logical
+            .get(path)
+            .and_then(|lg| space.sibling.get(&MemberKey::new(lg, sel_name, value)));
+        return match url {
+            Some(u) => Ok(u.clone()),
+            None => bail!(
+                "{source}: link {href:?} selects {sel_name}={value:?}, but {path:?} \
+                 has no such sibling"
+            ),
+        };
+    }
+    let spent = space
+        .source_to_axis
+        .get(path)
+        .is_some_and(|axes| axes.iter().any(|a| a.name == sel_name));
+    if !spent {
+        bail!(
+            "{source}: link {href:?} selects an axis member that does not \
+             exist — {url:?} is not on that axis, because the rule that routed \
+             it does not spend a {{{sel_name}}} segment"
+        );
+    }
+    if let Some(u) = space.member_url.get(&MemberKey::new(path, sel_name, value)) {
+        return Ok(u.clone());
+    }
+    // A row absent from `member_url` (on demand, with no route yet) still
+    // answers for its canonical member with its own URL.
+    if cfg.axes.get(sel_name).and_then(|a| a.canonical()) == Some(value) {
+        return Ok(url.to_string());
+    }
+    bail!(
+        "{source}: link {href:?} selects {sel_name}={value:?}, which is not \
+         materialized — {path:?} spends the {sel_name:?} axis but publishes no \
+         route for that member"
+    );
+}
+
 fn embed_target(space: &LinkSpace, linking_dir: &Path, href: &str) -> Option<String> {
     let cut = href.find(['#', '?']).unwrap_or(href.len());
     let (path_part, suffix) = href.split_at(cut);
     if path_part.is_empty() {
         return None;
     }
-    let mut candidates: Vec<String> = Vec::new();
-    if !path_part.starts_with('/') {
-        candidates.push(
-            normalize(&linking_dir.join(path_part))
-                .to_string_lossy()
-                .to_string(),
-        );
-    }
-    candidates.push(path_part.trim_start_matches('/').to_string());
-    candidates
+    source_candidates(linking_dir, path_part)
         .iter()
-        .find_map(|c| space.source_to_strong.get(c))
+        .find_map(|(c, _)| space.source_to_strong.get(c))
         .map(|s| format!("{s}{suffix}"))
 }
 

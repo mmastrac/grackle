@@ -79,6 +79,14 @@ pub struct Fragments {
     order: Vec<String>,
 }
 
+/// One fragment's text. `file` is the path error messages name.
+#[derive(Debug, Clone)]
+pub struct Source {
+    pub name: String,
+    pub text: String,
+    pub file: String,
+}
+
 #[derive(Debug, Clone)]
 /// One part's uses across a kind's fragments. `Schemas::derive` infers the
 /// part type from it: a fragment target means Stream or Map, a url
@@ -124,34 +132,25 @@ impl Fragments {
         kinds
     }
 
-    /// Parses `sources` without validating slots. Each source is (fragment
-    /// name, HTML, display path for errors). The schemas derive from the parsed
-    /// fragments, so validation waits for `validate_against`.
-    pub fn parse(sources: Vec<(String, String, String)>) -> Result<Fragments> {
+    /// Parses `sources` without validating slots. The schemas derive from the
+    /// parsed fragments, so validation waits for `validate_against`.
+    pub fn parse(sources: Vec<Source>) -> Result<Fragments> {
         let mut f = Fragments::default();
-        for (name, text, file) in &sources {
-            let kind = kind_of_name(name).to_string();
-            let nodes = Parser::new(text, file).parse_all()?;
-            f.map.insert(name.clone(), Fragment { kind, nodes });
-            f.files.insert(name.clone(), file.clone());
-            f.order.push(name.clone());
-        }
-        f.extract_inlines();
+        f.overlay(sources)?;
         Ok(f)
     }
 
-    /// Replaces or adds fragments from `sources`, shaped as for `parse`. A
-    /// replaced fragment keeps its position and the inline fragments its
-    /// earlier version defined.
-    pub fn overlay(&mut self, sources: Vec<(String, String, String)>) -> Result<()> {
-        for (name, text, file) in &sources {
-            let kind = kind_of_name(name).to_string();
-            let nodes = Parser::new(text, file).parse_all()?;
-            if !self.map.contains_key(name) {
+    /// Replaces or adds fragments from `sources`. A replaced fragment keeps
+    /// its position and the inline fragments its earlier version defined.
+    pub fn overlay(&mut self, sources: Vec<Source>) -> Result<()> {
+        for Source { name, text, file } in sources {
+            let kind = kind_of_name(&name).to_string();
+            let nodes = Parser::new(&text, &file).parse_all()?;
+            if !self.map.contains_key(&name) {
                 self.order.push(name.clone());
             }
             self.map.insert(name.clone(), Fragment { kind, nodes });
-            self.files.insert(name.clone(), file.clone());
+            self.files.insert(name, file);
         }
         self.extract_inlines();
         Ok(())
@@ -213,10 +212,7 @@ impl Fragments {
     }
 
     /// Parses `sources` and validates them against `schemas`.
-    pub fn load(
-        sources: Vec<(String, String, String)>,
-        schemas: &crate::parts::Schemas,
-    ) -> Result<Fragments> {
+    pub fn load(sources: Vec<Source>, schemas: &crate::parts::Schemas) -> Result<Fragments> {
         let f = Fragments::parse(sources)?;
         f.validate_against(schemas)?;
         Ok(f)
@@ -283,18 +279,20 @@ fn kind_of_name(name: &str) -> &str {
     name.split_once("--").map(|(k, _)| k).unwrap_or(name)
 }
 
-/// Reads every `*.html` in `dir`, sorted by file name, as (stem, text, path)
-/// sources for `Fragments::parse`.
-pub fn dir_sources(dir: &Path) -> Result<Vec<(String, String, String)>> {
+/// Reads every `*.html` in `dir`, sorted by file name. The stem is the
+/// fragment name.
+pub fn dir_sources(dir: &Path) -> Result<Vec<Source>> {
     let mut sources = Vec::new();
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let p = e.path();
         if p.extension().is_some_and(|x| x == "html") {
-            let stem = p.file_stem().unwrap().to_string_lossy().to_string();
-            let text = std::fs::read_to_string(&p)?;
-            sources.push((stem, text, p.display().to_string()));
+            sources.push(Source {
+                name: p.file_stem().unwrap().to_string_lossy().to_string(),
+                text: std::fs::read_to_string(&p)?,
+                file: p.display().to_string(),
+            });
         }
     }
     Ok(sources)
@@ -455,14 +453,12 @@ impl Fragments {
                          on the fragment root, they do not fill content",
                         el.line
                     ),
+                    _ if el.void => bail!(
+                        "{file}:{}: content slot `{slot}` on void element <{}>",
+                        el.line,
+                        el.tag
+                    ),
                     PartType::Text | PartType::Url | PartType::Html => {
-                        if el.void {
-                            bail!(
-                                "{file}:{}: content slot `{slot}` on void element <{}>",
-                                el.line,
-                                el.tag
-                            );
-                        }
                         if let Some(f) = &el.fragment {
                             bail!(
                                 "{file}:{}: `{slot}` is a scalar; data-fragment=\"{f}\" \
@@ -472,13 +468,6 @@ impl Fragments {
                         }
                     }
                     PartType::Stream(child) | PartType::Map(child) => {
-                        if el.void {
-                            bail!(
-                                "{file}:{}: content slot `{slot}` on void element <{}>",
-                                el.line,
-                                el.tag
-                            );
-                        }
                         if let Some(target) = el.fragment.as_deref() {
                             match self.map.get(target) {
                                 None => bail!(
@@ -535,11 +524,11 @@ impl Fragments {
         crate::util::join_or_none(&v)
     }
 
-    /// `(slot, tag)` for each content slot in the fragment named `kind`. The
+    /// `(slot, tag)` for each content slot in the fragment named `name`. The
     /// tag tells the caller whether the slot takes only phrasing content.
-    pub fn slot_tags(&self, kind: &str) -> Vec<(String, String)> {
+    pub fn slot_tags(&self, name: &str) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        if let Some(f) = self.map.get(kind) {
+        if let Some(f) = self.map.get(name) {
             collect_slot_tags(&f.nodes, &mut out);
         }
         out
@@ -658,22 +647,10 @@ impl Fragments {
             Some(Part::Html(s)) => out.push_str(s),
             Some(Part::Stream(v)) => {
                 for item in v {
-                    // The item's face outranks the hole's data-fragment: chrome overrides
-                    // pick a face per page.
-                    let name = item.face().or(el.fragment.as_deref()).unwrap_or(item.kind);
-                    match self.map.get(name) {
-                        Some(child) => self.render_nodes(&child.nodes, item, out, true),
-                        None => out.push_str(&super::parts::canonical(item)),
-                    }
+                    self.render_child(item, el, out);
                 }
             }
-            Some(Part::Map(sub)) => {
-                let name = sub.face().or(el.fragment.as_deref()).unwrap_or(sub.kind);
-                match self.map.get(name) {
-                    Some(child) => self.render_nodes(&child.nodes, sub, out, true),
-                    None => out.push_str(&super::parts::canonical(sub)),
-                }
-            }
+            Some(Part::Map(sub)) => self.render_child(sub, el, out),
             // Holds after `validate_against`. `parse` alone does not check it.
             Some(Part::Flag(_)) => unreachable!("flags cannot fill content (validated)"),
             None => self.render_nodes(&el.children, m, out, false),
@@ -693,6 +670,19 @@ impl Fragments {
         }
 
         let _ = write!(out, "</{}>", el.tag);
+    }
+
+    // The child's face outranks the slot's data-fragment: chrome overrides
+    // pick a face per page.
+    fn render_child(&self, child: &PartMap, el: &Element, out: &mut String) {
+        let name = child
+            .face()
+            .or(el.fragment.as_deref())
+            .unwrap_or(child.kind);
+        match self.map.get(name) {
+            Some(frag) => self.render_nodes(&frag.nodes, child, out, true),
+            None => out.push_str(&super::parts::canonical(child)),
+        }
     }
 }
 
@@ -887,9 +877,6 @@ impl<'a> Parser<'a> {
         loop {
             self.skip_ws();
             if self.eat("/>") {
-                if !el.void && !el.children.is_empty() {
-                    unreachable!()
-                }
                 el.void = true;
                 return Ok(el);
             }
@@ -993,10 +980,18 @@ mod tests {
         Fragments::load(
             sources
                 .iter()
-                .map(|(k, s)| (k.to_string(), s.to_string(), format!("{k}.html")))
+                .map(|(k, s)| source(k, s, &format!("{k}.html")))
                 .collect(),
             &schemas,
         )
+    }
+
+    fn source(name: &str, text: &str, file: &str) -> Source {
+        Source {
+            name: name.into(),
+            text: text.into(),
+            file: file.into(),
+        }
     }
 
     fn crumb(label: &str, url: Option<&str>) -> PartMap {
@@ -1289,11 +1284,7 @@ mod tests {
 
     #[test]
     fn inline_fragment_defines_a_child_when_no_file() {
-        let f = Fragments::parse(vec![(
-            "row".into(),
-            r#"<nav data-slot="crumbs" data-fragment="crumb"><span><a data-slot-href="url" data-slot="label"></a></span></nav>"#.into(),
-            "row.html".into(),
-        )])
+        let f = Fragments::parse(vec![source("row", r#"<nav data-slot="crumbs" data-fragment="crumb"><span><a data-slot-href="url" data-slot="label"></a></span></nav>"#, "row.html")])
         .unwrap();
         assert!(f.has("crumb"), "inline registered crumb");
         let mut m = PartMap::new("row");
@@ -1310,16 +1301,8 @@ mod tests {
     #[test]
     fn file_fragment_wins_over_inline() {
         let f = Fragments::parse(vec![
-            (
-                "row".into(),
-                r#"<nav data-slot="crumbs" data-fragment="crumb"><span data-slot="label">INLINE</span></nav>"#.into(),
-                "row.html".into(),
-            ),
-            (
-                "crumb".into(),
-                r#"<span><a data-slot="label"></a></span>"#.into(),
-                "crumb.html".into(),
-            ),
+            source("row", r#"<nav data-slot="crumbs" data-fragment="crumb"><span data-slot="label">INLINE</span></nav>"#, "row.html"),
+            source("crumb", r#"<span><a data-slot="label"></a></span>"#, "crumb.html"),
         ])
         .unwrap();
         let mut m = PartMap::new("row");
@@ -1331,10 +1314,10 @@ mod tests {
 
     #[test]
     fn whitespace_only_hole_does_not_register_a_fragment() {
-        let f = Fragments::parse(vec![(
-            "row".into(),
-            "<nav data-slot=\"crumbs\" data-fragment=\"crumb\">\n\t  \n</nav>".into(),
-            "row.html".into(),
+        let f = Fragments::parse(vec![source(
+            "row",
+            "<nav data-slot=\"crumbs\" data-fragment=\"crumb\">\n\t  \n</nav>",
+            "row.html",
         )])
         .unwrap();
         assert!(!f.has("crumb"), "whitespace is not an inline body");
@@ -1342,17 +1325,13 @@ mod tests {
 
     #[test]
     fn overlay_keeps_base_inlines_when_parent_is_replaced() {
-        let mut f = Fragments::parse(vec![(
-            "row".into(),
-            r#"<nav data-slot="crumbs" data-fragment="crumb"><span data-slot="label"></span></nav>"#.into(),
-            "row.html".into(),
-        )])
+        let mut f = Fragments::parse(vec![source("row", r#"<nav data-slot="crumbs" data-fragment="crumb"><span data-slot="label"></span></nav>"#, "row.html")])
         .unwrap();
         assert!(f.has("crumb"));
-        f.overlay(vec![(
-            "row".into(),
-            r#"<nav data-slot="crumbs" data-fragment="crumb"></nav>"#.into(),
-            "theme/row.html".into(),
+        f.overlay(vec![source(
+            "row",
+            r#"<nav data-slot="crumbs" data-fragment="crumb"></nav>"#,
+            "theme/row.html",
         )])
         .unwrap();
         assert!(f.has("crumb"), "base inline must survive parent overlay");
@@ -1362,17 +1341,9 @@ mod tests {
 
     #[test]
     fn overlay_inline_replaces_base_inline() {
-        let mut f = Fragments::parse(vec![(
-            "row".into(),
-            r#"<nav data-slot="crumbs" data-fragment="crumb"><span data-slot="label">BASE</span></nav>"#.into(),
-            "row.html".into(),
-        )])
+        let mut f = Fragments::parse(vec![source("row", r#"<nav data-slot="crumbs" data-fragment="crumb"><span data-slot="label">BASE</span></nav>"#, "row.html")])
         .unwrap();
-        f.overlay(vec![(
-            "row".into(),
-            r#"<nav data-slot="crumbs" data-fragment="crumb"><span class="crumb" data-slot="label"></span></nav>"#.into(),
-            "theme/row.html".into(),
-        )])
+        f.overlay(vec![source("row", r#"<nav data-slot="crumbs" data-fragment="crumb"><span class="crumb" data-slot="label"></span></nav>"#, "theme/row.html")])
         .unwrap();
         let mut m = PartMap::new("row");
         m.set("crumbs", Part::Stream(vec![crumb("Here", None)]));

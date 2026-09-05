@@ -216,7 +216,7 @@ fn order_by_dependency(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grackle_model::{row_schema, SiteDb};
+    use grackle_model::SiteDb;
 
     const POSTS_DEFAULTS: &str = r#"
 [collections.relations.earlier]
@@ -256,7 +256,7 @@ order_by = "-date"
         );
         let cfg = Config::from_toml(&toml)?;
         let mut db = SiteDb::seed(vec![]);
-        let mut schemas = Schemas::new(row_schema());
+        let mut schemas = Schemas::new();
         schemas.set_site(cfg.schema.decls.clone(), "[schema]")?;
         crate::views::build_views(&cfg, &mut db, &schemas)?;
         build_relations(&cfg, &mut db, &schemas)?;

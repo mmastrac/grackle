@@ -25,7 +25,7 @@ pub(crate) fn walk_site(
         dirs,
         not_content,
     } = declared;
-    let mut dir_spaces: std::collections::HashMap<PathBuf, PathBuf> =
+    let mut physical_by_logical_dir: std::collections::HashMap<PathBuf, PathBuf> =
         std::collections::HashMap::new();
     let root = cfg.root();
     let embed_subset = cfg.embeds.compiled()?;
@@ -74,7 +74,7 @@ pub(crate) fn walk_site(
 
     let obj_globs: Vec<&GlobMatcher> = scopes
         .iter()
-        .filter(|s| s.source.is_none())
+        .filter(|s| s.is_objects())
         .flat_map(|s| s.rules.iter().map(|r| &r.matcher))
         .collect();
     let is_obj = |rel: &Path| obj_globs.iter().any(|m| m.is_match(rel));
@@ -233,7 +233,7 @@ pub(crate) fn walk_site(
         if !dirs.is_empty() {
             let logical_parent = logical_root.parent().unwrap_or(Path::new("")).to_path_buf();
             let physical_parent = f.rel.parent().unwrap_or(Path::new("")).to_path_buf();
-            match dir_spaces.entry(logical_parent) {
+            match physical_by_logical_dir.entry(logical_parent) {
                 std::collections::hash_map::Entry::Vacant(e) => {
                     e.insert(physical_parent);
                 }
@@ -275,10 +275,7 @@ pub(crate) fn walk_site(
         // lookup uses the logical parent.
         let schema = schemas.resolve(scope.name, &parent);
         let identity_path = sidecar.map_or(f.path.as_path(), |sc| sc.path.as_path());
-        let mut checked = match has_identity {
-            true => schema::validate(&schema, &fm.extra, identity_path)?,
-            false => Default::default(),
-        };
+        let mut checked = schema::validate(&schema, &fm.extra, identity_path)?;
         // Each writer below keeps a key an earlier writer set. `force`
         // overwrites.
         schema::cascade_front(&schema, &fm, &mut checked, identity_path)?;
@@ -391,9 +388,6 @@ pub(crate) fn walk_site(
         } else if strong_url.is_some() {
             Vec::new()
         } else {
-            if routing.templates.is_empty() {
-                bail!("no rule supplies a route for {}", f.path.display());
-            }
             RouteTokens {
                 cfg,
                 rel: &logical_rel,

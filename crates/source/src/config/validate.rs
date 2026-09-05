@@ -1,84 +1,12 @@
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 
-use super::{
-    archive_route_fill, describe_collection, fence, split_profile, Config, Field, LocalizedStr,
-    BASE, FORCE,
-};
+use super::{archive_route_fill, fence, split_profile, Config, Field, LocalizedStr, BASE, FORCE};
 
 impl Config {
-    // `from_toml_profile` calls this at parse time. `validate` does not.
-    pub(crate) fn check_objects_rule_gate(&self) -> Result<()> {
-        for (name, c) in &self.collections {
-            if !c.is_objects() {
-                continue;
-            }
-            for r in &c.rules {
-                let Some(want) = r.front_matter else { continue };
-                anyhow::bail!(
-                    "collection {}: rule `match = {:?}` declares \
-                     `front_matter = {want}`. An objects rule selects by SHAPE — \
-                     what makes a row a picture is its extension, read off the \
-                     path alone, and the objects index answers that way whichever \
-                     scope claims the row — while the identity gate belongs to \
-                     the scopes that PARSE. Gating here splits one directory of \
-                     images between two scopes by whether someone wrote a sidecar \
-                     beside them, and calls all of them pictures either way. \
-                     Delete the line.",
-                    describe_collection(name, c),
-                    r.pattern,
-                );
-            }
-        }
-        Ok(())
-    }
-
-    // `from_toml_profile` calls this at parse time. `validate` does not.
-    pub(crate) fn check_rule_address(&self) -> Result<()> {
-        for (name, c) in &self.collections {
-            for r in &c.rules {
-                if r.embed != Some(true) {
-                    continue;
-                }
-                if !r.route.is_empty() {
-                    anyhow::bail!(
-                        "collection {}: rule `match = {:?}` declares both `route` \
-                         and `embed = true`. A rule decides an address once: \
-                         `route` mints a canonical URL and a routed output WINS, \
-                         so the embed policy beneath it could never be reached. \
-                         Keep the route, or delete it and let `/static/` address \
-                         these rows.",
-                        describe_collection(name, c),
-                        r.pattern,
-                    );
-                }
-                if r.on_demand == Some(true) {
-                    anyhow::bail!(
-                        "collection {}: rule `match = {:?}` declares `on_demand` \
-                         beside `embed = true`, and `on_demand` defers a ROUTE \
-                         this rule does not mint — so it configures nothing. An \
-                         embed-addressed row publishes when something embeds it, \
-                         which is the whole of the policy. Delete the \
-                         line.",
-                        describe_collection(name, c),
-                        r.pattern,
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
     pub(crate) fn check_profiles(&self) -> Result<()> {
         let declared = crate::schema::site_fields(&self.schema.decls, "grackle.toml [schema]")?;
-        let field_knowns = || {
-            let mut names: Vec<&str> = declared.keys().map(String::as_str).collect();
-            names.sort_unstable();
-            match names.is_empty() {
-                true => "none".to_string(),
-                false => names.join(", "),
-            }
-        };
+        let field_knowns = || knowns(declared.keys(), "none");
         for (pname, p) in &self.profiles {
             for key in p.body().keys() {
                 fence(pname, key)?;
@@ -186,16 +114,10 @@ impl Config {
         for (vname, v) in &cfg.views {
             for (field, val) in &v.route_fields {
                 let Some(ty) = declared_route.get(field.as_str()) else {
-                    let mut names: Vec<&str> = declared_route.keys().map(String::as_str).collect();
-                    names.sort_unstable();
                     anyhow::bail!(
                         "unknown field `{field}`, expected a view key or a \
                          [schema] field\n  schema fields: {}",
-                        if names.is_empty() {
-                            "none".into()
-                        } else {
-                            names.join(", ")
-                        }
+                        knowns(declared_route.keys(), "none")
                     );
                 };
                 crate::schema::typed(ty, field, val, &format!("view {vname}"))?;
@@ -331,33 +253,17 @@ impl Config {
                     );
                 }
             }
-            let mut probe: BTreeMap<&str, &str> = BTreeMap::new();
-            for (field, owners) in &declared {
-                if let Some((_, vname)) = owners.first() {
-                    probe.insert(field, vname);
+            let mut probe: BTreeMap<&str, (&str, &super::View)> = BTreeMap::new();
+            for field in declared.keys().chain(&list_fields).copied() {
+                if let Some(owner) = cfg.archive_view(field) {
+                    probe.entry(field).or_insert(owner);
                 }
             }
-            for field in &list_fields {
-                if probe.contains_key(field) {
-                    continue;
-                }
-                if let Some((name, _)) = cfg.archive_view(field) {
-                    probe.insert(field, name);
-                }
-            }
-            for (field, name) in probe {
-                let Some(v) = cfg.views.get(name) else {
-                    continue;
-                };
-                let tmpls: Vec<&str> = if !v.routes.is_empty() {
-                    v.routes.iter().map(String::as_str).collect()
-                } else {
-                    v.route.iter().map(String::as_str).collect()
-                };
+            for (field, (name, v)) in probe {
                 // "probe" stands in for a key. `archive_route_fill` fills only
                 // key, the field name and axis tokens, so the render fails on
                 // any token `archive_url` could not fill at build time.
-                for tmpl in tmpls {
+                for tmpl in v.route_templates() {
                     archive_route_fill(
                         tmpl,
                         field,
@@ -467,28 +373,32 @@ impl Config {
                     );
                 }
             }
+            let mut labelled: Vec<(String, &LocalizedStr)> = Vec::new();
             for (field, recs) in &cfg.records {
                 for (id, t) in recs {
                     if let Some(n) = &t.name {
-                        check(&format!("record {field}.{id}: name"), n)?;
+                        labelled.push((format!("record {field}.{id}: name"), n));
                     }
                     if let Some(i) = &t.intro {
-                        check(&format!("record {field}.{id}: intro"), i)?;
+                        labelled.push((format!("record {field}.{id}: intro"), i));
                     }
                 }
             }
             for (name, v) in &cfg.views {
                 if let Some(t) = &v.title {
-                    check(&format!("view {name}: title"), t)?;
+                    labelled.push((format!("view {name}: title"), t));
                 }
                 if let Some(c) = &v.crumb {
-                    check(&format!("view {name}: crumb"), c)?;
+                    labelled.push((format!("view {name}: crumb"), c));
                 }
                 if let Some(i) = &v.intro {
-                    check(&format!("view {name}: intro"), i)?;
+                    labelled.push((format!("view {name}: intro"), i));
                 }
             }
-            check("site.title", &cfg.site.title)?;
+            labelled.push(("site.title".into(), &cfg.site.title));
+            for (what, s) in &labelled {
+                check(what, s)?;
+            }
             for (key, s) in &cfg.i18n.strings {
                 check(&format!("i18n.strings.{key}"), s)?;
                 if s.reference().is_some() {
@@ -511,29 +421,7 @@ impl Config {
             }
             let mut referenced: Vec<&str> = Vec::new();
             {
-                let mut refs: Vec<(String, &LocalizedStr)> = Vec::new();
-                for (field, recs) in &cfg.records {
-                    for (id, t) in recs {
-                        if let Some(n) = &t.name {
-                            refs.push((format!("record {field}.{id}: name"), n));
-                        }
-                        if let Some(i) = &t.intro {
-                            refs.push((format!("record {field}.{id}: intro"), i));
-                        }
-                    }
-                }
-                for (name, v) in &cfg.views {
-                    if let Some(t) = &v.title {
-                        refs.push((format!("view {name}: title"), t));
-                    }
-                    if let Some(c) = &v.crumb {
-                        refs.push((format!("view {name}: crumb"), c));
-                    }
-                    if let Some(i) = &v.intro {
-                        refs.push((format!("view {name}: intro"), i));
-                    }
-                }
-                refs.push(("site.title".into(), &cfg.site.title));
+                let mut refs = labelled;
                 for (cname, c) in &cfg.collections {
                     for (rname, r) in &c.relations {
                         if let Some(l) = &r.label {
@@ -544,31 +432,17 @@ impl Config {
                 for (what, s) in refs {
                     for name in s.table_names() {
                         if !cfg.i18n.tables.contains_key(name) {
-                            let mut knowns: Vec<&str> =
-                                cfg.i18n.tables.keys().map(String::as_str).collect();
-                            knowns.sort_unstable();
                             anyhow::bail!(
                                 "{what}: table @{name}[…] names no table (knowns: {})",
-                                if knowns.is_empty() {
-                                    "(none)".into()
-                                } else {
-                                    knowns.join(", ")
-                                }
+                                knowns(cfg.i18n.tables.keys(), "(none)")
                             );
                         }
                     }
                     let Some(key) = s.reference() else { continue };
                     if !cfg.i18n.strings.contains_key(key) {
-                        let mut knowns: Vec<&str> =
-                            cfg.i18n.strings.keys().map(String::as_str).collect();
-                        knowns.sort_unstable();
                         anyhow::bail!(
                             "{what}: reference @{key} names no string (knowns: {})",
-                            if knowns.is_empty() {
-                                "(none)".into()
-                            } else {
-                                knowns.join(", ")
-                            }
+                            knowns(cfg.i18n.strings.keys(), "(none)")
                         );
                     }
                     referenced.push(key);
@@ -657,6 +531,16 @@ impl Config {
         cfg.check_profiles()?;
         cfg.check_profile_filters()?;
         Ok(())
+    }
+}
+
+fn knowns<'a>(names: impl Iterator<Item = &'a String>, empty: &str) -> String {
+    let mut names: Vec<&str> = names.map(String::as_str).collect();
+    names.sort_unstable();
+    if names.is_empty() {
+        empty.to_string()
+    } else {
+        names.join(", ")
     }
 }
 

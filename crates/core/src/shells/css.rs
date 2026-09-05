@@ -32,14 +32,14 @@ fn compile_theme_layer_fragment(
     imported.append(&mut seen);
     match grass::from_string(flat, &grass::Options::default().load_path(theme_dir)) {
         Ok(css) => theme_layer.push(strip_charset(&css).to_string()),
-        Err(e) => {
-            eprintln!("scss: {}: {e}", ctx_path.display());
-            stats
-                .css_errors
-                .push(format!("{}: {e}", ctx_path.display()));
-        }
+        Err(e) => css_error(stats, format!("{}: {e}", ctx_path.display())),
     }
     Ok(())
+}
+
+fn css_error(stats: &mut Stats, msg: String) {
+    eprintln!("scss: {msg}");
+    stats.css_errors.push(msg);
 }
 
 /// One theme in an extends chain. `name` becomes the sub-layer
@@ -164,24 +164,22 @@ pub(crate) fn site_overlay(
         match grass::from_string(scss, &grass::Options::default().load_path(root.join(dir))) {
             Ok(css) => {
                 if !scope.is_empty() && css.contains(":root") {
-                    let e = format!(
-                        "{}: `:root` inside a scoped .style.scss never applies \
-                         — the block is nested under its scope selector. \
-                         Site-wide custom properties belong in the root \
-                         .style.scss",
-                        src.display()
+                    css_error(
+                        stats,
+                        format!(
+                            "{}: `:root` inside a scoped .style.scss never applies \
+                             — the block is nested under its scope selector. \
+                             Site-wide custom properties belong in the root \
+                             .style.scss",
+                            src.display()
+                        ),
                     );
-                    eprintln!("scss: {e}");
-                    stats.css_errors.push(e);
                     continue;
                 }
                 out.push_str(strip_charset(&css).trim_end());
                 out.push('\n');
             }
-            Err(e) => {
-                eprintln!("scss: {}: {e}", src.display());
-                stats.css_errors.push(format!("{}: {e}", src.display()));
-            }
+            Err(e) => css_error(stats, format!("{}: {e}", src.display())),
         }
     }
     (!out.is_empty()).then_some(out)

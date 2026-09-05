@@ -114,7 +114,7 @@ impl Content {
 
     /// One block per fragment. The tag is the fragment's opening element, or
     /// `p` for bare text.
-    pub fn from_fragments(frags: Vec<String>) -> Self {
+    pub fn new(frags: Vec<String>) -> Self {
         Self::html(frags.into_iter().map(block_from_fragment).collect())
     }
 
@@ -122,11 +122,6 @@ impl Content {
     /// comments and `<!...>` are dropped, and bare text becomes a `p`.
     pub fn from_html_document(html: &str) -> Self {
         Self::html(html_to_blocks(html))
-    }
-
-    /// Same as [`Self::from_fragments`].
-    pub fn new(blocks: Vec<String>) -> Self {
-        Self::from_fragments(blocks)
     }
 
     /// Markdown source. The `as_*` coercions render it on demand.
@@ -599,18 +594,23 @@ fn heading_of(html: &str) -> Option<Heading> {
     Some(Heading { level, id, text })
 }
 
-fn visible_text(html: &str) -> String {
-    let mut out = String::new();
+fn visible_chars(html: &str) -> impl Iterator<Item = char> + '_ {
     let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
+    html.chars().filter(move |c| match c {
+        '<' => {
+            in_tag = true;
+            false
         }
-    }
-    out.trim().to_string()
+        '>' => {
+            in_tag = false;
+            false
+        }
+        _ => !in_tag,
+    })
+}
+
+fn visible_text(html: &str) -> String {
+    visible_chars(html).collect::<String>().trim().to_string()
 }
 
 fn unescape(s: &str) -> String {
@@ -671,17 +671,7 @@ fn cut_prefix(blocks: &[Block], max_blocks: Option<usize>, max_chars: Option<usi
 
 // Entities count by their source length (`&amp;` is 5).
 fn text_len(html: &str) -> usize {
-    let mut n = 0;
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => n += 1,
-            _ => {}
-        }
-    }
-    n
+    visible_chars(html).count()
 }
 
 /// A runtime value. `Null` is a missing field or a missing input.
@@ -1442,17 +1432,23 @@ fn lookup_func(name: &str) -> Result<&'static Func> {
         return Ok(f);
     }
     let known: Vec<&str> = FUNCS.iter().map(|f| f.name).collect();
-    let hint = known
+    Err(anyhow!(
+        "unknown function `{name}`{}\n  known functions: {}",
+        suggest(name, &known),
+        known.join(", ")
+    ))
+}
+
+// The closest known name within edit distance 2, as a hint suffix. Empty
+// when nothing is close.
+fn suggest(name: &str, known: &[&str]) -> String {
+    known
         .iter()
         .map(|k| (levenshtein(name, k), *k))
         .filter(|(d, _)| *d <= 2)
         .min_by_key(|(d, _)| *d)
         .map(|(_, k)| format!(" (did you mean `{k}`?)"))
-        .unwrap_or_default();
-    Err(anyhow!(
-        "unknown function `{name}`{hint}\n  known functions: {}",
-        known.join(", ")
-    ))
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1899,15 +1895,9 @@ fn resolve(schema: &Schema, name: &str) -> Result<Type> {
     }
     let mut known: Vec<&str> = schema.keys().copied().collect();
     known.sort_unstable();
-    let hint = known
-        .iter()
-        .map(|k| (levenshtein(name, k), *k))
-        .filter(|(d, _)| *d <= 2)
-        .min_by_key(|(d, _)| *d)
-        .map(|(_, k)| format!(" (did you mean `{k}`?)"))
-        .unwrap_or_default();
     Err(anyhow!(
-        "unknown field `{name}`{hint}\n  known fields: {}",
+        "unknown field `{name}`{}\n  known fields: {}",
+        suggest(name, &known),
         known.join(", ")
     ))
 }
@@ -1954,38 +1944,17 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
         Operand::Lit(lit) => Ok(lit.ty()),
         Operand::Call(func, args, _) => {
             for (i, (arg, want)) in args.iter().zip(func.params).enumerate() {
-                let got = operand_type(arg, schema)?;
-                if *want != Type::Any && got != *want {
-                    bail!(
-                        "`{}` argument {} is {want}, but `{arg}` is {got}",
-                        func.name,
-                        i + 1
-                    );
-                }
+                check_arg(func, i, arg, *want, schema)?;
             }
             if let Some(want) = func.rest {
                 for (i, arg) in args.iter().enumerate().skip(func.params.len()) {
-                    let got = operand_type(arg, schema)?;
-                    if want != Type::Any && got != want {
-                        bail!(
-                            "`{}` argument {} is {want}, but `{arg}` is {got}",
-                            func.name,
-                            i + 1
-                        );
-                    }
+                    check_arg(func, i, arg, want, schema)?;
                 }
             }
             if let (None, Some(want), Some(arg)) =
                 (func.rest, func.opt, args.get(func.params.len()))
             {
-                let got = operand_type(arg, schema)?;
-                if want != Type::Any && got != want {
-                    bail!(
-                        "`{}` argument {} is {want}, but `{arg}` is {got}",
-                        func.name,
-                        func.params.len() + 1
-                    );
-                }
+                check_arg(func, func.params.len(), arg, want, schema)?;
             }
             Ok(func.returns)
         }
@@ -2067,6 +2036,19 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
             }
         }
     }
+}
+
+// `i` is the zero-based argument position. `Any` accepts every type.
+fn check_arg(func: &Func, i: usize, arg: &Operand, want: Type, schema: &Schema) -> Result<()> {
+    let got = operand_type(arg, schema)?;
+    if want != Type::Any && got != want {
+        bail!(
+            "`{}` argument {} is {want}, but `{arg}` is {got}",
+            func.name,
+            i + 1
+        );
+    }
+    Ok(())
 }
 
 fn check_cmp(l: &Operand, op: Op, r: &Operand, schema: &Schema) -> Result<()> {
@@ -2204,20 +2186,8 @@ impl Score {
                 for d in dims {
                     let (ka, ra) = key_at(a, d);
                     let (kb, rb) = key_at(b, d);
-                    let reversed = ra.or(rb).unwrap_or(false);
-                    let ord = match (ka, kb) {
-                        (Value::Null, Value::Null) => std::cmp::Ordering::Equal,
-                        (Value::Null, _) => std::cmp::Ordering::Greater,
-                        (_, Value::Null) => std::cmp::Ordering::Less,
-                        _ => {
-                            let o = ka.order(kb, false);
-                            if reversed {
-                                o
-                            } else {
-                                o.reverse()
-                            }
-                        }
-                    };
+                    let ascending = ra.or(rb).unwrap_or(false);
+                    let ord = ka.order(kb, !ascending);
                     if ord != std::cmp::Ordering::Equal {
                         return ord;
                     }
@@ -2603,7 +2573,7 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
                 if !matches!(key, Value::Str(_) | Value::Int(_) | Value::Bool(_)) {
                     return Value::Null;
                 }
-                if out.iter().any(|(s, _)| values_eq(s, &key)) {
+                if out.iter().any(|(s, _)| *s == key) {
                     return Value::Null;
                 }
                 out.push((key, operand_value(v, row, ctx)));
@@ -2647,10 +2617,6 @@ fn merge_ranks(l: Value, r: Value) -> Value {
     }
     merged.sort_by_key(|(d, _, _)| *d);
     Value::Rank(merged)
-}
-
-fn values_eq(a: &Value, b: &Value) -> bool {
-    a == b
 }
 
 fn eval(e: &Expr, row: &impl Row, ctx: &dyn Ctx) -> bool {

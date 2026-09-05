@@ -116,9 +116,9 @@ pub fn new(ctx: &ThemeCtx, name: &str, extends: Option<&str>) -> Result<()> {
             .to_string(),
     };
     std::fs::write(dir.join("theme.toml"), manifest)?;
-    // The base tokens partial is embedded, so the scaffold lists every token.
+    let base_tokens = crate::base::partial("tokens").expect("the base tokens partial is embedded");
     let mut tokens = String::from("// The token contract. Uncomment to override.\n:root {\n");
-    for name in css_defines(crate::base::partial("tokens").unwrap_or_default()) {
+    for name in css_defines(base_tokens) {
         tokens.push_str(&format!("//  {name}: ;\n"));
     }
     tokens.push_str("}\n");
@@ -245,16 +245,11 @@ fn css_defines(text: &str) -> BTreeSet<String> {
     let mut rest = text;
     while let Some(i) = rest.find("--") {
         rest = &rest[i..];
-        let name: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .collect();
-        let len = name.len();
-        let after = &rest[len..];
-        if len > 2 && after.trim_start().starts_with(':') {
-            out.insert(name);
+        let (name, after) = property_name(rest);
+        if after.trim_start().starts_with(':') {
+            out.extend(name);
         }
-        rest = &rest[len.max(2)..];
+        rest = after;
     }
     out
 }
@@ -264,17 +259,23 @@ fn css_reads(text: &str) -> BTreeSet<String> {
     let mut rest = text;
     while let Some(i) = rest.find("var(--") {
         rest = &rest[i + 4..];
-        let name: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .collect();
-        let len = name.len();
-        if len > 2 {
-            out.insert(name);
-        }
-        rest = &rest[len.max(2)..];
+        let (name, after) = property_name(rest);
+        out.extend(name);
+        rest = after;
     }
     out
+}
+
+// `text` starts with `--`. The returned text starts past the name, or past
+// the `--` when there is none, so a scan always advances.
+fn property_name(text: &str) -> (Option<String>, &str) {
+    let name: String = text
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let len = name.len();
+    let after = &text[len.max(2)..];
+    ((len > 2).then_some(name), after)
 }
 
 #[cfg(test)]

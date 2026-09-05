@@ -4,9 +4,15 @@
 //! field columns), so each test loads a site and looks the row up by URL. A
 //! hand-built `Row` would check only the format string.
 
+use grackle_core::model::{Row, SiteDb};
 use std::path::PathBuf;
 
 mod support;
+
+fn row_at<'a>(db: &'a SiteDb, url: &str) -> &'a Row {
+    db.row_by_url(url)
+        .unwrap_or_else(|| panic!("no row at {url}"))
+}
 
 /// The site's `pages` entry pairs with the base `pages` collection by name,
 /// and its `notes.txt` rule goes in front of the base rules. So `notes.txt`
@@ -52,14 +58,7 @@ fn site(whose: &str) -> PathBuf {
 fn explain_reads_the_row_rather_than_a_literal() {
     let dir = site("facts");
     let db = support::load(&dir);
-    let facts = |url: &str| {
-        let r = db
-            .by_url
-            .get(url)
-            .and_then(|k| db.rows.get(k))
-            .unwrap_or_else(|| panic!("no row at {url}"));
-        grackle_core::debug::row_facts(r)
-    };
+    let facts = |url: &str| grackle_core::debug::row_facts(row_at(&db, url));
 
     assert_eq!(
         facts("/blog/2020/01/01/hello/"),
@@ -85,12 +84,7 @@ fn explain_reads_the_row_rather_than_a_literal() {
 fn explain_prints_the_second_address_slot_and_the_reason_for_the_dash() {
     let dir = site("strong");
     let db = support::load(&dir);
-    let kite = db
-        .rows
-        .iter()
-        .find(|r| r.rel.to_string_lossy() == "assets/kite.png")
-        .expect("the image is a row, addressed or not");
-    let block = grackle_core::debug::row_facts(kite);
+    let block = grackle_core::debug::row_facts(support::row(&db, "assets/kite.png"));
     assert!(
         block.contains("output      - (embed-addressed — nothing has embedded it)\n"),
         "the fourth reason a dash can have: {block}"
@@ -99,13 +93,9 @@ fn explain_prints_the_second_address_slot_and_the_reason_for_the_dash() {
         block.contains("strong_url  /static/"),
         "and the slot that says what can reach it: {block}"
     );
-    let post = db
-        .by_url
-        .get("/blog/2020/01/01/hello/")
-        .and_then(|k| db.rows.get(k))
-        .expect("the post is a row");
     assert!(
-        !grackle_core::debug::row_facts(post).contains("strong_url"),
+        !grackle_core::debug::row_facts(row_at(&db, "/blog/2020/01/01/hello/"))
+            .contains("strong_url"),
         "a routed row has one address, so no strong slot prints"
     );
 
@@ -120,14 +110,7 @@ fn explain_prints_the_second_address_slot_and_the_reason_for_the_dash() {
 fn explain_prints_the_rendering_law_beside_the_facts_it_reads() {
     let dir = site("rendered");
     let db = support::load(&dir);
-    let facts = |url: &str| {
-        let r = db
-            .by_url
-            .get(url)
-            .and_then(|k| db.rows.get(k))
-            .unwrap_or_else(|| panic!("no row at {url}"));
-        grackle_core::debug::row_facts(r)
-    };
+    let facts = |url: &str| grackle_core::debug::row_facts(row_at(&db, url));
 
     assert_eq!(
         facts("/blog/2020/02/02/why-is-a-cursor-called-a-caret/"),
@@ -159,14 +142,7 @@ fn explain_prints_the_rendering_law_beside_the_facts_it_reads() {
 fn explain_prints_each_cascade_key_exactly_once() {
     let dir = site("cascade");
     let db = support::load(&dir);
-    let fields = |url: &str| {
-        let r = db
-            .by_url
-            .get(url)
-            .and_then(|k| db.rows.get(k))
-            .unwrap_or_else(|| panic!("no row at {url}"));
-        grackle_core::debug::row_fields(r)
-    };
+    let fields = |url: &str| grackle_core::debug::row_fields(row_at(&db, url));
 
     assert_eq!(
         fields("/blog/2020/01/01/hello/"),

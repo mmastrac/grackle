@@ -229,10 +229,7 @@ pub const WALK_RELATIONS: &[&str] = &[
 /// so an expression can index from its own position. `parent` holds zero or
 /// one URL.
 pub fn walk_env_schema(base: &filter::Schema) -> filter::Schema {
-    let mut s = filter::Schema::new();
-    for (name, ty) in base {
-        s.insert(name, *ty);
-    }
+    let mut s = base.clone();
     s.insert("self", filter::Type::Str);
     s.insert("children", filter::Type::List);
     s.insert("siblings", filter::Type::List);

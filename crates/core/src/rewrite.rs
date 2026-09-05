@@ -37,18 +37,21 @@ pub fn resolve_links(
         }
     };
 
-    let settings = RewriteStrSettings::new()
-        .append_element_content_handler(element!("a[href]", |el| {
-            one(el, "href", crate::links::Cite::Link);
-            Ok(())
-        }))
-        .append_element_content_handler(element!(
+    let cited = [
+        ("a[href]", "href", crate::links::Cite::Link),
+        (
             "img[src], iframe[src], video[src], audio[src], source[src]",
-            |el| {
-                one(el, "src", crate::links::Cite::Embed);
-                Ok(())
-            }
-        ));
+            "src",
+            crate::links::Cite::Embed,
+        ),
+    ];
+    let mut settings = RewriteStrSettings::new();
+    for (selector, attr, form) in cited {
+        settings = settings.append_element_content_handler(element!(selector, move |el| {
+            one(el, attr, form);
+            Ok(())
+        }));
+    }
 
     let out = rewrite_str(html, settings)?;
 

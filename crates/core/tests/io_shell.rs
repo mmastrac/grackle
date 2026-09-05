@@ -117,8 +117,6 @@ fn a_former_object_row_answers_the_shell_its_rule_declares() {
 /// is canonical, so the `/tiers/html/` route exists but no probe lists it.
 #[test]
 fn an_axis_member_answers_its_own_shell() {
-    let dir = std::env::temp_dir().join("grackle-io-shell-axis");
-    let _ = std::fs::remove_dir_all(&dir);
     let files = [
         (
             "grackle.toml",
@@ -134,10 +132,7 @@ fn an_axis_member_answers_its_own_shell() {
         ),
         ("tiers.md", "---\ntitle: Tiers\n---\n\nProse.\n"),
     ];
-    for (rel, body) in files {
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(rel), body).unwrap();
-    }
+    let dir = support::site("io-shell", "axis", &files);
     assert_eq!(urls(&dir, "/light.xml"), ["/tiers/light_html/"]);
     assert_eq!(
         urls(&dir, "/html.xml"),

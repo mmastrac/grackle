@@ -61,22 +61,21 @@ pub(crate) struct Trace {
 }
 
 impl Trace {
-    pub(crate) fn off() -> Trace {
+    fn new(on: bool) -> Trace {
         Trace {
-            on: false,
+            on,
             near: Prov::Site,
             far: Some(Prov::Base),
             notes: BTreeMap::new(),
         }
     }
 
+    pub(crate) fn off() -> Trace {
+        Trace::new(false)
+    }
+
     pub(crate) fn recording() -> Trace {
-        Trace {
-            on: true,
-            near: Prov::Site,
-            far: Some(Prov::Base),
-            notes: BTreeMap::new(),
-        }
+        Trace::new(true)
     }
 
     /// Starts a layer merged over the traced table. `far` clears because the
@@ -243,7 +242,7 @@ impl Emit<'_> {
             // goes inline when it fits.
             toml::Value::Table(_) if self.trace.at(&self.path).is_some() => {
                 let k = self.path.last().map(String::as_str).unwrap_or("");
-                key_name(k).chars().count() + 3 + v.to_string().chars().count() > INLINE_MAX
+                format!("{} = {}", key_name(k), v).chars().count() > INLINE_MAX
             }
             // A table with no note has children that carry their own notes,
             // and each needs its own line.

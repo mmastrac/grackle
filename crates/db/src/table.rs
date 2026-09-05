@@ -78,7 +78,7 @@ impl<R: Keyed> Table<R> {
     /// unchanged, since the position map is not rebuilt.
     pub fn get_mut(&mut self, key: &Key) -> Option<&mut R> {
         let i = *self.at.get(key)?;
-        self.rows.get_mut(i)
+        Some(&mut self.rows[i])
     }
 
     /// Every row, mutably. The caller must leave each row's key unchanged,
@@ -145,14 +145,17 @@ impl<R: Row + Keyed> Table<R> {
     pub fn view_within(&self, within: &[Key], v: &View) -> Vec<Key> {
         let mut out = self.select_within(within, &v.filter);
         if !v.order_by.is_empty() {
-            out.sort_by(|a, b| match (self.get(a), self.get(b)) {
-                (Some(x), Some(y)) => v
-                    .order_by
+            let row = |k: &Key| {
+                self.get(k)
+                    .expect("select_within keeps only keys that name rows")
+            };
+            out.sort_by(|a, b| {
+                let (x, y) = (row(a), row(b));
+                v.order_by
                     .iter()
                     .map(|o| x.field(&o.column).order(&y.field(&o.column), o.desc))
                     .find(|ord| ord.is_ne())
-                    .unwrap_or(std::cmp::Ordering::Equal),
-                _ => std::cmp::Ordering::Equal,
+                    .unwrap_or(std::cmp::Ordering::Equal)
             });
         }
         if let Some(n) = v.limit {

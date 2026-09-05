@@ -54,8 +54,6 @@ struct Row {
     #[serde(skip_serializing_if = "Option::is_none")]
     date: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    layout: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     shell: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     theme: Option<String>,
@@ -125,7 +123,6 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
             path: rel_to_root(&p.path),
             title: p.title.clone(),
             date: p.as_date("date").map(|d| d.to_string()),
-            layout: None,
             shell: None,
             theme: None,
             rendered: true,
@@ -153,7 +150,6 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
             path: p.rel.to_string_lossy().to_string(),
             title: p.title.clone(),
             date: None,
-            layout: None,
             shell: p.shell.clone(),
             theme: p.theme.clone(),
             rendered: p.rendered,
@@ -178,7 +174,6 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
             path: o.rel.to_string_lossy().to_string(),
             title: None,
             date: None,
-            layout: None,
             shell: None,
             theme: None,
             rendered: false,
@@ -274,16 +269,8 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
             default_locale: cfg.pairing_canonical().unwrap_or(""),
         },
         stats: Stats {
-            posts: db.rows.iter().filter(|r| cfg.body_held(r)).count(),
-            pages: db
-                .rows
-                .iter()
-                .filter(|r| {
-                    cfg.collections
-                        .get(&r.collection)
-                        .is_some_and(|c| c.is_tree())
-                })
-                .count(),
+            posts: posts.len(),
+            pages: pages.len(),
             objects: db.by_name.values().map(|v| v.len()).sum(),
             routes: db.routes.len(),
             load_ms: db.stats.read_ms + db.stats.index_ms + db.stats.views_ms,
@@ -403,13 +390,9 @@ pub fn capped_list(name: &str, lines: &[String]) -> String {
 /// in `Row.fields` and print on their own lines, `shell` in `row_facts`, so
 /// the loop skips them.
 pub fn row_fields(r: &crate::model::Row) -> String {
-    let slot = match r.fields.get("slot") {
-        Some(grackle_db::Value::Str(s)) => s.as_str(),
-        _ => "-",
-    };
     let mut out = format!(
         "slot        {}\ntheme       {}\n",
-        slot,
+        r.string("slot").unwrap_or("-"),
         r.theme.as_deref().unwrap_or("-"),
     );
     for (name, value) in &r.fields {

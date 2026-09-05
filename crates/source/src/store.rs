@@ -120,7 +120,7 @@ pub struct TreeFile {
 /// and ignore files above `root` are not read. A `.gitignore` is honored in a
 /// tree with no `.git` directory. Hidden names are yielded, since the skip of
 /// `.` and `_` names belongs to the callers' filters.
-pub fn walker(root: &Path, gitignore: bool) -> ignore::WalkBuilder {
+fn walker(root: &Path, gitignore: bool) -> ignore::WalkBuilder {
     let mut b = ignore::WalkBuilder::new(root);
     b.hidden(false)
         .git_ignore(gitignore)
@@ -283,9 +283,6 @@ pub fn walk_tree(
             Ok(r) => r.to_path_buf(),
             Err(_) => continue,
         };
-        if !not.keeps(&rel) {
-            continue;
-        }
         let meta = entry.metadata()?;
         out.push(TreeFile {
             has_front_matter: false,

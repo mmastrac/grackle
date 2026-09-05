@@ -135,7 +135,7 @@ pub(crate) const BASE: &str = include_str!("../../assets/base.toml");
 /// compile time. The tests `the_shape_covers_the_config_surface` and
 /// `the_fence_classifies_every_top_level_key` do.
 #[allow(dead_code)]
-fn every_config_key_has_a_law(c: Config) {
+fn every_config_field_is_listed(c: Config) {
     let Config {
         extends: _,
         root: _,
@@ -507,14 +507,10 @@ pub(crate) fn project(
     let body = match declared.and_then(|p| p.get(name)) {
         Some(b) => b.clone(),
         None if name == "dev" => return Ok((merged, toml::Table::new(), Vec::new())),
-        None => {
-            let mut known: Vec<&str> = declared
-                .map(|p| p.keys().map(String::as_str).collect())
-                .unwrap_or_default();
-            known.push("dev");
-            known.sort_unstable();
-            anyhow::bail!("unknown profile {name:?} — declared: {}", known.join(", "));
-        }
+        None => anyhow::bail!(
+            "unknown profile {name:?} — declared: {}",
+            crate::config::known_profiles(declared).join(", ")
+        ),
     };
     let Some(body) = body.as_table() else {
         anyhow::bail!(
@@ -613,32 +609,14 @@ pub(crate) fn merge_table(
     path: &mut Vec<String>,
     t: &mut Trace,
 ) -> toml::Value {
-    let (Some(bt), Some(st)) = (base.as_table(), site.as_table()) else {
-        t.record(path, t.near_over());
-        return site;
-    };
-    let mut out = bt.clone();
-    for (k, sv) in st.clone() {
-        path.push(k.clone());
-        let law = law_of(shape, &k);
-        let merged = match out.remove(&k) {
-            Some(bv) => merge_by(law, bv, sv, path, t),
-            None => {
-                note_key(t, path, law, &sv, t.near());
-                sv
-            }
-        };
-        path.pop();
-        out.insert(k, merged);
-    }
-    if let Some(far) = t.far().filter(|_| t.on()) {
-        for (k, bv) in bt.iter().filter(|(k, _)| !st.contains_key(*k)) {
-            path.push(k.clone());
-            note_key(t, path, law_of(shape, k), bv, far);
-            path.pop();
-        }
-    }
-    toml::Value::Table(out)
+    merge_keys(
+        base,
+        site,
+        path,
+        t,
+        |k, bv, sv, path, t| merge_by(law_of(shape, k), bv, sv, path, t),
+        |k, t, path, v, prov| note_key(t, path, law_of(shape, k), v, prov),
+    )
 }
 
 pub(crate) fn merge_to_depth(
@@ -648,21 +626,40 @@ pub(crate) fn merge_to_depth(
     path: &mut Vec<String>,
     t: &mut Trace,
 ) -> toml::Value {
-    let (Some(bt), Some(st)) = (base.as_table(), site.as_table()) else {
-        t.record(path, t.near_over());
-        return site;
-    };
     if depth == 0 {
         t.record(path, t.near_over());
         return site;
     }
+    merge_keys(
+        base,
+        site,
+        path,
+        t,
+        |_, bv, sv, path, t| merge_to_depth(bv, sv, depth - 1, path, t),
+        |_, t, path, v, prov| note_depth(t, path, depth - 1, v, prov),
+    )
+}
+
+fn merge_keys(
+    base: toml::Value,
+    site: toml::Value,
+    path: &mut Vec<String>,
+    t: &mut Trace,
+    merge: impl Fn(&str, toml::Value, toml::Value, &mut Vec<String>, &mut Trace) -> toml::Value,
+    note: impl Fn(&str, &mut Trace, &mut Vec<String>, &toml::Value, Prov),
+) -> toml::Value {
+    let (Some(bt), Some(st)) = (base.as_table(), site.as_table()) else {
+        t.record(path, t.near_over());
+        return site;
+    };
     let mut out = bt.clone();
     for (k, sv) in st.clone() {
         path.push(k.clone());
         let merged = match out.remove(&k) {
-            Some(bv) => merge_to_depth(bv, sv, depth - 1, path, t),
+            Some(bv) => merge(&k, bv, sv, path, t),
             None => {
-                note_depth(t, path, depth - 1, &sv, t.near());
+                let near = t.near();
+                note(&k, t, path, &sv, near);
                 sv
             }
         };
@@ -672,7 +669,7 @@ pub(crate) fn merge_to_depth(
     if let Some(far) = t.far().filter(|_| t.on()) {
         for (k, bv) in bt.iter().filter(|(k, _)| !st.contains_key(*k)) {
             path.push(k.clone());
-            note_depth(t, path, depth - 1, bv, far);
+            note(k, t, path, bv, far);
             path.pop();
         }
     }
@@ -738,7 +735,7 @@ fn merge_collection_list(
                 if let Some(p) = paired.get_mut(i) {
                     *p = true;
                 }
-                out[i] = merge_collection(out[i].clone(), sc.clone(), path, t);
+                out[i] = merge_table(out[i].clone(), sc.clone(), &Collection::shape(), path, t);
             }
             None => {
                 note_table(t, path, &Collection::shape(), sc, t.near());
@@ -755,15 +752,6 @@ fn merge_collection_list(
         }
     }
     toml::Value::Array(out)
-}
-
-fn merge_collection(
-    base: toml::Value,
-    site: toml::Value,
-    path: &mut Vec<String>,
-    t: &mut Trace,
-) -> toml::Value {
-    merge_table(base, site, &Collection::shape(), path, t)
 }
 
 /// Expands one `{a,b}` group, from the first `{` to the first `}`. A second
@@ -1352,21 +1340,40 @@ pub fn normalize_table_index(index: &str) -> String {
 /// Every `@name[...]` table name in `text`. `@@` is skipped.
 pub fn table_ref_names(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
+    scan_table_refs(text, |seg| {
+        if let TableRefSeg::Ref { name, .. } = seg {
+            out.push(name);
+        }
+    });
+    out
+}
+
+pub(crate) enum TableRefSeg<'a> {
+    Text(&'a str),
+    Ref { name: &'a str, index: &'a str },
+}
+
+/// Splits `text` into literal runs and `@name[index]` references. `@@` and
+/// a `@` that opens no reference are literal `@`.
+pub(crate) fn scan_table_refs<'a>(text: &'a str, mut f: impl FnMut(TableRefSeg<'a>)) {
     let mut rest = text;
     while let Some(at) = rest.find('@') {
+        f(TableRefSeg::Text(&rest[..at]));
         let after = &rest[at + 1..];
         if let Some(stripped) = after.strip_prefix('@') {
+            f(TableRefSeg::Text("@"));
             rest = stripped;
             continue;
         }
         if let Some((name, index)) = parse_table_ref(&rest[at..]) {
-            out.push(name);
+            f(TableRefSeg::Ref { name, index });
             rest = &rest[at + 1 + name.len() + 1 + index.len() + 1..];
-        } else {
-            rest = after;
+            continue;
         }
+        f(TableRefSeg::Text("@"));
+        rest = after;
     }
-    out
+    f(TableRefSeg::Text(rest));
 }
 
 impl LocalizedStr {
@@ -1409,7 +1416,7 @@ impl LocalizedStr {
             LocalizedStr::One(s) => {
                 if s.starts_with("@@") {
                     s.strip_prefix('@').unwrap_or(s)
-                } else if parse_table_ref(s).is_some() || (s.starts_with('@') && s.contains('[')) {
+                } else if s.starts_with('@') && s.contains('[') {
                     s
                 } else {
                     s.strip_prefix('@').unwrap_or(s)
@@ -1816,6 +1823,15 @@ impl View {
 
     pub fn is_materialized(&self) -> bool {
         self.route.is_some() || !self.routes.is_empty()
+    }
+
+    /// `paths` when declared, else `path`. Empty for a view with neither.
+    pub fn route_templates(&self) -> Vec<&str> {
+        if self.routes.is_empty() {
+            self.route.iter().map(String::as_str).collect()
+        } else {
+            self.routes.iter().map(String::as_str).collect()
+        }
     }
 
     /// True for a fold with no `from`.

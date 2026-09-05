@@ -104,11 +104,8 @@ impl SiteDb {
     /// Builds a db for tests: `by_url` only, with no collision checks.
     /// Every caller is a test in another crate, which is why this is pub.
     /// Production load goes through [`Self::insert_rows`].
-    pub fn seed(rows: Vec<Row>) -> SiteDb {
-        let mut rows = rows;
-        for r in rows.iter_mut() {
-            r.key = Key::new(r.rel.to_string_lossy());
-        }
+    pub fn seed(mut rows: Vec<Row>) -> SiteDb {
+        key_by_rel(&mut rows);
         let mut db = SiteDb {
             rows: Table::new(rows),
             ..Default::default()
@@ -145,22 +142,16 @@ impl SiteDb {
         dated: &HashSet<String>,
         pictures: &HashSet<Key>,
     ) -> Result<()> {
-        for r in rows.iter_mut() {
-            r.key = Key::new(r.rel.to_string_lossy());
-        }
-        self.by_name =
-            rows.iter()
-                .filter(|r| pictures.contains(&r.key))
-                .fold(BTreeMap::new(), |mut m, r| {
-                    let name = r
-                        .rel
-                        .file_name()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    m.entry(name).or_insert_with(Vec::new).push(r.key.clone());
-                    m
-                });
+        key_by_rel(&mut rows);
         self.rows = Table::new(rows);
+        self.by_name = self.rows.multi_index(|r| {
+            pictures.contains(&r.key).then(|| {
+                r.rel
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            })
+        });
         self.index_rows(pairing_keep, dated)
     }
 
@@ -189,7 +180,7 @@ impl SiteDb {
                 }
         };
 
-        let date_field = date_fields(&self.declared).into_iter().next();
+        let date_field = self.primary_date_field();
 
         let by_url = self
             .rows
@@ -212,15 +203,8 @@ impl SiteDb {
             let field = *field;
             by_multi_key.insert(
                 field.to_string(),
-                self.rows.multi_index(|p| {
-                    if !keep(p) {
-                        return Vec::new();
-                    }
-                    match filter::Row::field(p, field) {
-                        filter::Value::List(_) => filter::Row::field(p, field).as_str_list(),
-                        _ => Vec::new(),
-                    }
-                }),
+                self.rows
+                    .multi_index(|p| if keep(p) { p.list(field) } else { Vec::new() }),
             );
         }
         let mut by_date_keys = BTreeMap::new();
@@ -264,5 +248,11 @@ impl SiteDb {
                 .unwrap_or_else(|| k.to_string())
         };
         anyhow::anyhow!("{what}\n  {}\n  {}", path(&c.first), path(&c.second))
+    }
+}
+
+fn key_by_rel(rows: &mut [Row]) {
+    for r in rows {
+        r.key = Key::new(r.rel.to_string_lossy());
     }
 }

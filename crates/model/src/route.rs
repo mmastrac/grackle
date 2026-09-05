@@ -112,23 +112,15 @@ impl Route {
 impl filter::Row for Route {
     fn field(&self, name: &str) -> filter::Value {
         use filter::Value as V;
+        let opt_str = |o: &Option<String>| o.as_ref().map_or(V::Null, |s| V::Str(s.clone()));
         match name {
             "front_mattered" => V::Bool(self.front_mattered),
-            "collection" => match &self.collection {
-                Some(c) => V::Str(c.clone()),
-                None => V::Null,
-            },
-            "view" => match &self.view {
-                Some(v) => V::Str(v.clone()),
-                None => V::Null,
-            },
+            "collection" => opt_str(&self.collection),
+            "view" => opt_str(&self.view),
             "url" => V::Str(self.url.clone()),
             "ext" => V::Str(self.ext().to_string()),
             "dir" => V::Bool(self.is_dir()),
-            "key" => match &self.key {
-                Some(k) => V::Str(k.clone()),
-                None => V::Null,
-            },
+            "key" => opt_str(&self.key),
             "page" => self.page.map_or(V::Null, |p| V::Int(p as i64)),
             "rows" => self.rows.map_or(V::Null, |r| V::Int(r as i64)),
             "stem" => self

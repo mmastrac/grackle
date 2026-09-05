@@ -1,12 +1,9 @@
 //! Site config: authored types, merge laws, load, and validation.
 
 mod effective;
-mod merge;
 mod types;
 mod validate;
 
-#[allow(unused_imports)] // The same names arrive through `pub use types::*`.
-pub(crate) use merge::*;
 pub use types::*;
 
 use crate::config::effective::{Prov, Trace};
@@ -19,26 +16,25 @@ use std::path::{Path, PathBuf};
 // checks table names only.
 fn expand_table_refs(cfg: &Config, text: &str, member: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('@') {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + 1..];
-        if let Some(stripped) = after.strip_prefix('@') {
-            out.push('@');
-            rest = stripped;
-            continue;
+    scan_table_refs(text, |seg| match seg {
+        TableRefSeg::Text(t) => out.push_str(t),
+        TableRefSeg::Ref { name, index } => {
+            out.push_str(cfg.i18n_table(name, &normalize_table_index(index), member))
         }
-        if let Some((name, index)) = parse_table_ref(&rest[at..]) {
-            let norm = normalize_table_index(index);
-            out.push_str(cfg.i18n_table(name, &norm, member));
-            rest = &rest[at + 1 + name.len() + 1 + index.len() + 1..];
-            continue;
-        }
-        out.push('@');
-        rest = after;
-    }
-    out.push_str(rest);
+    });
     out
+}
+
+/// The declared profile names plus `dev`, sorted. `dev` needs no
+/// declaration: `serve` selects it, and `project` treats an undeclared `dev`
+/// as the empty profile.
+pub(crate) fn known_profiles(declared: Option<&toml::Table>) -> Vec<&str> {
+    let mut known: Vec<&str> = declared
+        .map(|t| t.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    known.push("dev");
+    known.sort_unstable();
+    known
 }
 
 impl Config {
@@ -127,13 +123,7 @@ impl Config {
         });
         if let Some(name) = profile {
             let declared = merged.get("profiles").and_then(|p| p.as_table());
-            let mut known: Vec<&str> = declared
-                .map(|t| t.keys().map(String::as_str).collect())
-                .unwrap_or_default();
-            // `dev` needs no declaration: `serve` selects it, and `project`
-            // treats an undeclared `dev` as the empty profile.
-            known.push("dev");
-            known.sort_unstable();
+            let known = known_profiles(declared);
             let real = declared.is_some_and(|t| t.contains_key(name));
             preamble.push_str(&match (known.contains(&name), real) {
                 (_, true) => format!(
@@ -266,6 +256,66 @@ impl Config {
         Ok(cfg)
     }
 
+    fn check_objects_rule_gate(&self) -> Result<()> {
+        for (name, c) in &self.collections {
+            if !c.is_objects() {
+                continue;
+            }
+            for r in &c.rules {
+                let Some(want) = r.front_matter else { continue };
+                anyhow::bail!(
+                    "collection {}: rule `match = {:?}` declares \
+                     `front_matter = {want}`. An objects rule selects by SHAPE — \
+                     what makes a row a picture is its extension, read off the \
+                     path alone, and the objects index answers that way whichever \
+                     scope claims the row — while the identity gate belongs to \
+                     the scopes that PARSE. Gating here splits one directory of \
+                     images between two scopes by whether someone wrote a sidecar \
+                     beside them, and calls all of them pictures either way. \
+                     Delete the line.",
+                    describe_collection(name, c),
+                    r.pattern,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn check_rule_address(&self) -> Result<()> {
+        for (name, c) in &self.collections {
+            for r in &c.rules {
+                if r.embed != Some(true) {
+                    continue;
+                }
+                if !r.route.is_empty() {
+                    anyhow::bail!(
+                        "collection {}: rule `match = {:?}` declares both `route` \
+                         and `embed = true`. A rule decides an address once: \
+                         `route` mints a canonical URL and a routed output WINS, \
+                         so the embed policy beneath it could never be reached. \
+                         Keep the route, or delete it and let `/static/` address \
+                         these rows.",
+                        describe_collection(name, c),
+                        r.pattern,
+                    );
+                }
+                if r.on_demand == Some(true) {
+                    anyhow::bail!(
+                        "collection {}: rule `match = {:?}` declares `on_demand` \
+                         beside `embed = true`, and `on_demand` defers a ROUTE \
+                         this rule does not mint — so it configures nothing. An \
+                         embed-addressed row publishes when something embeds it, \
+                         which is the whole of the policy. Delete the \
+                         line.",
+                        describe_collection(name, c),
+                        r.pattern,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Errors when `[i18n] axis` names a declared axis with no values.
     pub fn check_pairing_axis(&self) -> Result<()> {
         let Some(name) = self.i18n.axis.as_deref() else {
@@ -294,13 +344,9 @@ impl Config {
 
     /// True when a collection's `file` pattern names `{name}` or `{axis:name}`.
     pub fn is_file_axis(&self, name: &str) -> bool {
-        let bare = format!("{{{name}}}");
-        let namespaced = format!("{{axis:{name}}}");
-        self.collections.values().any(|c| {
-            c.file
-                .iter()
-                .any(|f| f.contains(&bare) || f.contains(&namespaced))
-        })
+        self.collections
+            .values()
+            .any(|c| c.file.iter().any(|f| crate::load::spends(f, name)))
     }
 
     /// The row's member on `axis_name`. An empty or absent field reads as the
@@ -851,10 +897,10 @@ impl Config {
         self.records.get(field)?.get(id)
     }
 
-    /// The record's `name` in `locale`, else `id`.
-    pub fn record_name<'a>(&'a self, field: &str, id: &'a str, locale: &str) -> &'a str {
+    /// The record's `name` in `member`, else `id`.
+    pub fn record_name<'a>(&'a self, field: &str, id: &'a str, member: &str) -> &'a str {
         match self.record(field, id).and_then(|r| r.name.as_ref()) {
-            Some(n) => self.i18n_text(n, locale),
+            Some(n) => self.i18n_text(n, member),
             None => id,
         }
     }
@@ -905,11 +951,7 @@ impl Config {
     /// needs a token `archive_route_fill` cannot supply.
     pub fn archive_url(&self, field: &str, id: &str, axis_value: &str) -> Option<String> {
         let (_, v) = self.archive_view(field)?;
-        let tmpls: Vec<&str> = if !v.routes.is_empty() {
-            v.routes.iter().map(String::as_str).collect()
-        } else {
-            v.route.iter().map(String::as_str).collect()
-        };
+        let tmpls = v.route_templates();
         if tmpls.is_empty() {
             return None;
         }
@@ -920,16 +962,9 @@ impl Config {
             .map(|tmpl| archive_route_fill(tmpl, field, &slug, pairing))
             .collect();
         let rendered = rendered.ok()?;
-        let mut coords = Vec::new();
-        if let Some((axis, a)) = self.pairing_axis() {
-            if rendered.iter().any(|t| crate::load::spends(t, axis)) {
-                coords.push(crate::load::Coord {
-                    axis,
-                    value: axis_value,
-                    canonical: a.canonical() == Some(axis_value),
-                });
-            }
-        }
+        let coords: Vec<_> = crate::load::pairing_coord(self, &rendered, axis_value)
+            .into_iter()
+            .collect();
         crate::load::select_path(&rendered, &coords).ok()
     }
 

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 mod support;
-use support::load;
+use support::{load, load_err};
 
 fn site(who: &str, files: &[(&str, &str)]) -> PathBuf {
     support::site("io-tokens", who, files)
@@ -20,15 +20,6 @@ fn routes(dir: &Path) -> Vec<(String, String)> {
         .collect();
     out.sort();
     out
-}
-
-fn load_error(dir: &Path) -> String {
-    let cfg =
-        grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
-    match grackle_source::load(&cfg) {
-        Ok(_) => panic!("the site loaded, and it must not"),
-        Err(e) => format!("{e:#}"),
-    }
 }
 
 fn url_of(routes: &[(String, String)], rel: &str) -> String {
@@ -145,14 +136,8 @@ fn an_extractor_reaches_a_tree_rule() {
     );
     let r = routes(&dir);
     assert_eq!(url_of(&r, "notes/2020-01-02-hello.md"), "/2020/hello/");
-    let cfg =
-        grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
-    let db = grackle_source::load(&cfg).expect("the site loads");
-    let row = db
-        .rows
-        .iter()
-        .find(|r| r.rel.to_string_lossy() == "notes/2020-01-02-hello.md")
-        .expect("the row loaded");
+    let db = load(&dir);
+    let row = support::row(&db, "notes/2020-01-02-hello.md");
     assert_eq!(row.slug, "hello");
     assert_eq!(
         row.as_date("date").map(|d| d.to_string()).as_deref(),
@@ -182,7 +167,7 @@ fn an_undated_row_under_a_dated_template_names_the_file_and_the_rule() {
             ("_posts/notes/undated.md", "---\ntitle: U\n---\n\nProse.\n"),
         ],
     );
-    let e = load_error(&dir);
+    let e = load_err(&dir);
     assert!(e.contains("undated.md"), "names the file: {e}");
     assert!(e.contains("match = \"notes/**\""), "names the rule: {e}");
     assert!(e.contains("has no date"), "says why: {e}");
@@ -205,7 +190,7 @@ fn a_token_nothing_supplies_lists_what_a_route_may_spend() {
             ("about.md", "---\ntitle: About\n---\n\nProse.\n"),
         ],
     );
-    let e = load_error(&dir);
+    let e = load_err(&dir);
     assert!(e.contains("about.md"), "names the file: {e}");
     assert!(e.contains("match = \"*.md\""), "names the rule: {e}");
     assert!(e.contains("{author}"), "names the token: {e}");

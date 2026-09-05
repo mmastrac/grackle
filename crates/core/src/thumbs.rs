@@ -47,12 +47,7 @@ pub struct Thumb {
 ///
 /// Creates `cache_dir` and reuses any cached output whose digest matches.
 /// Returns an error when a source file is missing or an encoder fails.
-pub fn generate(
-    root: &Path,
-    cache_dir: &Path,
-    baseurl: &str,
-    asks: &[Ask],
-) -> Result<HashMap<Ask, Thumb>> {
+pub fn generate(root: &Path, cache_dir: &Path, baseurl: &str, asks: &[Ask]) -> Result<Renditions> {
     std::fs::create_dir_all(cache_dir)
         .with_context(|| format!("creating thumb cache {}", cache_dir.display()))?;
 
@@ -62,7 +57,7 @@ pub fn generate(
     if let Ok(rd) = std::fs::read_dir(cache_dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            let hash = name.split_once('.').map(|(h, _)| h).unwrap_or(&name);
+            let (hash, _) = split_cache_name(&name);
             existing.insert(hash.to_string(), name.clone());
         }
     }
@@ -81,6 +76,10 @@ pub fn generate(
         })
         .collect::<Result<_>>()?;
     Ok(pairs.into_iter().collect())
+}
+
+fn split_cache_name(name: &str) -> (&str, &str) {
+    name.split_once('.').unwrap_or((name, ""))
 }
 
 fn one(
@@ -113,7 +112,7 @@ fn one(
     };
 
     if let Some(fname) = existing.get(&hash) {
-        let ext = fname.split_once('.').map(|(_, e)| e).unwrap_or_default();
+        let (_, ext) = split_cache_name(fname);
         return Ok(make(ext, cache_dir.join(fname)));
     }
 

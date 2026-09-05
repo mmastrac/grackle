@@ -8,19 +8,37 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The last non-merge commit that touched one file. The loader copies it
-/// onto the row as `git.commit`, `git.lastmod`, `git.author` and
-/// `git.comment` when the site config has `metadata = ["git"]`.
+/// The last non-merge commit that touched one file. The loader copies each
+/// field onto the row as `git.<field>` when the site config has
+/// `metadata = ["git"]`.
 #[derive(Clone, Debug)]
 pub struct GitMeta {
     /// Full commit hash.
     pub commit: String,
     /// Committer date as `YYYY-MM-DD`. An amend or rebase moves it.
-    pub date: String,
+    pub lastmod: String,
     /// Author name.
     pub author: String,
     /// First line of the commit message.
-    pub subject: String,
+    pub comment: String,
+}
+
+/// Field separator in the cache file and in the `git log` format (`%x1f`).
+const SEP: char = '\u{1f}';
+
+impl GitMeta {
+    fn from_fields<'a>(mut f: impl Iterator<Item = &'a str>) -> Option<GitMeta> {
+        Some(GitMeta {
+            commit: f.next()?.into(),
+            lastmod: f.next()?.into(),
+            author: f.next()?.into(),
+            comment: f.next()?.into(),
+        })
+    }
+
+    fn fields(&self) -> [&str; 4] {
+        [&self.commit, &self.lastmod, &self.author, &self.comment]
+    }
 }
 
 /// Returns [`last_commits`] for `root`, reading `cache_dir/git.txt` when the
@@ -50,29 +68,19 @@ fn cache_file(dir: &Path) -> PathBuf {
     dir.join("git.txt")
 }
 
-// Cache file: the HEAD hash on line 1, then one line per path with the five
-// fields split on 0x1f, the same separator the `git log` format uses.
+// Cache file: the HEAD hash on line 1, then one line per path: the path and
+// the `GitMeta` fields, split on `SEP`.
 fn read_cache(dir: &Path) -> Option<(String, HashMap<PathBuf, GitMeta>)> {
     let text = std::fs::read_to_string(cache_file(dir)).ok()?;
     let mut lines = text.lines();
     let head = lines.next()?.to_string();
     let mut map = HashMap::new();
     for line in lines {
-        let mut f = line.split('\u{1f}');
-        let (Some(rel), Some(commit), Some(date), Some(author), Some(subject)) =
-            (f.next(), f.next(), f.next(), f.next(), f.next())
-        else {
+        let mut f = line.split(SEP);
+        let (Some(rel), Some(meta)) = (f.next(), GitMeta::from_fields(&mut f)) else {
             continue;
         };
-        map.insert(
-            PathBuf::from(rel),
-            GitMeta {
-                commit: commit.into(),
-                date: date.into(),
-                author: author.into(),
-                subject: subject.into(),
-            },
-        );
+        map.insert(PathBuf::from(rel), meta);
     }
     Some((head, map))
 }
@@ -82,12 +90,9 @@ fn write_cache(dir: &Path, head: &str, map: &HashMap<PathBuf, GitMeta>) {
     for (rel, m) in map {
         let _ = writeln!(
             out,
-            "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+            "{}{SEP}{}",
             rel.display(),
-            m.commit,
-            m.date,
-            m.author,
-            m.subject
+            m.fields().join(&SEP.to_string())
         );
     }
     let _ = std::fs::create_dir_all(dir);
@@ -129,17 +134,8 @@ fn parse(out: &str) -> HashMap<PathBuf, GitMeta> {
     let mut map = HashMap::new();
     for rec in out.split('\u{1e}') {
         let mut lines = rec.split('\n');
-        let mut head = lines.next().unwrap_or_default().split('\u{1f}');
-        let (Some(commit), Some(date), Some(author), Some(subject)) =
-            (head.next(), head.next(), head.next(), head.next())
-        else {
+        let Some(meta) = GitMeta::from_fields(lines.next().unwrap_or_default().split(SEP)) else {
             continue;
-        };
-        let meta = GitMeta {
-            commit: commit.to_string(),
-            date: date.to_string(),
-            author: author.to_string(),
-            subject: subject.to_string(),
         };
         for f in lines {
             let f = f.trim();
@@ -179,10 +175,10 @@ mod tests {
                    a.md\n";
         let m = parse(out);
         assert_eq!(m.len(), 2);
-        assert_eq!(m[&PathBuf::from("a.md")].date, "2026-07-20");
+        assert_eq!(m[&PathBuf::from("a.md")].lastmod, "2026-07-20");
         assert_eq!(m[&PathBuf::from("a.md")].commit, "h1");
-        assert_eq!(m[&PathBuf::from("a.md")].subject, "fix a");
-        assert_eq!(m[&PathBuf::from("b.md")].date, "2026-07-20");
+        assert_eq!(m[&PathBuf::from("a.md")].comment, "fix a");
+        assert_eq!(m[&PathBuf::from("b.md")].lastmod, "2026-07-20");
     }
 
     #[test]
@@ -199,16 +195,16 @@ mod tests {
             PathBuf::from("a.md"),
             GitMeta {
                 commit: "h1".into(),
-                date: "2026-07-20".into(),
+                lastmod: "2026-07-20".into(),
                 author: "Ada".into(),
-                subject: "fix a".into(),
+                comment: "fix a".into(),
             },
         );
         write_cache(&dir, "HEADSHA", &map);
         let (head, back) = read_cache(&dir).expect("the cache reads back");
         assert_eq!(head, "HEADSHA");
-        assert_eq!(back[&PathBuf::from("a.md")].date, "2026-07-20");
-        assert_eq!(back[&PathBuf::from("a.md")].subject, "fix a");
+        assert_eq!(back[&PathBuf::from("a.md")].lastmod, "2026-07-20");
+        assert_eq!(back[&PathBuf::from("a.md")].comment, "fix a");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

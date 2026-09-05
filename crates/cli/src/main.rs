@@ -273,10 +273,14 @@ fn main() -> Result<()> {
 #[derive(Default)]
 struct Node {
     kids: BTreeMap<String, Node>,
-    /// `(view, rows)` of the route ending here, copied from `Route`.
-    leaf: Option<(Option<String>, Option<usize>)>,
+    leaf: Option<Leaf>,
     /// The URL ends in `/`. A childless node still prints its slash.
     dir_url: bool,
+}
+
+struct Leaf {
+    view: Option<String>,
+    rows: Option<usize>,
 }
 
 fn insert(root: &mut Node, url: &str, r: &model::Route) {
@@ -284,7 +288,10 @@ fn insert(root: &mut Node, url: &str, r: &model::Route) {
     for seg in url.split('/').filter(|s| !s.is_empty()) {
         cur = cur.kids.entry(seg.to_string()).or_default();
     }
-    cur.leaf = Some((r.view.clone(), r.rows));
+    cur.leaf = Some(Leaf {
+        view: r.view.clone(),
+        rows: r.rows,
+    });
     cur.dir_url = url.ends_with('/');
 }
 
@@ -292,9 +299,9 @@ fn count(n: &Node) -> usize {
     n.leaf.is_some() as usize + n.kids.values().map(count).sum::<usize>()
 }
 
-fn tag(view: &Option<String>, rows: Option<usize>) -> Option<String> {
-    let v = view.as_deref()?;
-    Some(match rows {
+fn tag(leaf: &Leaf) -> Option<String> {
+    let v = leaf.view.as_deref()?;
+    Some(match leaf.rows {
         Some(n) => format!("view {v}, {n} rows"),
         None => format!("view {v}"),
     })
@@ -310,10 +317,12 @@ fn render(n: &Node, prefix: &str, depth: usize, max: usize, out: &mut String) {
         } else {
             format!("{name}/")
         };
-        let ann = match &kid.leaf {
-            Some((v, r)) => tag(v, *r).map(|t| format!("  [{t}]")).unwrap_or_default(),
-            None => String::new(),
-        };
+        let ann = kid
+            .leaf
+            .as_ref()
+            .and_then(tag)
+            .map(|t| format!("  [{t}]"))
+            .unwrap_or_default();
 
         if depth + 1 >= max && !kid.kids.is_empty() {
             let n_below = count(kid);
@@ -556,7 +565,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             }
         }
         Query::Explain { url } => {
-            if let Some(r) = db.by_url.get(&url).and_then(|k| db.rows.get(k)) {
+            if let Some(r) = db.row_by_url(&url) {
                 println!("url         {}", r.url);
                 print!("{}", debug::row_facts(r));
                 println!("source      {}", r.path.display());
@@ -584,7 +593,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                 print!("{}", debug::join_list("viewed_by", &r.viewed_by));
                 return Ok(());
             }
-            let Some(r) = db.routes.iter().find(|r| r.url == url) else {
+            let Some(r) = route_by_url(db, &url) else {
                 anyhow::bail!("no row routes to {url}");
             };
             println!("url         {}", r.url);
@@ -605,7 +614,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             print!("{}", debug::join_list("inputs", &r.inputs));
         }
         Query::Pull { url } => {
-            let Some(r) = db.routes.iter().find(|r| r.url == url) else {
+            let Some(r) = route_by_url(db, &url) else {
                 anyhow::bail!("no output at {url} — `grackle query urls` lists them");
             };
             // The graph reads `Route::inputs`, so the load-time caveat on
@@ -632,13 +641,17 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
     Ok(())
 }
 
+fn route_by_url<'a>(db: &'a model::SiteDb, url: &str) -> Option<&'a model::Route> {
+    db.routes.iter().find(|r| r.url == url)
+}
+
 fn parse_has(spec: &str) -> Result<(String, String)> {
-    let Some((field, value)) = spec.split_once('=') else {
+    let Some((field, value)) = spec
+        .split_once('=')
+        .filter(|(f, v)| !f.is_empty() && !v.is_empty())
+    else {
         anyhow::bail!("--has expects field=value (e.g. tags=rust), got {spec:?}");
     };
-    if field.is_empty() || value.is_empty() {
-        anyhow::bail!("--has expects field=value (e.g. tags=rust), got {spec:?}");
-    }
     Ok((field.to_string(), value.to_string()))
 }
 

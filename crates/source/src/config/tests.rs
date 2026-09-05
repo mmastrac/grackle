@@ -8,8 +8,13 @@ fn cfg(views: &str) -> Config {
     c
 }
 
+// `Config::from_toml` would validate every declared profile on the way in.
+// This ladder stops short of that so `cfg_err` reaches `validate`'s own
+// profile checks.
 fn cfg_raw(views: &str) -> Config {
-    let mut c = cfg_unmerged(views);
+    let mut c: Config = toml::from_str(&cfg_source(views)).expect("test config should parse");
+    c.merge_collections()
+        .expect("test collections should resolve");
     c.merge_queries()
         .expect("test config sections should merge");
     c
@@ -30,20 +35,10 @@ fn projected(views: &str, profile: &str) -> Result<Config> {
     Ok(c)
 }
 
-fn cfg_unmerged(views: &str) -> Config {
-    let src = cfg_source(views);
-    let mut c: Config = toml::from_str(&src).expect("test config should parse");
-    c.merge_collections()
-        .expect("test collections should resolve");
-    c
-}
-
 fn merge_err(views: &str) -> String {
-    let mut c = cfg_unmerged(views);
     format!(
         "{:#}",
-        c.merge_queries()
-            .expect_err("sections should fail to merge")
+        Config::from_toml(&cfg_source(views)).expect_err("sections should fail to merge")
     )
 }
 
@@ -651,6 +646,22 @@ fn a_name_may_not_be_both_a_collection_and_a_query() {
     assert!(e.contains("one namespace"), "{e}");
 }
 
+const TRAIL_CHAIN: &str = "trail = \"monthly_archive\"\n\
+         [i18n.tables.months]\n\
+         1 = \"January\"\n\
+         [views.yearly_archive]\n\
+         path = \"/blog/{year}/\"\n\
+         from = \"blog\"\n\
+         group_by = \"date.year\"\n\
+         layout = \"card\"\n\
+         title = \"{year}\"\n\
+         [views.monthly_archive]\n\
+         path = \"/blog/{year}/{month:02}/\"\n\
+         from = \"yearly_archive\"\n\
+         group_by = \"date.month\"\n\
+         layout = \"card\"\n\
+         crumb = \"@months[{month}]\"\n";
+
 #[test]
 fn a_grouped_routed_trail_validates() {
     cfg(TRAIL_CHAIN);
@@ -686,22 +697,6 @@ fn a_trail_level_with_no_label_is_a_load_error() {
     assert!(e.contains("neither `crumb` nor `title`"), "{e}");
 }
 
-const TRAIL_CHAIN: &str = "trail = \"monthly_archive\"\n\
-         [i18n.tables.months]\n\
-         1 = \"January\"\n\
-         [views.yearly_archive]\n\
-         path = \"/blog/{year}/\"\n\
-         from = \"blog\"\n\
-         group_by = \"date.year\"\n\
-         layout = \"card\"\n\
-         title = \"{year}\"\n\
-         [views.monthly_archive]\n\
-         path = \"/blog/{year}/{month:02}/\"\n\
-         from = \"yearly_archive\"\n\
-         group_by = \"date.month\"\n\
-         layout = \"card\"\n\
-         crumb = \"@months[{month}]\"\n";
-
 /// The field names serde accepts for `T`, read out of its own
 /// unknown-field error. The wording is serde's, so a release that rewords
 /// it fails every shape test below.
@@ -728,7 +723,7 @@ fn serde_keys<T: serde::de::DeserializeOwned>() -> Vec<String> {
     keys
 }
 
-/// `every_config_key_has_a_law` in types.rs makes a new `Config` field a
+/// `every_config_field_is_listed` in types.rs makes a new `Config` field a
 /// compile error until it is listed there. This test catches one missing
 /// from `shape()`.
 #[test]
@@ -776,7 +771,7 @@ fn only_the_annotated_keys_have_a_hand_written_law() {
 }
 
 #[test]
-fn table_as_depths_fall_out_of_the_types() {
+fn merge_depths_fall_out_of_the_types() {
     let law = |key: &str| law_of(&Config::shape(), key);
     let collection_law = |key: &str| law_of(&Collection::shape(), key);
     assert_eq!(law("site"), Law::Descend(1));
@@ -797,7 +792,12 @@ fn table_as_depths_fall_out_of_the_types() {
     );
 }
 
-type Field = (&'static str, usize, bool);
+#[derive(Debug)]
+struct Field {
+    name: &'static str,
+    depth: usize,
+    table_atom: bool,
+}
 
 fn each_struct(shape: &Shape, engine_named: bool, seen: &mut Vec<(Vec<Field>, bool)>) {
     match shape {
@@ -807,7 +807,11 @@ fn each_struct(shape: &Shape, engine_named: bool, seen: &mut Vec<(Vec<Field>, bo
             seen.push((
                 fields
                     .iter()
-                    .map(|(k, s)| (*k, s.depth(), s.is_table_atom()))
+                    .map(|(k, s)| Field {
+                        name: k,
+                        depth: s.depth(),
+                        table_atom: s.is_table_atom(),
+                    })
                     .collect(),
                 engine_named,
             ));
@@ -845,8 +849,13 @@ fn a_definition_never_sits_under_an_engine_name() {
 /// table when depth remains, and would merge key by key.
 fn an_atom_a_deeper_sibling_would_split(structs: &[(Vec<Field>, bool)]) -> Option<String> {
     for (fields, _) in structs {
-        let deepest = fields.iter().map(|(_, d, _)| *d).max().unwrap_or(0);
-        for (name, depth, table_atom) in fields {
+        let deepest = fields.iter().map(|f| f.depth).max().unwrap_or(0);
+        for Field {
+            name,
+            depth,
+            table_atom,
+        } in fields
+        {
             if *depth == deepest {
                 continue;
             }
@@ -924,6 +933,9 @@ fn an_unknown_config_key_is_a_parse_error() {
         "[collections.relations.related]\nover = \"published\"\n",
         "[collections.relations.related]\nmatch = \"recipes/**\"\n",
         "extensions = [\"png\"]\n",
+        "[i18n]\nlocale = \"fr\"\n",
+        "[links]\nstrict = true\n",
+        "[shells.x]\ncommand = \"c\"\nargs = []\n",
     ] {
         let src = format!(
             "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
@@ -946,39 +958,18 @@ fn an_unknown_config_key_is_a_parse_error() {
 }
 
 #[test]
-fn an_unknown_key_on_a_leaf_table_is_a_parse_error() {
-    for stale in [
-        "[i18n]\nlocale = \"fr\"\n",
-        "[links]\nstrict = true\n",
-        "[shells.x]\ncommand = \"c\"\nargs = []\n",
+fn an_unknown_site_key_is_a_parse_error() {
+    for (stale, expected) in [
+        ("them = \"ledger\"\n", "unknown field `them`"),
+        ("noindex = true\n", "unknown field `noindex`"),
     ] {
-        let src = format!(
-            "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
-                 [[collections]]\nname = \"posts\"\nsource = \"_posts\"\n{stale}"
-        );
-        let e = Config::from_toml(&src)
-            .expect_err("stale spelling should not parse")
-            .to_string();
-        assert!(e.contains("unknown field"), "{stale} -> {e}");
+        let e = Config::from_toml(&format!(
+            "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n{stale}"
+        ))
+        .expect_err("a stale [site] key should not parse")
+        .to_string();
+        assert!(e.contains(expected), "{stale} -> {e}");
     }
-    let e = Config::from_toml(
-        "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
-             them = \"ledger\"\n",
-    )
-    .expect_err("a misspelled [site] key should not parse")
-    .to_string();
-    assert!(e.contains("unknown field"), "{e}");
-}
-
-#[test]
-fn site_noindex_is_an_unknown_field() {
-    let e = Config::from_toml(
-        "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
-             noindex = true\n",
-    )
-    .expect_err("[site] noindex is not a site key")
-    .to_string();
-    assert!(e.contains("unknown field `noindex`"), "{e}");
 }
 
 const PROFILE_VIEWS: &str = "[schema]\nhidden = { type = \"bool\" }\n\
@@ -1382,7 +1373,7 @@ fn cyclic_chain_terminates() {
 /// `[i18n] axis` defaults to "locale" in serde, so the axis pairs under
 /// `extends = "none"` with no `[i18n]` table.
 #[test]
-fn axes_locale_syncs_the_display_default() {
+fn a_locale_axis_is_the_pairing_axis_by_default() {
     let c = cfg("[axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n");
     assert_eq!(c.pairing_canonical(), Some("en"));
     let (name, axis) = c.pairing_axis().expect("locale axis");
@@ -1553,7 +1544,7 @@ fn an_i18n_name_must_name_a_declared_locale() {
 }
 
 #[test]
-fn enum_records_default_to_id() {
+fn records_default_to_id() {
     let c = cfg(
             "[records.tags.contes]\nslug = \"fairy-tales\"\nname = { en = \"Fairy tales\", fr = \"Contes\" }\n\n\
              [records.course.dinner]\nintro = \"Sure to please!\"\n\n[axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n",
@@ -1576,7 +1567,7 @@ fn enum_records_default_to_id() {
 }
 
 #[test]
-fn an_archive_route_may_spend_an_axis() {
+fn an_archive_route_may_consume_an_axis() {
     let c = cfg(
         "[[collections.rules]]\nmatch = \"**\"\nroute = \"/{slug}/\"\n\
              [schema]\ntags = { type = \"list\" }\n\

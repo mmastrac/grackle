@@ -10,6 +10,15 @@ fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
 }
 
+fn tmp_site(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (rel, body) in files {
+        std::fs::write(dir.join(rel), body).unwrap();
+    }
+    dir
+}
+
 fn urls(config: &Path) -> Vec<String> {
     let cfg = grackle_source::config::Config::load(config)
         .unwrap_or_else(|e| panic!("loading {}: {e:#}", config.display()));
@@ -47,11 +56,13 @@ fn zero_lines_of_config_is_a_whole_site() {
 
 #[test]
 fn an_inherited_route_with_nothing_to_show_does_not_materialize() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-posts");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("grackle.toml"), "").unwrap();
-    std::fs::write(dir.join("about.md"), "---\ntitle: About\n---\n\nHello.\n").unwrap();
-
+    let dir = tmp_site(
+        "no-posts",
+        &[
+            ("grackle.toml", ""),
+            ("about.md", "---\ntitle: About\n---\n\nHello.\n"),
+        ],
+    );
     let u = urls(&dir.join("grackle.toml"));
     assert!(u.iter().any(|x| x == "/about/"), "{u:?}");
     assert!(u.iter().any(|x| x == "/sitemap.xml"), "{u:?}");
@@ -69,22 +80,24 @@ fn an_inherited_route_with_nothing_to_show_does_not_materialize() {
 /// still runs.
 #[test]
 fn the_flag_family_is_the_sites_vocabulary_not_the_engines() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-flags");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("about.md"), "---\ntitle: About\n---\n\nHi.\n").unwrap();
-
     let with_base = "[views.s]\nfrom = \"pages\"\nwhere = \"!draft\"\n";
-    std::fs::write(dir.join("grackle.toml"), with_base).unwrap();
+    let dir = tmp_site(
+        "no-flags",
+        &[
+            ("about.md", "---\ntitle: About\n---\n\nHi.\n"),
+            ("grackle.toml", with_base),
+        ],
+    );
     urls(&dir.join("grackle.toml"));
 
-    let bare = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-flags-bare");
-    std::fs::create_dir_all(&bare).unwrap();
-    let alone = format!(
+    let alone = [
         "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
          [[collections]]\nname = \"pages\"\nsource = \".\"\n\
-         [[collections.rules]]\nmatch = \"**/*\"\nroute = \"/{{path}}\"\n{with_base}"
-    );
-    std::fs::write(bare.join("grackle.toml"), &alone).unwrap();
+         [[collections.rules]]\nmatch = \"**/*\"\nroute = \"/{path}\"\n",
+        with_base,
+    ]
+    .concat();
+    let bare = tmp_site("no-flags-bare", &[("grackle.toml", &alone)]);
     let cfg = grackle_source::config::Config::load(&bare.join("grackle.toml")).unwrap();
     let e = grackle_source::load(&cfg).unwrap_err();
     let e = format!("{e:#}");

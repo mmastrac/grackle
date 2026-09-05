@@ -77,7 +77,7 @@ pub struct Forest {
 /// Errors: an override that names no member or names its own row, a row
 /// declaring both `parent` and `prev_sibling`, and a `parent` cycle.
 pub fn tables(view: &str, rows: &[&Row]) -> Result<Tables> {
-    family(rows, &forest(view, rows)?)
+    Ok(family(rows, &forest(view, rows)?))
 }
 
 /// Builds the forest from url nesting and the `parent` and `prev_sibling`
@@ -288,9 +288,6 @@ pub fn forest_from_edges(
         let mut out = vec![head];
         let mut cur = head;
         while let Some(nx) = next_sibling[cur] {
-            if out.len() > n {
-                break;
-            }
             out.push(nx);
             cur = nx;
         }
@@ -330,7 +327,7 @@ pub fn edges(f: &Forest) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
     (first_child, next_sibling)
 }
 
-fn family(rows: &[&Row], forest: &Forest) -> Result<Tables> {
+fn family(rows: &[&Row], forest: &Forest) -> Tables {
     let urls: Vec<String> = rows.iter().map(|r| r.url.clone()).collect();
     let (roots, children, seq) = (&forest.roots, &forest.children, &forest.seq);
     let mut tables = Tables::new();
@@ -356,7 +353,7 @@ fn family(rows: &[&Row], forest: &Forest) -> Result<Tables> {
     for u in &urls {
         tables.entry(u.clone()).or_default();
     }
-    Ok(tables)
+    tables
 }
 
 #[cfg(test)]
@@ -368,7 +365,6 @@ mod tests {
         Row {
             rel: std::path::PathBuf::from(rel),
             url: url.to_string(),
-            rendered: true,
             ..Row::default()
         }
     }
@@ -379,7 +375,7 @@ mod tests {
         r
     }
 
-    fn family<'a>(t: &'a Tables, url: &str) -> &'a Family {
+    fn entry<'a>(t: &'a Tables, url: &str) -> &'a Family {
         t.get(url).unwrap_or_else(|| panic!("no entry for {url}"))
     }
 
@@ -392,12 +388,12 @@ mod tests {
         ];
         let refs: Vec<&Row> = rows.iter().collect();
         let t = tables("published", &refs).unwrap();
-        assert_eq!(family(&t, "/blog/c/").next, ["/blog/b/"]);
-        assert_eq!(family(&t, "/blog/b/").prev, ["/blog/c/"]);
-        assert_eq!(family(&t, "/blog/b/").next_sibling, ["/blog/a/"]);
-        assert!(family(&t, "/blog/c/").prev.is_empty());
-        assert!(family(&t, "/blog/a/").next.is_empty());
-        assert!(family(&t, "/blog/a/").first_child.is_empty());
+        assert_eq!(entry(&t, "/blog/c/").next, ["/blog/b/"]);
+        assert_eq!(entry(&t, "/blog/b/").prev, ["/blog/c/"]);
+        assert_eq!(entry(&t, "/blog/b/").next_sibling, ["/blog/a/"]);
+        assert!(entry(&t, "/blog/c/").prev.is_empty());
+        assert!(entry(&t, "/blog/a/").next.is_empty());
+        assert!(entry(&t, "/blog/a/").first_child.is_empty());
     }
 
     #[test]
@@ -411,25 +407,19 @@ mod tests {
         ];
         let refs: Vec<&Row> = rows.iter().collect();
         let t = tables("chapters", &refs).unwrap();
+        assert_eq!(entry(&t, "/manual/start/").next, ["/manual/start/install/"]);
         assert_eq!(
-            family(&t, "/manual/start/").next,
+            entry(&t, "/manual/start/").first_child,
             ["/manual/start/install/"]
         );
         assert_eq!(
-            family(&t, "/manual/start/").first_child,
-            ["/manual/start/install/"]
-        );
-        assert_eq!(
-            family(&t, "/manual/start/").last_child,
+            entry(&t, "/manual/start/").last_child,
             ["/manual/start/first/"]
         );
-        assert_eq!(family(&t, "/manual/start/first/").next, ["/manual/shape/"]);
-        assert_eq!(family(&t, "/manual/shape/").prev, ["/manual/start/first/"]);
-        assert!(family(&t, "/manual/start/first/").next_sibling.is_empty());
-        assert_eq!(
-            family(&t, "/manual/start/").next_sibling,
-            ["/manual/shape/"]
-        );
+        assert_eq!(entry(&t, "/manual/start/first/").next, ["/manual/shape/"]);
+        assert_eq!(entry(&t, "/manual/shape/").prev, ["/manual/start/first/"]);
+        assert!(entry(&t, "/manual/start/first/").next_sibling.is_empty());
+        assert_eq!(entry(&t, "/manual/start/").next_sibling, ["/manual/shape/"]);
     }
 
     #[test]
@@ -442,10 +432,10 @@ mod tests {
         ];
         let refs: Vec<&Row> = rows.iter().collect();
         let t = tables("v", &refs).unwrap();
-        assert_eq!(family(&t, "/a/").last_child, ["/b/two/"]);
-        assert_eq!(family(&t, "/a/one/").next_sibling, ["/b/two/"]);
-        assert_eq!(family(&t, "/b/two/").next, ["/b/"]);
-        assert!(family(&t, "/b/").first_child.is_empty());
+        assert_eq!(entry(&t, "/a/").last_child, ["/b/two/"]);
+        assert_eq!(entry(&t, "/a/one/").next_sibling, ["/b/two/"]);
+        assert_eq!(entry(&t, "/b/two/").next, ["/b/"]);
+        assert!(entry(&t, "/b/").first_child.is_empty());
     }
 
     #[test]
@@ -457,10 +447,10 @@ mod tests {
         ];
         let refs: Vec<&Row> = rows.iter().collect();
         let t = tables("v", &refs).unwrap();
-        assert_eq!(family(&t, "/a/").next, ["/c/"]);
-        assert_eq!(family(&t, "/c/").next, ["/b/"]);
-        assert_eq!(family(&t, "/c/").prev_sibling, ["/a/"]);
-        assert_eq!(family(&t, "/b/").prev_sibling, ["/c/"]);
+        assert_eq!(entry(&t, "/a/").next, ["/c/"]);
+        assert_eq!(entry(&t, "/c/").next, ["/b/"]);
+        assert_eq!(entry(&t, "/c/").prev_sibling, ["/a/"]);
+        assert_eq!(entry(&t, "/b/").prev_sibling, ["/c/"]);
     }
 
     #[test]
@@ -486,10 +476,10 @@ mod tests {
         ];
         let refs: Vec<&Row> = rows.iter().collect();
         let t = tables("v", &refs).unwrap();
-        assert_eq!(family(&t, "/a/").first_child, ["/a/one/"]);
-        assert_eq!(family(&t, "/a/two/").prev_sibling, ["/a/one/"]);
-        assert_eq!(family(&t, "/a/two/").next_sibling, ["/b/"]);
-        assert_eq!(family(&t, "/a/").last_child, ["/b/"]);
+        assert_eq!(entry(&t, "/a/").first_child, ["/a/one/"]);
+        assert_eq!(entry(&t, "/a/two/").prev_sibling, ["/a/one/"]);
+        assert_eq!(entry(&t, "/a/two/").next_sibling, ["/b/"]);
+        assert_eq!(entry(&t, "/a/").last_child, ["/b/"]);
     }
 
     #[test]
@@ -527,6 +517,6 @@ mod tests {
         let refs: Vec<&Row> = rows.iter().collect();
         let t = tables("v", &refs).unwrap();
         assert!(t.contains_key("/a/"));
-        assert!(family(&t, "/a/").next.is_empty());
+        assert!(entry(&t, "/a/").next.is_empty());
     }
 }

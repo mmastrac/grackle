@@ -6,10 +6,10 @@
 //! `build_pool_folds` adds its route, and `resolve_pool_folds` fills its
 //! members from the final route list.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod support;
-use support::render;
+use support::{render, text};
 
 /// The `notes.txt` rule gives the site an output with shell `raw`. The base
 /// config routes only `.html` and `.md` files.
@@ -34,13 +34,11 @@ fn site(who: &str) -> PathBuf {
     support::site("io-folds", who, &files)
 }
 
-fn text(out: &grackle_core::build::SiteOutput, route: &str) -> String {
-    String::from_utf8(
-        out.get(route)
-            .unwrap_or_else(|| panic!("no route at {route} (routes: {:?})", out.keys()))
-            .clone(),
-    )
-    .expect("the artifact is utf-8")
+fn with_config(dir: &Path, edit: impl FnOnce(String) -> String) -> PathBuf {
+    let cfg = dir.join("grackle.toml");
+    let base = std::fs::read_to_string(&cfg).expect("the fixture wrote it");
+    std::fs::write(&cfg, edit(base)).unwrap();
+    cfg
 }
 
 fn locs(out: &grackle_core::build::SiteOutput, route: &str) -> Vec<String> {
@@ -95,17 +93,12 @@ fn a_fold_over_a_set_still_reads_that_set() {
 /// `route_members` instead.
 #[test]
 fn a_script_shell_with_no_from_is_a_load_error() {
-    let dir = site("script-orphan");
-    let cfg = dir.join("grackle.toml");
-    let base = std::fs::read_to_string(&cfg).expect("the fixture wrote it");
-    std::fs::write(
-        &cfg,
+    let cfg = with_config(&site("script-orphan"), |base| {
         format!(
             "{base}\n[shells.echo]\ncommand = \"cat\"\n\n\
              [views.probe]\npath = \"/probe.json\"\nshell = \"echo\"\n"
-        ),
-    )
-    .unwrap();
+        )
+    });
     let e = format!(
         "{:#}",
         grackle_core::config::Config::load(&cfg)
@@ -122,17 +115,13 @@ fn a_script_shell_with_no_from_is_a_load_error() {
 #[test]
 fn a_script_shell_with_a_from_still_eats_its_rows() {
     let dir = site("script-fed");
-    let cfg = dir.join("grackle.toml");
-    let base = std::fs::read_to_string(&cfg).expect("the fixture wrote it");
-    std::fs::write(
-        &cfg,
+    with_config(&dir, |base| {
         format!(
             "{base}\n[shells.echo]\ncommand = \"cat\"\n\n\
              [views.probe]\npath = \"/probe.json\"\nfrom = \"posts\"\n\
              shell = \"echo\"\n"
-        ),
-    )
-    .unwrap();
+        )
+    });
     let out = render(&dir);
     let payload = text(&out, "/probe.json");
     assert!(payload.contains("\"shell\":\"echo\""), "{payload}");
@@ -145,14 +134,9 @@ fn a_script_shell_with_a_from_still_eats_its_rows() {
 /// publishes `/orphan/` as an empty listing.
 #[test]
 fn absent_from_without_a_fold_is_a_load_error() {
-    let dir = site("orphan");
-    let cfg = dir.join("grackle.toml");
-    let base = std::fs::read_to_string(&cfg).expect("the fixture wrote it");
-    std::fs::write(
-        &cfg,
-        format!("{base}\n[views.orphan]\npath = \"/orphan/\"\nlayout = \"card\"\n"),
-    )
-    .unwrap();
+    let cfg = with_config(&site("orphan"), |base| {
+        format!("{base}\n[views.orphan]\npath = \"/orphan/\"\nlayout = \"card\"\n")
+    });
     let e = format!(
         "{:#}",
         grackle_core::config::Config::load(&cfg).expect_err("a listing must say what it lists")
@@ -167,17 +151,12 @@ fn absent_from_without_a_fold_is_a_load_error() {
 /// runs from `Config::query` during site load.
 #[test]
 fn the_star_spelling_is_gone() {
-    let dir = site("star");
-    let cfg = dir.join("grackle.toml");
-    let base = std::fs::read_to_string(&cfg).expect("the fixture wrote it");
-    std::fs::write(
-        &cfg,
+    let cfg = with_config(&site("star"), |base| {
         base.replace(
             "[views.all]\npath = \"/all.xml\"\n",
             "[views.all]\npath = \"/all.xml\"\nfrom = \"*\"\n",
-        ),
-    )
-    .unwrap();
+        )
+    });
     let cfg = grackle_core::config::Config::load(&cfg)
         .expect("the config still parses because `*` is a value");
     let e = format!(

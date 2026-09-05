@@ -12,17 +12,44 @@ pub struct FilePattern {
     /// removed. Other tokens stay as `{key}` for `fill_logical`.
     logical: String,
     re: Regex,
-    /// Pairs of (axis name, regex group name).
-    axes: Vec<(String, String)>,
-    /// Pairs of (regex group name, capture key such as `date.year`). The
-    /// tuple order is the reverse of `axes`.
-    caps: Vec<(String, String)>,
+    /// `{axis:..}` groups, keyed by axis name.
+    axes: Vec<Group>,
+    /// Every other group, keyed by capture key such as `date.year`.
+    caps: Vec<Group>,
 }
+
+#[derive(Debug)]
+struct Group {
+    name: String,
+    key: String,
+}
+
+fn captured(c: &regex::Captures<'_>, groups: &[Group]) -> BTreeMap<String, String> {
+    groups
+        .iter()
+        .filter_map(|g| Some((g.key.clone(), c.name(&g.name)?.as_str().to_string())))
+        .collect()
+}
+
+fn next_token(rest: &str) -> Result<Option<(&str, &str, &str)>, Unclosed> {
+    let Some(open) = rest.find('{') else {
+        return Ok(None);
+    };
+    let close = rest[open..].find('}').ok_or(Unclosed)? + open;
+    Ok(Some((
+        &rest[..open],
+        &rest[open + 1..close],
+        &rest[close + 1..],
+    )))
+}
+
+#[derive(Debug)]
+struct Unclosed;
 
 impl FilePattern {
     /// Returns the names of the axes this pattern consumes with `{axis:..}`.
-    pub fn spent_axes(&self) -> impl Iterator<Item = &str> + '_ {
-        self.axes.iter().map(|(n, _)| n.as_str())
+    pub fn consumed_axes(&self) -> impl Iterator<Item = &str> + '_ {
+        self.axes.iter().map(|g| g.key.as_str())
     }
 }
 
@@ -85,15 +112,11 @@ impl FilePattern {
         let mut rest = fmt;
         let mut axis_caps = Vec::new();
         let mut caps = Vec::new();
-        while let Some(open) = rest.find('{') {
-            let lit = &rest[..open];
+        while let Some((lit, token, after)) =
+            next_token(rest).map_err(|Unclosed| anyhow!("unclosed '{{' in file pattern {fmt:?}"))?
+        {
             re.push_str(&regex::escape(lit));
             logical.push_str(lit);
-            let close = rest[open..]
-                .find('}')
-                .ok_or_else(|| anyhow!("unclosed '{{' in file pattern {fmt:?}"))?
-                + open;
-            let token = &rest[open + 1..close];
             if let Some(name) = token.strip_prefix("axis:") {
                 let values = axes.get(name).with_context(|| {
                     format!(
@@ -116,8 +139,11 @@ impl FilePattern {
                 re.push('>');
                 re.push_str(&alts.join("|"));
                 re.push(')');
-                axis_caps.push((name.to_string(), cap));
-                let mut next = &rest[close + 1..];
+                axis_caps.push(Group {
+                    name: cap,
+                    key: name.to_string(),
+                });
+                let mut next = after;
                 // The separator beside the token goes with it, so the logical
                 // stem equals the canonical path's name.
                 if logical.ends_with('.') || logical.ends_with('/') {
@@ -164,8 +190,11 @@ impl FilePattern {
                 _ => unreachable!(),
             });
             re.push(')');
-            caps.push((group, key.to_string()));
-            rest = &rest[close + 1..];
+            caps.push(Group {
+                name: group,
+                key: key.to_string(),
+            });
+            rest = after;
         }
         re.push_str(&regex::escape(rest));
         logical.push_str(rest);
@@ -181,18 +210,8 @@ impl FilePattern {
     /// Matches the whole of `subject` and returns its captures.
     pub fn parse(&self, subject: &str) -> Option<FileMatch> {
         let c = self.re.captures(subject)?;
-        let mut captures = BTreeMap::new();
-        for (group, key) in &self.caps {
-            if let Some(m) = c.name(group) {
-                captures.insert(key.clone(), m.as_str().to_string());
-            }
-        }
-        let mut axes = BTreeMap::new();
-        for (name, cap) in &self.axes {
-            if let Some(m) = c.name(cap) {
-                axes.insert(name.clone(), m.as_str().to_string());
-            }
-        }
+        let captures = captured(&c, &self.caps);
+        let axes = captured(&c, &self.axes);
         let logical_stem = if let Some(s) = captures.get("stem") {
             s.clone()
         } else {
@@ -209,15 +228,14 @@ impl FilePattern {
 fn fill_logical(template: &str, captures: &BTreeMap<String, String>) -> String {
     let mut out = String::new();
     let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        // `template` came out of `compile`, which rejected unclosed braces.
-        let close = rest[open..].find('}').unwrap() + open;
-        let token = &rest[open + 1..close];
+    while let Some((lit, token, after)) =
+        next_token(rest).expect("`compile` rejected an unclosed brace")
+    {
+        out.push_str(lit);
         if let Some(v) = captures.get(token) {
             out.push_str(v);
         }
-        rest = &rest[close + 1..];
+        rest = after;
     }
     out.push_str(rest);
     out
@@ -258,13 +276,14 @@ pub fn dates_from_captures(
         let y: i32 = y
             .parse()
             .with_context(|| format!("{{{field}.year}}: {y:?} is not a number"))?;
-        let m: u32 = m.unwrap_or("1").parse().with_context(|| {
-            format!("{{{field}.month}}: {:?} is not a number", m.unwrap_or("1"))
-        })?;
-        let d: u32 = d
-            .unwrap_or("1")
+        let m = m.unwrap_or("1");
+        let m: u32 = m
             .parse()
-            .with_context(|| format!("{{{field}.day}}: {:?} is not a number", d.unwrap_or("1")))?;
+            .with_context(|| format!("{{{field}.month}}: {m:?} is not a number"))?;
+        let d = d.unwrap_or("1");
+        let d: u32 = d
+            .parse()
+            .with_context(|| format!("{{{field}.day}}: {d:?} is not a number"))?;
         let date = chrono::NaiveDate::from_ymd_opt(y, m, d).with_context(|| {
             format!("{{{field}.*}}: {y}-{m:02}-{d:02} is not a real calendar day")
         })?;
@@ -280,12 +299,9 @@ pub fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
         .iter()
         .map(|p| {
             let mut rest = p.as_str();
-            while let Some(open) = rest.find('{') {
-                let close = rest[open..]
-                    .find('}')
-                    .ok_or_else(|| anyhow!("unclosed '{{' in dirs pattern {p:?}"))?
-                    + open;
-                let token = &rest[open + 1..close];
+            while let Some((_, token, after)) = next_token(rest)
+                .map_err(|Unclosed| anyhow!("unclosed '{{' in dirs pattern {p:?}"))?
+            {
                 if token != "order" && token != "stem" {
                     bail!(
                         "dirs pattern {p:?}: {{{token}}} has no meaning on a \
@@ -293,7 +309,7 @@ pub fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
                          and {{stem}}"
                     );
                 }
-                rest = &rest[close + 1..];
+                rest = after;
             }
             FilePattern::compile(p, &AxisValues::new())
         })

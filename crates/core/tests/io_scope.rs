@@ -89,12 +89,7 @@ fn collection_on_the_route_selects_the_blog_corpus() {
     let dir = site("column");
     let (out, _) = support::built(&dir);
 
-    let locs = |route: &str| -> Vec<String> {
-        support::sitemap_locs(
-            &String::from_utf8(out.get(route).expect("the fold published").clone())
-                .expect("a sitemap is utf-8"),
-        )
-    };
+    let locs = |route: &str| support::sitemap_locs(&support::text(&out, route));
 
     assert_eq!(
         locs("/blog-corpus.xml"),

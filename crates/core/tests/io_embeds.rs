@@ -2,22 +2,12 @@
 //! policy gives their rows.
 
 use grackle_core::model::graph::Graph;
-use grackle_core::model::{Key, SiteDb};
+use grackle_core::model::Key;
 use grackle_source::strong;
 use std::path::{Path, PathBuf};
 
 mod support;
-use support::{build_err, built, load};
-
-/// A 2x3 RGB PNG. The build only reads and hashes these bytes: nothing in
-/// this file asks for a rendition, so nothing decodes them.
-const PNG: &[u8] = &[
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
-    0xd6, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x10, 0x91, 0x03,
-    0x21, 0x2e, 0x11, 0x39, 0x2e, 0x10, 0x4b, 0x44, 0x0e, 0x88, 0x00, 0x0d, 0x49, 0x01, 0x69, 0x37,
-    0x8b, 0x8f, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-];
+use support::{build_err, built, load, row, text, PNG};
 
 fn png_variant(tag: u8) -> Vec<u8> {
     let mut v = PNG.to_vec();
@@ -113,9 +103,7 @@ fn files() -> Vec<(String, Vec<u8>)> {
 }
 
 fn site(who: &str) -> PathBuf {
-    let f = files();
-    let refs: Vec<(&str, &[u8])> = f.iter().map(|(r, b)| (r.as_str(), b.as_slice())).collect();
-    support::site("io-embeds", who, &refs)
+    site_with(who, SITE)
 }
 
 fn site_with(who: &str, config: &str) -> PathBuf {
@@ -137,22 +125,6 @@ fn load_err(dir: &Path) -> String {
             grackle_source::load(&cfg).expect_err("the site must not load")
         ),
     }
-}
-
-fn row<'a>(db: &'a SiteDb, rel: &str) -> &'a grackle_core::model::Row {
-    db.rows
-        .iter()
-        .find(|r| r.rel.to_string_lossy() == rel)
-        .unwrap_or_else(|| panic!("{rel} is a row"))
-}
-
-fn text(out: &grackle_core::build::SiteOutput, url: &str) -> String {
-    String::from_utf8(
-        out.get(url)
-            .unwrap_or_else(|| panic!("{url} was published"))
-            .clone(),
-    )
-    .expect("a document is text")
 }
 
 #[test]

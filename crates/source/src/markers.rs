@@ -50,7 +50,7 @@ impl Markers {
         root: &Path,
         cfg: &BTreeMap<String, MarkerDef>,
         gitignore: bool,
-        not: &crate::store::NotContent,
+        not_content: &crate::store::NotContent,
     ) -> Result<Self> {
         let mut m = Markers {
             names: cfg.keys().cloned().collect(),
@@ -59,7 +59,7 @@ impl Markers {
         if cfg.is_empty() {
             return Ok(m);
         }
-        let b = crate::store::walker_declarations(root, not, gitignore);
+        let b = crate::store::walker_declarations(root, not_content, gitignore);
         let mut writers = Writers::new();
         for entry in b.build().filter_map(|e| e.ok()) {
             if !entry.file_type().is_some_and(|t| t.is_file()) {
@@ -135,9 +135,6 @@ impl Markers {
                 for (k, v) in defs {
                     out.entry(k.clone()).or_insert_with(|| v.clone());
                 }
-            }
-            if d.as_os_str().is_empty() {
-                break;
             }
             dir = d.parent();
         }

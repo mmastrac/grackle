@@ -15,13 +15,21 @@ use std::path::{Path, PathBuf};
 pub struct Fill {
     /// Source text as read from the file.
     pub raw: String,
-    /// `"md"` or `"html"`. Loading refuses any other extension.
-    pub ext: String,
+    pub format: Format,
     /// The directory holding the `.slots/` directory. Relative links in the
     /// fill resolve from here.
     pub owner: PathBuf,
     /// Path of the fill.
     pub file: PathBuf,
+}
+
+/// The pipeline a fill's extension selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// `.md`, rendered through comrak.
+    Md,
+    /// `.html`, verbatim markup with links resolved.
+    Html,
 }
 
 /// A fill rendered for one page.
@@ -46,7 +54,7 @@ impl Fill {
         &self,
         resolve: &dyn Fn(crate::links::Cite, &str) -> anyhow::Result<Option<String>>,
     ) -> Result<RenderedFill> {
-        let markdown = self.ext == "md";
+        let markdown = self.format == Format::Md;
         let (html, _) = crate::markdown::render_source(self.raw.trim(), markdown, resolve)
             .with_context(|| format!("slot fill {}", self.file.display()))?;
         let (block_count, inline) = block_shape(&html);
@@ -102,30 +110,28 @@ impl SlotFills {
             .flat_map(|m| m.iter().map(|(stem, f)| (stem.as_str(), f.file.as_path())))
     }
 
-    /// Every `chrome.html` fill as `(owner directory, file, source text)`,
-    /// ordered by directory. Theme loading calls this before
-    /// `check_chrome_fills` runs, so other spellings of `chrome` are
-    /// skipped here and refused there.
-    pub fn chrome_sources(&self) -> Vec<(PathBuf, PathBuf, String)> {
+    /// Every `chrome.html` fill, ordered by owner directory. Theme loading
+    /// calls this before `check_chrome_fills` runs, so other spellings of
+    /// `chrome` are skipped here and refused there.
+    pub fn chrome_sources(&self) -> impl Iterator<Item = &Fill> {
         self.by_dir
-            .iter()
-            .filter_map(|(dir, m)| {
-                let f = m.get("chrome")?;
-                (f.ext == "html").then(|| (dir.clone(), f.file.clone(), f.raw.clone()))
-            })
-            .collect()
+            .values()
+            .filter_map(|m| m.get("chrome"))
+            .filter(|f| f.format == Format::Html)
     }
+}
 
+impl RenderedFill {
     /// Returns the inner html of a one-block fill, for a slot element that
     /// takes phrasing content only. Any other shape is an error naming the
     /// file and the block count.
-    pub fn inline_or_err(fill: &RenderedFill) -> Result<&str> {
-        fill.inline.as_deref().ok_or_else(|| {
+    pub fn inline_or_err(&self) -> Result<&str> {
+        self.inline.as_deref().ok_or_else(|| {
             anyhow::anyhow!(
                 "{}: fills a phrasing-only slot element, so it must be exactly one \
                  block — it has {}",
-                fill.file.display(),
-                fill.block_count
+                self.file.display(),
+                self.block_count
             )
         })
     }
@@ -244,12 +250,14 @@ fn load_dir(owner: &Path, slots_dir: &Path, fills: &mut SlotFills) -> Result<()>
         let Some(ext) = p.extension().map(|s| s.to_string_lossy().to_string()) else {
             continue;
         };
-        if !matches!(ext.as_str(), "md" | "html") {
-            bail!(
+        let format = match ext.as_str() {
+            "md" => Format::Md,
+            "html" => Format::Html,
+            _ => bail!(
                 "{}: unknown slot fill extension .{ext} (md renders, html is verbatim)",
                 p.display()
-            );
-        }
+            ),
+        };
         let text = std::fs::read_to_string(&p)
             .with_context(|| format!("reading slot fill {}", p.display()))?;
         let slot = fills.by_dir.entry(owner.to_path_buf()).or_default();
@@ -269,7 +277,7 @@ fn load_dir(owner: &Path, slots_dir: &Path, fills: &mut SlotFills) -> Result<()>
             stem,
             Fill {
                 raw: text,
-                ext,
+                format,
                 owner: owner.to_path_buf(),
                 file: p,
             },

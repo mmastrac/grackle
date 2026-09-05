@@ -23,20 +23,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod support;
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
 fn render(site: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let cfg = grackle_core::config::Config::load(&site.join("grackle.toml"))
-        .map_err(|e| format!("{e:#}"))?;
-    let mut db = grackle_source::load(&cfg).map_err(|e| format!("{e:#}"))?;
-    let rendered = grackle_core::build::render_site(&cfg, &mut db).map_err(|e| format!("{e:#}"));
-    // `render_site` writes `_cache/` under the site directory. Deleting it
-    // before the `?` covers a failed render too, and every run then renders
-    // from source.
-    let _ = std::fs::remove_dir_all(site.join("_cache"));
-    let (out, _) = rendered?;
+    let out = support::try_render(site).map_err(|e| format!("{e:#}"))?;
     // Copy of the private `out_path` in `crates/core/src/pipeline/mod.rs`, which
     // is how `build` writes a `SiteOutput` to disk. The two must agree.
     Ok(out
@@ -109,17 +103,19 @@ fn compare(
         if want == got {
             continue;
         }
-        let (sizes, texts) = (
-            (want.len(), got.len()),
-            (
+        problems.push(
+            match (
                 String::from_utf8(want.clone()),
                 String::from_utf8(got.clone()),
-            ),
+            ) {
+                (Ok(w), Ok(g)) => format!("{name} differs:{}", first_line_diff(&w, &g)),
+                _ => format!(
+                    "{name} differs (binary, {} vs {} bytes)",
+                    want.len(),
+                    got.len()
+                ),
+            },
         );
-        problems.push(match texts {
-            (Ok(w), Ok(g)) => format!("{name} differs:{}", first_line_diff(&w, &g)),
-            _ => format!("{name} differs (binary, {} vs {} bytes)", sizes.0, sizes.1),
-        });
     }
     problems
 }
@@ -153,34 +149,35 @@ fn check(name: &str, dir: &Path, bless: bool) -> Vec<String> {
     let expected_error = dir.join("expected-error");
     let out_dir = dir.join("out");
 
-    match (render(&site), expected_error.exists()) {
-        (Err(e), true) => {
-            let want = std::fs::read_to_string(&expected_error).unwrap_or_default();
-            let want = want.trim();
-            if e.contains(want) {
-                Vec::new()
-            } else {
-                vec![format!(
-                    "{name}: expected an error containing\n      {want}\n    got\n      {e}"
-                )]
-            }
+    let rendered = render(&site);
+    if expected_error.exists() {
+        let Err(e) = rendered else {
+            return vec![format!(
+                "{name}: built successfully, but expected-error says it should not have"
+            )];
+        };
+        let want = std::fs::read_to_string(&expected_error).unwrap_or_default();
+        let want = want.trim();
+        if e.contains(want) {
+            return Vec::new();
         }
-        (Err(e), false) => vec![format!("{name}: failed to build:\n      {e}")],
-        (Ok(_), true) => vec![format!(
-            "{name}: built successfully, but expected-error says it should not have"
-        )],
-        (Ok(files), false) => {
-            if bless {
-                write_tree(&out_dir, &files);
-                println!("blessed {name} ({} files)", files.len());
-                return Vec::new();
-            }
-            compare(&read_tree(&out_dir), &files)
-                .into_iter()
-                .map(|p| format!("{name}: {p}"))
-                .collect()
-        }
+        return vec![format!(
+            "{name}: expected an error containing\n      {want}\n    got\n      {e}"
+        )];
     }
+    let files = match rendered {
+        Ok(files) => files,
+        Err(e) => return vec![format!("{name}: failed to build:\n      {e}")],
+    };
+    if bless {
+        write_tree(&out_dir, &files);
+        println!("blessed {name} ({} files)", files.len());
+        return Vec::new();
+    }
+    compare(&read_tree(&out_dir), &files)
+        .into_iter()
+        .map(|p| format!("{name}: {p}"))
+        .collect()
 }
 
 #[test]

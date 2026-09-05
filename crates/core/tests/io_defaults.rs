@@ -27,10 +27,7 @@ fn site(who: &str, files: &[(&str, &str)]) -> PathBuf {
 }
 
 fn build(dir: &Path) -> std::collections::BTreeMap<String, String> {
-    support::render(dir)
-        .into_iter()
-        .map(|(u, b)| (u, String::from_utf8_lossy(&b).into_owned()))
-        .collect()
+    support::utf8_lossy(support::render(dir))
 }
 
 #[test]

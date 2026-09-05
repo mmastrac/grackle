@@ -4,6 +4,7 @@
 //! no expectation.
 
 mod support;
+use support::try_render;
 
 use grackle_core::build::SiteOutput;
 use std::path::{Path, PathBuf};
@@ -32,25 +33,14 @@ fn diff(old: &SiteOutput, new: &SiteOutput) -> Delta {
     d
 }
 
-fn build(dir: &Path) -> anyhow::Result<SiteOutput> {
-    let cfg = grackle_core::config::Config::load(&dir.join("grackle.toml"))?;
-    let mut db = grackle_source::load(&cfg)?;
-    let (out, _) = grackle_core::build::render_site(&cfg, &mut db)?;
-    // `render_site` writes `_cache/` under the site. Every step builds the
-    // same tree, so the delete makes the next step render from source.
-    let _ = std::fs::remove_dir_all(dir.join("_cache"));
-    Ok(out)
-}
-
 #[derive(Default)]
 struct Want {
     added: Vec<&'static str>,
     removed: Vec<&'static str>,
     modified: Vec<&'static str>,
-    // A hashed address is the content hash of the stylesheet bytes. Naming
-    // it here would pin the base theme's css, so only count and shape are
-    // checked.
-    added_static: Option<usize>,
+    // Naming a hashed address would pin the base theme's css bytes, so only
+    // the count is checked.
+    added_hashed_css: Option<usize>,
 }
 
 fn nothing() -> Want {
@@ -70,8 +60,8 @@ impl Want {
         self.modified.extend(xs);
         self
     }
-    fn adds_static(mut self, n: usize) -> Self {
-        self.added_static = Some(n);
+    fn adds_hashed_css(mut self, n: usize) -> Self {
+        self.added_hashed_css = Some(n);
         self
     }
 }
@@ -96,21 +86,21 @@ struct Evo {
 impl Evo {
     fn seed(name: &str, files: &[(&str, &str)]) -> Evo {
         let dir = support::site("evolution", name, files);
-        let prev = build(&dir).expect("the seed builds");
+        let prev = try_render(&dir).expect("the seed builds");
         Evo { dir, prev, n: 0 }
     }
 
     fn step(&mut self, label: &str, edit: impl FnOnce(&Path), want: Want) {
         self.n += 1;
         edit(&self.dir);
-        let out = build(&self.dir).unwrap_or_else(|e| {
+        let out = try_render(&self.dir).unwrap_or_else(|e| {
             panic!(
                 "step {} ({label}): expected a delta, the build errored: {e:#}",
                 self.n
             )
         });
         let d = diff(&self.prev, &out);
-        match want.added_static {
+        match want.added_hashed_css {
             Some(n) => {
                 assert_eq!(
                     d.added.len(),
@@ -139,7 +129,7 @@ impl Evo {
         let probe = self.dir.with_extension("probe");
         copy_tree(&self.dir, &probe);
         edit(&probe);
-        let e = build(&probe)
+        let e = try_render(&probe)
             .err()
             .unwrap_or_else(|| panic!("probe ({label}): expected an error, the build succeeded"));
         let e = format!("{e:#}");
@@ -149,25 +139,6 @@ impl Evo {
         );
         let _ = std::fs::remove_dir_all(&probe);
     }
-
-    // Kept for authoring: prints the delta a new step makes so its `Want`
-    // can be written from the output.
-    #[allow(dead_code)]
-    fn observe(&mut self, label: &str, edit: impl FnOnce(&Path)) {
-        self.n += 1;
-        edit(&self.dir);
-        match build(&self.dir) {
-            Ok(out) => {
-                let d = diff(&self.prev, &out);
-                eprintln!(
-                    "step {} ({label}):\n  + {:?}\n  - {:?}\n  ~ {:?}",
-                    self.n, d.added, d.removed, d.modified
-                );
-                self.prev = out;
-            }
-            Err(e) => eprintln!("step {} ({label}): ERROR {e:#}", self.n),
-        }
-    }
 }
 
 fn write(rel: &'static str, body: impl AsRef<[u8]>) -> impl FnOnce(&Path) {
@@ -175,6 +146,15 @@ fn write(rel: &'static str, body: impl AsRef<[u8]>) -> impl FnOnce(&Path) {
         let p = d.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, body).unwrap();
+    }
+}
+
+fn append(rel: &'static str, text: &'static str) -> impl FnOnce(&Path) {
+    move |d| {
+        let p = d.join(rel);
+        let mut s = std::fs::read_to_string(&p).unwrap_or_default();
+        s.push_str(text);
+        std::fs::write(p, s).unwrap();
     }
 }
 
@@ -254,7 +234,7 @@ fn assets_evolution() {
     ev.step(
         "addressing = hashed",
         write("grackle.toml", "[assets]\naddressing = \"hashed\"\n"),
-        nothing().adds_static(1).del(&["/css/main.css"]).edit(&[
+        nothing().adds_hashed_css(1).del(&["/css/main.css"]).edit(&[
             "/",
             "/blog/",
             "/blog/2026/01/01/hello/",
@@ -309,15 +289,6 @@ fn themes_evolution() {
         ),
         "no theme named",
     );
-}
-
-fn append(rel: &'static str, text: &'static str) -> impl FnOnce(&Path) {
-    move |d| {
-        let p = d.join(rel);
-        let mut s = std::fs::read_to_string(&p).unwrap_or_default();
-        s.push_str(text);
-        std::fs::write(p, s).unwrap();
-    }
 }
 
 #[test]

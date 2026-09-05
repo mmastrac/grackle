@@ -5,7 +5,7 @@ use comrak::{format_html, parse_document, Arena, Options};
 
 /// Returns the comrak options every render here uses. They approximate
 /// kramdown's defaults where comrak has a matching switch.
-pub fn options() -> Options<'static> {
+fn options() -> Options<'static> {
     let mut o = Options::default();
 
     // comrak writes heading ids only when this is Some. The empty prefix gives
@@ -40,7 +40,7 @@ const DEFAULT_LANG: &str = "text";
 /// a codefence renderer runs only for a block with a language in its info
 /// string, and the syntax highlighter adapter has no hook after comrak's own
 /// `</code></pre>`, so it cannot close the two wrapper divs.
-pub fn rouge_code_blocks<'a>(root: &'a AstNode<'a>) {
+fn rouge_code_blocks<'a>(root: &'a AstNode<'a>) {
     for node in root.descendants() {
         let repl = {
             let data = node.data.borrow();
@@ -80,19 +80,10 @@ fn to_html<'a>(node: &'a AstNode<'a>, opts: &Options) -> String {
     html
 }
 
-/// Renders markdown to one HTML string. Every url stays as written.
-pub fn render(src: &str) -> String {
-    let arena = Arena::new();
-    let opts = options();
-    let root = parse_document(&arena, src, &opts);
-    rouge_code_blocks(root);
-    to_html(root, &opts)
-}
-
 /// A rendered markdown document.
 ///
-/// Pages emit `whole`. Truncation and headings read `blocks`, so the two must
-/// agree, and `concat_equals_whole_over_corpus` checks that they do.
+/// Pages emit `whole`. Headings read `blocks`, so the two must agree, and
+/// `concat_equals_whole_over_corpus` checks that they do.
 pub struct Doc {
     /// The full render.
     pub whole: String,
@@ -101,11 +92,6 @@ pub struct Doc {
     /// Head fragments from the widgets the body used. The body pass fills this
     /// after rendering. Rendering leaves it empty.
     pub heads: Vec<String>,
-}
-
-/// Renders with a resolver that keeps every url as written.
-pub fn render_doc(src: &str) -> Doc {
-    render_doc_with(src, &|_, _| Ok(None)).expect("no-op resolver cannot fail")
 }
 
 /// Renders markdown with every url passed through `resolve`.
@@ -173,24 +159,6 @@ pub fn render_source(
     }
 }
 
-impl Doc {
-    /// Returns the leading blocks that fit both budgets, and whether any block
-    /// was cut.
-    ///
-    /// The cut is at a block boundary. The character budget counts text
-    /// outside tags, and the first block always stays.
-    pub fn truncate(&self, max_blocks: Option<usize>, max_chars: Option<usize>) -> (String, bool) {
-        let mut c = grackle_db::Content::new(self.blocks.clone());
-        if let Some(n) = max_blocks {
-            c = c.truncate_blocks(n).unwrap_or(c);
-        }
-        if let Some(n) = max_chars {
-            c = c.truncate_chars(n).unwrap_or(c);
-        }
-        (c.html_string(), c.truncated)
-    }
-}
-
 pub use grackle_model::Heading;
 
 impl Doc {
@@ -206,6 +174,18 @@ impl Doc {
             })
             .collect()
     }
+}
+
+/// Renders with a resolver that keeps every url as written.
+#[cfg(test)]
+fn render_doc(src: &str) -> Doc {
+    render_doc_with(src, &|_, _| Ok(None)).expect("no-op resolver cannot fail")
+}
+
+/// Renders markdown to one HTML string. Every url stays as written.
+#[cfg(test)]
+fn render(src: &str) -> String {
+    render_doc(src).whole
 }
 
 #[cfg(test)]
@@ -285,50 +265,7 @@ mod tests {
 mod block_tests {
     use super::*;
 
-    #[test]
-    fn truncate_by_block_budget() {
-        let d = render_doc("one\n\ntwo\n\nthree");
-        let (html, truncated) = d.truncate(Some(2), None);
-        assert!(html.contains("two") && !html.contains("three"), "{html}");
-        assert!(truncated);
-    }
-
-    #[test]
-    fn truncate_by_char_budget_at_block_granularity() {
-        let d = render_doc("aaaa aaaa\n\nbbbb bbbb\n\ncccc");
-        // 9 visible chars per paragraph: a 12-char budget keeps one block.
-        let (html, truncated) = d.truncate(None, Some(12));
-        assert!(html.contains("aaaa") && !html.contains("bbbb"), "{html}");
-        assert!(truncated);
-    }
-
-    #[test]
-    fn char_budget_counts_text_not_markup() {
-        let d = render_doc("    code\n\nnext");
-        let (html, _) = d.truncate(None, Some(30));
-        assert!(
-            html.contains("next"),
-            "markup counted against budget: {html}"
-        );
-    }
-
-    #[test]
-    fn first_block_survives_any_char_budget() {
-        let d = render_doc("a paragraph longer than the tiny budget");
-        let (html, truncated) = d.truncate(None, Some(1));
-        assert_eq!(html, d.whole);
-        assert!(!truncated);
-    }
-
-    #[test]
-    fn no_budgets_means_no_truncation() {
-        let d = render_doc("one\n\ntwo");
-        let (html, truncated) = d.truncate(None, None);
-        assert_eq!(html, d.whole);
-        assert!(!truncated);
-    }
-
-    /// Pages emit `whole` and truncation reads `blocks`, so the two must agree.
+    /// Pages emit `whole` and headings read `blocks`, so the two must agree.
     #[test]
     fn concat_equals_whole_over_corpus() {
         let root = crate::workspace_root().join("examples/field-notes");

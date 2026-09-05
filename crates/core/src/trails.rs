@@ -45,6 +45,14 @@ pub fn trail_root(cfg: &Config, db: &SiteDb, member: &str) -> Vec<(String, Optio
     )]
 }
 
+fn base_trail(cfg: &Config, db: &SiteDb, member: &str, url: &str) -> Vec<(String, Option<String>)> {
+    let mut trail = trail_root(cfg, db, member);
+    for (url, label) in ancestors(cfg, db, url) {
+        trail.push((label, Some(url)));
+    }
+    trail
+}
+
 /// Returns the title and trail for a view route.
 ///
 /// The title is the view's `title`, else the route's group key, else the
@@ -98,10 +106,7 @@ pub fn listing_title_and_trail(
             None => r.key.clone(),
         },
     };
-    let mut trail = trail_root(cfg, db, loc);
-    for (url, label) in ancestors(cfg, db, &r.url) {
-        trail.push((label, Some(url)));
-    }
+    let mut trail = base_trail(cfg, db, loc, &r.url);
     // `ancestors` skips group routes. This loop adds them.
     for anc in cfg.grouped_chain(view).iter().filter(|n| *n != view) {
         let av = &cfg.views[anc.as_str()];
@@ -122,17 +127,12 @@ pub fn listing_title_and_trail(
 pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<String>)> {
     let loc_owned = cfg.pairing_member(p);
     let loc = loc_owned.as_str();
-    let mut t = trail_root(cfg, db, loc);
-    for (url, label) in ancestors(cfg, db, &p.url) {
-        t.push((label, Some(url)));
-    }
+    let mut t = base_trail(cfg, db, loc, &p.url);
     let trail_view = cfg.collections.values().find_map(|c| c.trail.as_deref());
     let mut chained = false;
     if let Some(trail_view) = trail_view {
         for name in cfg.grouped_chain(trail_view) {
-            let Some(v) = cfg.views.get(&name) else {
-                continue;
-            };
+            let v = &cfg.views[name.as_str()];
             let specs = cfg.group_specs(&name);
             let combos = crate::views::key_combos(p, &specs);
             // A list field such as tags yields one combo per value. The first
@@ -190,35 +190,31 @@ pub fn ancestors(cfg: &Config, db: &SiteDb, url: &str) -> Vec<(String, String)> 
                 continue;
             }
         }
-        if let Some(p) = db
-            .by_url
-            .get(parent.as_str())
-            .and_then(|k| db.rows.get(k))
-            .filter(|p| p.rendered)
-        {
-            if let Some(t) = &p.title {
-                out.push((parent, t.clone()));
-            }
-        } else if let Some(r) = db.routes.iter().find(|r| {
-            // Group routes come from the trail view or the grouped chain
-            // instead. Page 1 carries "page 1" in `key`, so `key` cannot
-            // stand in for `params` here.
-            r.view.is_some()
-                && r.url == parent
-                && r.params.is_empty()
-                && r.page.is_none_or(|n| n == 1)
-        }) {
-            if let Some(v) = r.view.as_deref().and_then(|n| cfg.views.get(n)) {
-                if let Some(t) = crumb_tmpl(v) {
-                    let loc_owned = cfg.pairing_member(r);
-                    let empty = |_: &str| None;
-                    if let Ok(label) = cfg.render_localized(t, &loc_owned, &empty) {
-                        out.push((parent, label));
-                    }
-                }
-            }
+        if let Some(label) = crumb_label(cfg, db, &parent) {
+            out.push((parent, label));
         }
     }
     out.reverse();
     out
+}
+
+fn crumb_label(cfg: &Config, db: &SiteDb, parent: &str) -> Option<String> {
+    if let Some(p) = db
+        .by_url
+        .get(parent)
+        .and_then(|k| db.rows.get(k))
+        .filter(|p| p.rendered)
+    {
+        return p.title.clone();
+    }
+    // Group routes come from the trail view or the grouped chain instead.
+    // Page 1 carries "page 1" in `key`, so `key` cannot stand in for
+    // `params` here.
+    let r = db.routes.iter().find(|r| {
+        r.view.is_some() && r.url == parent && r.params.is_empty() && r.page.is_none_or(|n| n == 1)
+    })?;
+    let v = r.view.as_deref().and_then(|n| cfg.views.get(n))?;
+    let t = crumb_tmpl(v)?;
+    let loc_owned = cfg.pairing_member(r);
+    cfg.render_localized(t, &loc_owned, &|_: &str| None).ok()
 }

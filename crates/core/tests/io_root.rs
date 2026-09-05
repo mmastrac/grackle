@@ -6,45 +6,33 @@
 use std::path::{Path, PathBuf};
 
 mod support;
+use support::{build_err, render, text};
 
 fn site(who: &str, root_html: &str) -> PathBuf {
     site_with(who, root_html, &[])
 }
 
 fn site_with(who: &str, root_html: &str, extra: &[(&str, &str)]) -> PathBuf {
-    let mut files = vec![
+    let files: Vec<(&str, &str)> = [
         (
-            "grackle.toml".to_string(),
+            "grackle.toml",
             "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\
-             theme = \"mine\"\n"
-                .to_string(),
+             theme = \"mine\"\n",
         ),
         (
-            "_posts/2020-01-01-hello.md".to_string(),
-            "---\ntitle: Hello\n---\n\nProse.\n".to_string(),
+            "_posts/2020-01-01-hello.md",
+            "---\ntitle: Hello\n---\n\nProse.\n",
         ),
-        ("themes/mine/root.html".to_string(), root_html.to_string()),
+        ("themes/mine/root.html", root_html),
         // `copyright` has no default fill, and an unfilled slot drops its
         // element. The fill keeps the `<footer>` the assertions look for.
-        (
-            ".slots/copyright.md".to_string(),
-            "Copyright the tree.\n".to_string(),
-        ),
-    ];
-    files.extend(
-        extra
-            .iter()
-            .map(|(rel, body)| (rel.to_string(), body.to_string())),
-    );
-    let refs: Vec<(&str, &str)> = files
-        .iter()
-        .map(|(r, b)| (r.as_str(), b.as_str()))
-        .collect();
-    support::site("io-root", who, &refs)
-}
-
-fn render(dir: &Path) -> grackle_core::build::SiteOutput {
-    render_stats(dir).0
+        (".slots/copyright.md", "Copyright the tree.\n"),
+    ]
+    .iter()
+    .chain(extra)
+    .copied()
+    .collect();
+    support::site("io-root", who, &files)
 }
 
 fn render_stats(dir: &Path) -> (grackle_core::build::SiteOutput, grackle_core::build::Stats) {
@@ -54,26 +42,6 @@ fn render_stats(dir: &Path) -> (grackle_core::build::SiteOutput, grackle_core::b
     let out = grackle_core::build::render_site(&cfg, &mut db).expect("the site renders");
     let _ = std::fs::remove_dir_all(dir.join("_cache"));
     out
-}
-
-fn fails(dir: &Path) -> String {
-    let cfg =
-        grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
-    let mut db = grackle_source::load(&cfg).expect("the site loads");
-    let e = grackle_core::build::render_site(&cfg, &mut db)
-        .map(|_| ())
-        .expect_err("this root must not load");
-    let _ = std::fs::remove_dir_all(dir.join("_cache"));
-    format!("{e:#}")
-}
-
-fn page(out: &grackle_core::build::SiteOutput, route: &str) -> String {
-    String::from_utf8(
-        out.get(route)
-            .unwrap_or_else(|| panic!("no route at {route} (routes: {:?})", out.keys()))
-            .clone(),
-    )
-    .expect("the page is utf-8")
 }
 
 const CHROME: &str = "<header><a data-slot=\"site_title\" href=\"/\"></a>\
@@ -87,11 +55,11 @@ fn the_body_wrapper_is_optional_and_inert() {
     let wrapped = render(&site("wrapped", &format!("<body>{CHROME}</body>")));
     let url = "/blog/2020/01/01/hello/";
     assert_eq!(
-        page(&bare, url),
-        page(&wrapped, url),
+        text(&bare, url),
+        text(&wrapped, url),
         "a bare fragment is the body"
     );
-    let html = page(&bare, url);
+    let html = text(&bare, url);
     assert!(
         html.contains("<footer><p data-slot=\"copyright\">Copyright the tree.</p></footer>"),
         "{html}"
@@ -104,7 +72,7 @@ fn the_body_wrapper_is_optional_and_inert() {
 
 #[test]
 fn a_theme_head_may_hold_style_and_nothing_else() {
-    let e = fails(&site(
+    let e = build_err(&site(
         "fence",
         &format!(
             "<head>\n\t<meta name=\"theme-color\" content=\"#123456\">\n</head>\n\
@@ -116,17 +84,16 @@ fn a_theme_head_may_hold_style_and_nothing_else() {
     assert!(e.contains("<style> and nothing else"), "{e}");
     assert!(e.contains("The engine computes the head"), "{e}");
 
-    for tag in [
-        "<title>x</title>",
-        "<link rel=\"stylesheet\" href=\"/x.css\">",
-        "<script></script>",
+    for (tag, name) in [
+        ("<title>x</title>", "<title>"),
+        ("<link rel=\"stylesheet\" href=\"/x.css\">", "<link>"),
+        ("<script></script>", "<script>"),
     ] {
-        let name = tag.split_once([' ', '>']).map(|(n, _)| n).unwrap_or(tag);
-        let e = fails(&site(
+        let e = build_err(&site(
             "fence-each",
             &format!("<head>{tag}</head><body>{CHROME}</body>"),
         ));
-        assert!(e.contains(&format!("{name}>")), "{tag}: {e}");
+        assert!(e.contains(name), "{tag}: {e}");
     }
 }
 
@@ -139,7 +106,7 @@ fn a_head_style_lands_in_the_css_and_not_in_the_head() {
              <body>{CHROME}</body>"
         ),
     ));
-    let html = page(&out, "/blog/2020/01/01/hello/");
+    let html = text(&out, "/blog/2020/01/01/hello/");
     assert!(!html.contains("rebeccapurple"), "{html}");
     assert!(
         !html.contains("<style"),
@@ -152,7 +119,7 @@ fn a_head_style_lands_in_the_css_and_not_in_the_head() {
     );
     assert!(html.contains("/css/mine.css"), "{html}");
 
-    let css = page(&out, "/css/mine.css");
+    let css = text(&out, "/css/mine.css");
     let at = css.find("rebeccapurple").unwrap_or_else(|| panic!("{css}"));
     let theme_layer = css
         .find("@layer theme.mine {")
@@ -173,7 +140,7 @@ fn a_root_head_style_outranks_the_themes_own_sheet() {
         &format!("<head><style>main {{ color: teal; }}</style></head><body>{CHROME}</body>"),
         &[("themes/mine/theme.scss", "main { color: peru; }\n")],
     ));
-    let css = page(&out, "/css/mine.css");
+    let css = text(&out, "/css/mine.css");
     let scss = css
         .find("peru")
         .unwrap_or_else(|| panic!("theme.scss reaches the sheet: {css}"));
@@ -200,7 +167,7 @@ fn a_head_style_is_scss_and_a_broken_one_refuses_to_publish() {
         ),
         &[("themes/mine/_tokens.scss", ":root { --edge: peru; }\n")],
     ));
-    let css = page(&out, "/css/mine.css");
+    let css = text(&out, "/css/mine.css");
     assert!(css.contains("main a"), "nesting compiled: {css}");
     assert!(css.contains("--edge: peru"), "the partial resolved: {css}");
 
@@ -215,7 +182,7 @@ fn a_head_style_is_scss_and_a_broken_one_refuses_to_publish() {
         stats.css_errors
     );
     assert!(
-        !page(&out, "/css/mine.css").contains("@layer theme {"),
+        !text(&out, "/css/mine.css").contains("@layer theme {"),
         "nothing half-compiled reached the layer"
     );
 }
@@ -235,7 +202,7 @@ fn the_orphaned_tokens_warning_asks_the_whole_theme() {
         stats.css_warnings
     );
     assert!(
-        page(&out, "/css/mine.css").contains("--edge: peru"),
+        text(&out, "/css/mine.css").contains("--edge: peru"),
         "and they reach it"
     );
 
@@ -255,7 +222,7 @@ fn the_orphaned_tokens_warning_asks_the_whole_theme() {
         stats.css_warnings
     );
     assert!(
-        page(&out, "/css/mine.css").contains("--edge: peru"),
+        text(&out, "/css/mine.css").contains("--edge: peru"),
         "and they reach the sheet through it"
     );
 
@@ -272,7 +239,7 @@ fn the_orphaned_tokens_warning_asks_the_whole_theme() {
         stats.css_warnings
     );
     assert!(
-        !page(&out, "/css/mine.css").contains("--edge"),
+        !text(&out, "/css/mine.css").contains("--edge"),
         "the palette reaches no sheet"
     );
 }
@@ -283,9 +250,9 @@ fn a_head_only_root_inherits_the_base_chrome() {
         "head-only",
         "<head><style>a { color: red; }</style></head>",
     ));
-    let html = page(&out, "/blog/2020/01/01/hello/");
+    let html = text(&out, "/blog/2020/01/01/hello/");
     assert!(
-        page(&out, "/css/mine.css").contains("color: red"),
+        text(&out, "/css/mine.css").contains("color: red"),
         "the style lands in the sheet"
     );
     assert!(!html.contains("color: red"), "and not in the page: {html}");
@@ -301,7 +268,7 @@ fn a_head_only_root_inherits_the_base_chrome() {
 
 #[test]
 fn nothing_may_sit_beside_a_roots_head_and_body() {
-    let e = fails(&site(
+    let e = build_err(&site(
         "sibling",
         &format!("<body>{CHROME}</body>\n<footer>orphan</footer>\n"),
     ));
@@ -311,7 +278,7 @@ fn nothing_may_sit_beside_a_roots_head_and_body() {
     );
     assert!(e.contains("Move it inside <body>"), "{e}");
 
-    let e = fails(&site(
+    let e = build_err(&site(
         "sibling-style",
         &format!("<head></head>\n<style>a {{ color: red; }}</style>\n<body>{CHROME}</body>"),
     ));
@@ -332,7 +299,7 @@ fn an_html_wrapper_is_refused_and_says_what_to_unwrap() {
          \t<meta name=\"description\" content=\"themed\">\n</head>\n\
          <body>{CHROME}</body>\n</html>\n"
     );
-    let e = fails(&site("wrapper", &skeleton));
+    let e = build_err(&site("wrapper", &skeleton));
     assert!(e.contains("root.html:1"), "it names the file and line: {e}");
     assert!(e.contains("<html> at the top of a theme root"), "{e}");
     assert!(e.contains("the engine writes the document skeleton"), "{e}");
@@ -352,7 +319,7 @@ fn a_doctype_in_a_theme_root_is_the_wrapper_mistake_too() {
             format!("<!doctype html>\n<head></head>\n<body>{CHROME}</body>\n"),
         ),
     ] {
-        let e = fails(&site(who, &root));
+        let e = build_err(&site(who, &root));
         assert!(e.contains("root.html:1"), "{who}: {e}");
         assert!(
             e.contains("a doctype at the top of a theme root"),
@@ -369,7 +336,7 @@ fn a_doctype_in_a_theme_root_is_the_wrapper_mistake_too() {
 /// and comments, so the words vanished with no error.
 #[test]
 fn authored_text_beside_a_roots_head_and_body_is_an_error() {
-    let e = fails(&site(
+    let e = build_err(&site(
         "stray-text",
         &format!(
             "<head><style>a {{ color: red; }}</style></head>\n\
@@ -401,7 +368,7 @@ fn a_fragment_root_may_still_hold_comments_and_styles() {
              <style>footer {{ color: teal; }}</style>\n"
         ),
     ));
-    let html = page(&out, "/blog/2020/01/01/hello/");
+    let html = text(&out, "/blog/2020/01/01/hello/");
     assert!(html.contains("<!-- the theme's own note -->"), "{html}");
     assert!(
         html.contains("<style>footer { color: teal; }</style>"),
@@ -426,7 +393,7 @@ fn a_stale_shell_html_names_root_html() {
         dir.join("themes/mine/shell.html"),
     )
     .unwrap();
-    let e = fails(&dir);
+    let e = build_err(&dir);
     assert!(e.contains("`shell.html` is `root.html` now"), "{e}");
     assert!(e.contains("themes/mine"), "it names the theme: {e}");
     assert!(

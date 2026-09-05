@@ -168,7 +168,7 @@ pub fn render(name: &str, code: &str) -> String {
             }
         }
         let c = b[i] as char;
-        if c.is_ascii() && l.strings.contains(&c) {
+        if l.strings.contains(&c) {
             let end = string_end(b, i, b[i]);
             span(&mut out, "s", &code[i..end]);
             i = end;
@@ -188,7 +188,7 @@ pub fn render(name: &str, code: &str) -> String {
             i = j;
             continue;
         }
-        let n = utf8_len(b[i]);
+        let n = rest.chars().next().expect("rest is non-empty").len_utf8();
         escape_into(&mut out, &code[i..i + n]);
         i += n;
     }
@@ -208,17 +208,6 @@ fn string_end(b: &[u8], start: usize, q: u8) -> usize {
         }
     }
     b.len()
-}
-
-// Every token end in `render` is a char boundary, so `lead` is a lead byte
-// and the `_` arm only sees 0xf0 and above.
-fn utf8_len(lead: u8) -> usize {
-    match lead {
-        0x00..=0x7f => 1,
-        0xc0..=0xdf => 2,
-        0xe0..=0xef => 3,
-        _ => 4,
-    }
 }
 
 fn span(out: &mut String, class: &str, text: &str) {

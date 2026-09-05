@@ -10,7 +10,7 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-use super::binder::{self, Fragments};
+use super::binder::{self, Fragments, Source};
 use super::parts::{Part, PartMap, PartType, Schemas};
 use crate::base;
 use crate::slots::SlotFills;
@@ -41,9 +41,6 @@ pub struct Manifest {
     extends: Option<String>,
     subthemes: std::collections::BTreeMap<String, Option<Scheme>>,
 }
-
-/// (fragment name, source text, file path for errors).
-type Sources = Vec<(String, String, String)>;
 
 /// One directory of a theme's chain.
 pub struct ChainMember {
@@ -444,29 +441,6 @@ impl Theme {
         )
     }
 
-    /// Loads one directory as a single-member chain. Its `extends` is read
-    /// and ignored.
-    pub fn load(
-        theme_dir: &Path,
-        site_root: &Path,
-        fields: &[(String, grackle_source::schema::FieldType)],
-        not: &NotContent,
-    ) -> Result<Theme> {
-        let what = theme_dir.display().to_string();
-        let manifest = match std::fs::read_to_string(theme_dir.join("theme.toml")) {
-            Ok(src) => {
-                let dir_name = theme_dir.file_name().and_then(|n| n.to_str());
-                Manifest::parse(&src, &what, dir_name)?
-            }
-            Err(_) => Manifest::default(),
-        };
-        let name = theme_dir
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_default();
-        Theme::load_chain(&[(&name, theme_dir, &manifest)], site_root, fields, not)
-    }
-
     /// Loads a resolved chain, root ancestor first. A `root.html` shaped as
     /// `<head>` and `<body>` is split: the head's styles go to
     /// `ChainMember::style` and the body becomes the `root` fragment.
@@ -476,7 +450,7 @@ impl Theme {
         fields: &[(String, grackle_source::schema::FieldType)],
         not: &NotContent,
     ) -> Result<Theme> {
-        let mut prepped: Vec<(ChainMember, Sources)> = Vec::new();
+        let mut prepped: Vec<(ChainMember, Vec<Source>)> = Vec::new();
         for (name, dir, _) in members {
             if dir.join("shell.html").exists() && !dir.join("root.html").exists() {
                 anyhow::bail!(
@@ -490,24 +464,24 @@ impl Theme {
                 .with_context(|| format!("loading theme {}", dir.display()))?;
             let mut style = String::new();
             let mut root_slots = Vec::new();
-            if let Some(i) = own.iter().position(|(n, _, _)| n == "root") {
-                let split = binder::split_root(&own[i].1, &own[i].2)?;
+            if let Some(i) = own.iter().position(|s| s.name == "root") {
+                let split = binder::split_root(&own[i].text, &own[i].file)?;
                 if let Some(s) = split.style {
                     style = s.trim().to_string();
                 }
                 match split.body {
-                    Some(body) => own[i].1 = body,
+                    Some(body) => own[i].text = body,
                     None => {
                         own.remove(i);
                     }
                 }
             }
-            if let Some(i) = own.iter().position(|(n, _, _)| n == "root") {
+            if let Some(i) = own.iter().position(|s| s.name == "root") {
                 let solo = Fragments::parse(vec![own[i].clone()])
                     .with_context(|| format!("parsing theme {}", dir.display()))?;
                 root_slots = solo.slot_tags("root").into_iter().map(|(s, _)| s).collect();
             }
-            let fragment_names = own.iter().map(|(n, _, _)| n.clone()).collect();
+            let fragment_names = own.iter().map(|s| s.name.clone()).collect();
             prepped.push((
                 ChainMember {
                     name: name.to_string(),
@@ -537,7 +511,7 @@ impl Theme {
     }
 
     fn assemble(
-        mut members: Vec<(ChainMember, Sources)>,
+        mut members: Vec<(ChainMember, Vec<Source>)>,
         site_root: &Path,
         fields: &[(String, grackle_source::schema::FieldType)],
         what: &str,
@@ -561,12 +535,16 @@ impl Theme {
         // against that schema and `set_face` can select it.
         let fills = SlotFills::load(site_root, not)?;
         let mut chrome_overrides = std::collections::BTreeMap::new();
-        for (i, (owner, file, src)) in fills.chrome_sources().into_iter().enumerate() {
+        for (i, fill) in fills.chrome_sources().enumerate() {
             let name = format!("chrome--{i}");
             fragments
-                .overlay(vec![(name.clone(), src, file.display().to_string())])
-                .with_context(|| format!("parsing {}", file.display()))?;
-            chrome_overrides.insert(owner, name);
+                .overlay(vec![Source {
+                    name: name.clone(),
+                    text: fill.raw.clone(),
+                    file: fill.file.display().to_string(),
+                }])
+                .with_context(|| format!("parsing {}", fill.file.display()))?;
+            chrome_overrides.insert(fill.owner.clone(), name);
         }
         let mut schemas = Schemas::derive(&fragments, fields);
         for (m, _) in &members {
@@ -645,7 +623,7 @@ impl Theme {
     }
 
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    /// Renders one full page. `main` is the rendered body html. `source_dir`
+    /// Renders one full page. `content` is the rendered body html. `source_dir`
     /// selects the nearest `.slots/` fills and chrome override, searching up
     /// to the site root. `subtheme` is the space-joined token string from
     /// `split_spec`. `resolve_link` gets the fill's owner directory as the
@@ -654,7 +632,7 @@ impl Theme {
         &self,
         head_html: String,
         site_title: &str,
-        main: String,
+        content: String,
         source_dir: &Path,
         lang: &str,
         html_attrs: &[(String, String)],
@@ -741,14 +719,14 @@ impl Theme {
             if let Some(fill) = self.fills.resolve(&self.root, source_dir, name, lang) {
                 let rendered = fill.render(&|form, href| resolve_link(form, &fill.owner, href))?;
                 let html = if *phrasing {
-                    SlotFills::inline_or_err(&rendered)?.to_string()
+                    rendered.inline_or_err()?.to_string()
                 } else {
                     rendered.blocks
                 };
                 m.set(name, Part::Html(html));
             }
         }
-        m.set("content", Part::Html(main));
+        m.set("content", Part::Html(content));
         let mut body = self.fragments.render_body(&m);
         if scheme_on {
             body = format!("{SCHEME_BOOT}\n{body}");
@@ -1020,11 +998,11 @@ mod tests {
     }
 
     fn slots_of(src: &str) -> std::collections::HashSet<String> {
-        let f = crate::assemble::Fragments::parse(vec![(
-            "root".into(),
-            src.to_string(),
-            "root.html".into(),
-        )])
+        let f = crate::assemble::Fragments::parse(vec![super::Source {
+            name: "root".into(),
+            text: src.to_string(),
+            file: "root.html".into(),
+        }])
         .expect("root parses");
         f.slot_tags("root").into_iter().map(|(s, _)| s).collect()
     }
@@ -1108,36 +1086,11 @@ mod tests {
     fn chrome_parts_fill_from_facts_and_stand_down() {
         let root = crate::workspace_root();
         let thm = Theme::null(&root, &[], &no_tree_fills()).expect("base loads");
-        let no_link = |_: crate::links::Cite, _: &Path, _: &str| Ok(None);
         let page = |subtheme: Option<&str>, chrome: &super::ChromeInput| {
-            thm.page(
-                String::new(),
-                "T",
-                "<p>hi</p>".into(),
-                &root,
-                "en",
-                &[],
-                &[],
-                &no_link,
-                subtheme,
-                None,
-                &[],
-                Vec::new(),
-                chrome,
-            )
-            .expect("page renders")
+            render_chrome_page(&thm, &root, subtheme, chrome)
         };
 
-        let full = super::ChromeInput {
-            search: Some(("Search".into(), "/search.js".into())),
-            feed: Some(("Feed".into(), "/atom.xml".into())),
-            scheme: super::SchemeLabels {
-                auto: "Colors: auto".into(),
-                light: "Colors: light".into(),
-                dark: "Colors: dark".into(),
-            },
-            skip: "Skip to content".into(),
-        };
+        let full = full_chrome();
         let html = page(None, &full);
         assert!(html.contains("data-search-js=\"/search.js\""), "{html}");
         assert!(html.contains("href=\"/atom.xml\""), "{html}");
@@ -1178,7 +1131,7 @@ mod tests {
         let themes = Themes::load_all(&dir.join("themes"), &dir, &[], None, &NotContent::none())
             .expect("loads");
         let thm = themes.get(Some("split")).unwrap();
-        let html = render_chrome_page(thm, &dir, &dir, None, &full_chrome());
+        let html = render_chrome_page(thm, &dir, None, &full_chrome());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             html.matches("data-search-js").count(),
@@ -1210,7 +1163,7 @@ mod tests {
         .unwrap();
         let thm =
             Theme::null(&dir, &[], &NotContent::none()).expect("base loads with the override");
-        let html = render_chrome_page(&thm, &dir, &dir, None, &full_chrome());
+        let html = render_chrome_page(&thm, &dir, None, &full_chrome());
         let _ = std::fs::remove_dir_all(&dir);
         assert!(html.contains("Elsewhere"), "author chrome renders:\n{html}");
         assert!(
@@ -1238,7 +1191,7 @@ mod tests {
         .unwrap();
         let thm = Theme::null(&dir, &[], &NotContent::none()).expect("base loads");
 
-        let at_root = render_chrome_page(&thm, &dir, &dir, None, &full_chrome());
+        let at_root = render_chrome_page(&thm, &dir, None, &full_chrome());
         assert!(
             at_root.contains("ROOTMARK") && !at_root.contains("DOCSMARK"),
             "{at_root}"
@@ -1246,7 +1199,7 @@ mod tests {
         assert!(at_root.contains("data-search-js"), "{at_root}");
 
         let deep = dir.join("docs/deep");
-        let under_docs = render_chrome_page(&thm, &dir, &deep, None, &full_chrome());
+        let under_docs = render_chrome_page(&thm, &deep, None, &full_chrome());
         assert!(
             under_docs.contains("DOCSMARK") && !under_docs.contains("ROOTMARK"),
             "{under_docs}"
@@ -1266,13 +1219,7 @@ mod tests {
         std::fs::write(dir.join(".slots/chrome.html"), "<b>ELSEMARK</b>").unwrap();
         let thm = Theme::null(&dir, &[], &NotContent::none()).expect("base loads");
         // A forced scheme and no facts leave the cluster empty.
-        let html = render_chrome_page(
-            &thm,
-            &dir,
-            &dir,
-            Some("dark"),
-            &super::ChromeInput::default(),
-        );
+        let html = render_chrome_page(&thm, &dir, Some("dark"), &super::ChromeInput::default());
         let _ = std::fs::remove_dir_all(&dir);
         assert!(html.contains("ELSEMARK"), "{html}");
     }
@@ -1292,7 +1239,6 @@ mod tests {
 
     fn render_chrome_page(
         thm: &Theme,
-        _root: &Path,
         source_dir: &Path,
         subtheme: Option<&str>,
         chrome: &super::ChromeInput,

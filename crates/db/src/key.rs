@@ -25,11 +25,6 @@ impl Key {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    /// True when the text is empty.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
 }
 
 // Prints the quoted string alone. The derive would print `Key("...")` in

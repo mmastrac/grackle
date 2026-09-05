@@ -6,9 +6,10 @@
 
 use grackle_core::model::graph::{Demand, Graph, Node};
 use grackle_core::model::{Key, Rendition, SiteDb};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 mod support;
+use support::render_profile as built;
 
 /// `salt` keeps the fixture images from sharing bytes. Two images with one
 /// byte string and one ask share one rendition route.
@@ -107,14 +108,6 @@ fn site(who: &str) -> PathBuf {
     support::site("io-renditions", who, files)
 }
 
-fn built(dir: &Path, profile: Option<&str>) -> (grackle_core::build::SiteOutput, SiteDb) {
-    let cfg = grackle_core::config::Config::load_profile(&dir.join("grackle.toml"), profile)
-        .expect("the config loads");
-    let mut db = grackle_source::load(&cfg).expect("the site loads");
-    let (out, _) = grackle_core::build::render_site(&cfg, &mut db).expect("the site renders");
-    (out, db)
-}
-
 fn out(url: &str) -> Node {
     Node::Output(Key::new(url))
 }
@@ -185,20 +178,11 @@ fn two_pages_asking_different_widths_are_two_outputs_of_one_input() {
         .map(|(u, _, p)| (u, p))
         .collect();
     assert_eq!(of_wide.len(), 2, "two asks, two outputs: {of_wide:#?}");
-    assert_eq!(
-        of_wide.iter().map(|(_, p)| *p).collect::<Vec<_>>(),
-        {
-            let mut want = vec![Rendition::width(256), Rendition::width(512)];
-            want.sort_by_key(|p| {
-                of_wide
-                    .iter()
-                    .position(|(_, q)| q == p)
-                    .expect("both asks are present")
-            });
-            want
-        },
-        "the asks the citations wrote: {of_wide:#?}"
-    );
+    let mut asks: Vec<Rendition> = of_wide.iter().map(|(_, p)| *p).collect();
+    asks.sort();
+    let mut want = [Rendition::width(256), Rendition::width(512)];
+    want.sort();
+    assert_eq!(asks, want, "the asks the citations wrote: {of_wide:#?}");
 
     assert_ne!(of_wide[0].0, of_wide[1].0);
     assert_ne!(out_map.get(&of_wide[0].0), out_map.get(&of_wide[1].0));

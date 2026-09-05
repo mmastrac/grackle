@@ -11,13 +11,12 @@ use std::path::{Path, PathBuf};
 
 mod support;
 
+const HEAD: &str = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
+                    [profiles.drafts.force]\nnoindex = true\n";
+
 fn site(who: &str) -> PathBuf {
     let files = [
-        (
-            "grackle.toml",
-            "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
-             [profiles.drafts.force]\nnoindex = true\n",
-        ),
+        ("grackle.toml", HEAD),
         (
             "_posts/2020-01-01-hello.md",
             "---\ntitle: Hello\nnoindex: false\n---\n\nProse.\n",
@@ -26,17 +25,13 @@ fn site(who: &str) -> PathBuf {
     support::site("force", who, &files)
 }
 
-fn build(dir: &Path, profile: Option<&str>) -> (String, String) {
+fn two(dir: &Path, profile: Option<&str>, a: &str, b: &str) -> (String, String) {
     let (out, _) = support::render_profile(dir, profile);
-    let get = |url: &str| {
-        String::from_utf8(
-            out.get(url)
-                .unwrap_or_else(|| panic!("no route at {url} (routes: {:?})", out.keys()))
-                .clone(),
-        )
-        .expect("html is utf-8")
-    };
-    (get("/blog/2020/01/01/hello/"), get("/blog/"))
+    (support::text(&out, a), support::text(&out, b))
+}
+
+fn build(dir: &Path, profile: Option<&str>) -> (String, String) {
+    two(dir, profile, "/blog/2020/01/01/hello/", "/blog/")
 }
 
 // What the base config's `[html.head.meta] robots` expression emits for a row
@@ -74,16 +69,15 @@ fn without_the_profile_the_row_keeps_its_own_answer() {
 /// `row_probe` has a `from`, so its `where` selects rows. `pool_probe` has
 /// none, so `resolve_pool_folds` selects its members from `db.routes`.
 fn pools_site(who: &str) -> PathBuf {
+    let config = format!(
+        "{HEAD}\n\
+         [views.row_probe]\npath = \"/row-probe/\"\nfrom = \"posts\"\n\
+         where = \"!noindex\"\nlayout = \"card\"\ntitle = \"Row probe\"\n\n\
+         [views.pool_probe]\npath = \"/pool-probe.xml\"\n\
+         shell = \"sitemap\"\nwhere = '!noindex && (dir || ext == \"html\")'\n"
+    );
     let files = [
-        (
-            "grackle.toml",
-            "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
-             [profiles.drafts.force]\nnoindex = true\n\n\
-             [views.row_probe]\npath = \"/row-probe/\"\nfrom = \"posts\"\n\
-             where = \"!noindex\"\nlayout = \"card\"\ntitle = \"Row probe\"\n\n\
-             [views.pool_probe]\npath = \"/pool-probe.xml\"\n\
-             shell = \"sitemap\"\nwhere = '!noindex && (dir || ext == \"html\")'\n",
-        ),
+        ("grackle.toml", config.as_str()),
         (
             "_posts/2020-01-01-hello.md",
             "---\ntitle: Hello\n---\n\nProse.\n",
@@ -93,16 +87,7 @@ fn pools_site(who: &str) -> PathBuf {
 }
 
 fn build_pools(dir: &Path, profile: Option<&str>) -> (String, String) {
-    let (out, _) = support::render_profile(dir, profile);
-    let get = |url: &str| {
-        String::from_utf8(
-            out.get(url)
-                .unwrap_or_else(|| panic!("no route at {url} (routes: {:?})", out.keys()))
-                .clone(),
-        )
-        .expect("html is utf-8")
-    };
-    (get("/row-probe/"), get("/pool-probe.xml"))
+    two(dir, profile, "/row-probe/", "/pool-probe.xml")
 }
 
 /// The route assertion depends on load order: `force_route_fields` runs after

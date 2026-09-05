@@ -68,9 +68,11 @@ pub fn stem(word: &str) -> Option<String> {
 /// Splits text into stemmed terms. A straight apostrophe stays inside a
 /// token so `stem` can strip a possessive.
 pub fn tokenize(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter_map(stem)
-        .collect()
+    text.split(is_separator).filter_map(stem).collect()
+}
+
+fn is_separator(c: char) -> bool {
+    !c.is_alphanumeric() && c != '\''
 }
 
 /// Returns the text of an HTML fragment with each tag replaced by one space
@@ -117,9 +119,16 @@ pub fn strip_tags(html: &str) -> String {
 pub struct Index {
     /// `(url, store)` per doc, in the order given to `build_index`.
     pub docs: Vec<(String, BTreeMap<String, String>)>,
-    /// Stem to postings `(position in docs, score)`, highest score first and
-    /// at most `MAX_POSTINGS` long.
-    pub terms: BTreeMap<String, Vec<(u32, u16)>>,
+    /// Stem to postings, highest score first and at most `MAX_POSTINGS` long.
+    pub terms: BTreeMap<String, Vec<Posting>>,
+}
+
+/// One doc under a term.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub struct Posting {
+    /// Position in `Index::docs`.
+    pub doc: u32,
+    pub score: u16,
 }
 
 /// One document as the build side hands it to `build_index`.
@@ -149,7 +158,7 @@ const MAX_POSTINGS: usize = 40;
 /// `u16::MAX`. `idf` is `ln(docs / docs containing the term)`, floored at
 /// 0.05 so a term in every doc still ranks by `tf`.
 pub fn build_index(docs: &[SearchDoc]) -> (Index, IndexStats) {
-    let n = docs.len().max(1);
+    let n = docs.len();
     let tfs: Vec<HashMap<String, u32>> = docs
         .iter()
         .map(|d| {
@@ -170,20 +179,20 @@ pub fn build_index(docs: &[SearchDoc]) -> (Index, IndexStats) {
         }
     }
 
-    let mut terms: BTreeMap<String, Vec<(u32, u16)>> = BTreeMap::new();
+    let mut terms: BTreeMap<String, Vec<Posting>> = BTreeMap::new();
     for (i, tf) in tfs.iter().enumerate() {
         for (term, &count) in tf {
             let idf = (n as f32 / df[term.as_str()] as f32).ln().max(0.05);
             let score = ((count as f32 * idf) * 100.0).min(65535.0) as u16;
-            terms
-                .entry(term.clone())
-                .or_default()
-                .push((i as u32, score));
+            terms.entry(term.clone()).or_default().push(Posting {
+                doc: i as u32,
+                score,
+            });
         }
     }
     let mut postings = 0;
     for list in terms.values_mut() {
-        list.sort_by_key(|b| std::cmp::Reverse(b.1));
+        list.sort_by_key(|p| std::cmp::Reverse(p.score));
         list.truncate(MAX_POSTINGS);
         postings += list.len();
     }
@@ -229,7 +238,7 @@ impl Index {
     /// still matches as a prefix.
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
         let raw: Vec<&str> = query
-            .split(|c: char| !c.is_alphanumeric() && c != '\'')
+            .split(is_separator)
             .filter(|t| !t.is_empty())
             .collect();
         if raw.is_empty() {
@@ -237,6 +246,11 @@ impl Index {
         }
         // (tokens matched, summed score) per doc.
         let mut matched: HashMap<u32, (u32, u32)> = HashMap::new();
+        let mut hit = |doc: u32, score: u32| {
+            let e = matched.entry(doc).or_default();
+            e.0 += 1;
+            e.1 += score;
+        };
 
         let exact: Vec<String> = raw[..raw.len() - 1]
             .iter()
@@ -244,10 +258,8 @@ impl Index {
             .collect();
         for s in &exact {
             if let Some(postings) = self.terms.get(s) {
-                for &(doc, score) in postings {
-                    let e = matched.entry(doc).or_default();
-                    e.0 += 1;
-                    e.1 += score as u32;
+                for p in postings {
+                    hit(p.doc, p.score as u32);
                 }
             }
         }
@@ -262,15 +274,13 @@ impl Index {
             if !term.starts_with(&prefix) {
                 break;
             }
-            for &(doc, score) in postings {
-                let b = best.entry(doc).or_default();
-                *b = (*b).max(score as u32);
+            for p in postings {
+                let b = best.entry(p.doc).or_default();
+                *b = (*b).max(p.score as u32);
             }
         }
         for (doc, score) in best {
-            let e = matched.entry(doc).or_default();
-            e.0 += 1;
-            e.1 += score;
+            hit(doc, score);
         }
 
         let mut ranked: Vec<(u32, (u32, u32))> = matched.into_iter().collect();

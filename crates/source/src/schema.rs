@@ -81,24 +81,23 @@ pub(crate) fn cascade_type(name: &str) -> Option<FieldType> {
         .map(|(_, t)| t.clone())
 }
 
-/// The label errors use for this declaration (a file path or a config
-/// table name), the field types, and `default =` values keyed by field.
-type Declared = (
-    String,
-    BTreeMap<String, FieldType>,
-    BTreeMap<String, toml::Value>,
-);
+#[derive(Debug)]
+struct Declaration {
+    /// A file path or a config table name, for errors.
+    label: String,
+    fields: BTreeMap<String, FieldType>,
+    defaults: BTreeMap<String, toml::Value>,
+}
 
 #[derive(Debug)]
 pub struct Schemas {
     /// Keyed by directory relative to the site root. The root is `""`.
-    by_dir: BTreeMap<PathBuf, Declared>,
-    by_collection: BTreeMap<String, Declared>,
+    by_dir: BTreeMap<PathBuf, Declaration>,
+    by_collection: BTreeMap<String, Declaration>,
     site: BTreeMap<String, FieldType>,
     site_defaults: BTreeMap<String, toml::Value>,
     /// Built-in row field names. `Row::field` answers these before it reads
-    /// `fields`, so a declaration of one would go unread. No `Default`
-    /// derive: an empty set would let such declarations through.
+    /// `fields`, so a declaration of one would go unread.
     reserved: Schema,
 }
 
@@ -124,17 +123,40 @@ pub struct Fields {
     pub images: BTreeMap<String, String>,
 }
 
+impl Fields {
+    fn insert(&mut self, ty: &FieldType, name: &str, value: Value) {
+        if matches!(ty, FieldType::Image) {
+            if let Value::Str(s) = &value {
+                self.images.insert(name.to_string(), s.clone());
+            }
+        }
+        self.values.insert(name.to_string(), value);
+    }
+}
+
+impl Default for Schemas {
+    fn default() -> Self {
+        Schemas::new()
+    }
+}
+
 impl Schemas {
-    /// Creates an empty set. `reserved` holds the built-in row field names a
-    /// declaration may not shadow, normally `row_schema()`.
-    pub fn new(reserved: Schema) -> Schemas {
+    /// Creates an empty set.
+    pub fn new() -> Schemas {
         Schemas {
             by_dir: BTreeMap::new(),
             by_collection: BTreeMap::new(),
             site: BTreeMap::new(),
             site_defaults: BTreeMap::new(),
-            reserved,
+            reserved: grackle_model::row_schema(),
         }
+    }
+
+    fn dir_chain<'a, 'd>(
+        &'a self,
+        dir: &'d Path,
+    ) -> impl Iterator<Item = &'a Declaration> + use<'a, 'd> {
+        std::iter::successors(Some(dir), |d| d.parent()).filter_map(move |d| self.by_dir.get(d))
     }
 
     /// Adds one `.schema.toml`. `dir` is its directory relative to the site
@@ -149,8 +171,14 @@ impl Schemas {
         let whose = file.display().to_string();
         let (fields, defaults) = parse_fields(table, &whose, &self.reserved)?;
         self.check_positional_collision(dir, &whose, &fields)?;
-        self.by_dir
-            .insert(dir.to_path_buf(), (whose, fields, defaults));
+        self.by_dir.insert(
+            dir.to_path_buf(),
+            Declaration {
+                label: whose,
+                fields,
+                defaults,
+            },
+        );
         Ok(())
     }
 
@@ -161,11 +189,11 @@ impl Schemas {
         fields: &BTreeMap<String, FieldType>,
     ) -> Result<()> {
         for (name, ty) in fields {
-            for (other_dir, (other_whose, other_fields, _)) in &self.by_dir {
-                let Some(other) = other_fields.get(name) else {
+            for (other_dir, other) in &self.by_dir {
+                let Some(other_ty) = other.fields.get(name) else {
                     continue;
                 };
-                if other == ty || dir.starts_with(other_dir) || other_dir.starts_with(dir) {
+                if other_ty == ty || dir.starts_with(other_dir) || other_dir.starts_with(dir) {
                     continue;
                 }
                 bail!(
@@ -174,7 +202,7 @@ impl Schemas {
                      so nothing orders them. The site's filter vocabulary \
                      (`where`, `order_by`, `group_by`) has one entry per name: \
                      give them the same type, or rename one.",
-                    conflict(whose, ty.clone(), other_whose, other.clone())
+                    conflict(whose, ty.clone(), &other.label, other_ty.clone())
                 );
             }
         }
@@ -193,15 +221,15 @@ impl Schemas {
     /// disagreement with another collection is an error.
     pub fn add_collection(&mut self, name: &str, table: toml::Table, whose: &str) -> Result<()> {
         let (fields, defaults) = parse_fields(table, whose, &self.reserved)?;
-        for (other_name, (other_whose, other_fields, _)) in &self.by_collection {
+        for (other_name, other) in &self.by_collection {
             if other_name == name {
                 continue;
             }
             for (field, ty) in &fields {
-                let Some(other) = other_fields.get(field) else {
+                let Some(other_ty) = other.fields.get(field) else {
                     continue;
                 };
-                if other == ty {
+                if other_ty == ty {
                     continue;
                 }
                 bail!(
@@ -209,12 +237,18 @@ impl Schemas {
                      types. The site's filter vocabulary has one entry per name, \
                      and collections have no nearness to rank them by: give them \
                      the same type, or rename one.",
-                    conflict(whose, ty.clone(), other_whose, other.clone())
+                    conflict(whose, ty.clone(), &other.label, other_ty.clone())
                 );
             }
         }
-        self.by_collection
-            .insert(name.to_string(), (whose.to_string(), fields, defaults));
+        self.by_collection.insert(
+            name.to_string(),
+            Declaration {
+                label: whose.to_string(),
+                fields,
+                defaults,
+            },
+        );
         Ok(())
     }
 
@@ -224,23 +258,12 @@ impl Schemas {
     /// rejects every front matter field under it.
     pub fn resolve(&self, collection: &str, dir: &Path) -> BTreeMap<&str, FieldType> {
         let mut out: BTreeMap<&str, FieldType> = BTreeMap::new();
-        let mut cur = Some(dir);
-        while let Some(d) = cur {
-            if let Some((_, fields, _)) = self.by_dir.get(d) {
-                for (k, t) in fields {
-                    out.entry(k.as_str()).or_insert_with(|| t.clone());
-                }
-            }
-            if d.as_os_str().is_empty() {
-                break;
-            }
-            cur = d.parent();
-        }
-        for src in [
-            self.by_collection.get(collection).map(|(_, f, _)| f),
-            Some(&self.site),
-        ] {
-            let Some(fields) = src else { continue };
+        for fields in self
+            .dir_chain(dir)
+            .map(|d| &d.fields)
+            .chain(self.by_collection.get(collection).map(|d| &d.fields))
+            .chain(std::iter::once(&self.site))
+        {
             for (k, t) in fields {
                 out.entry(k.as_str()).or_insert_with(|| t.clone());
             }
@@ -254,18 +277,11 @@ impl Schemas {
     pub fn schema_defaults(&self, collection: &str, dir: &Path) -> BTreeMap<&str, &toml::Value> {
         let mut claimed: BTreeSet<&str> = BTreeSet::new();
         let mut out: BTreeMap<&str, &toml::Value> = BTreeMap::new();
-        let mut cur = Some(dir);
-        while let Some(d) = cur {
-            if let Some((_, fields, defs)) = self.by_dir.get(d) {
-                claim_defaults(fields, defs, &mut claimed, &mut out);
-            }
-            if d.as_os_str().is_empty() {
-                break;
-            }
-            cur = d.parent();
-        }
-        if let Some((_, fields, defs)) = self.by_collection.get(collection) {
-            claim_defaults(fields, defs, &mut claimed, &mut out);
+        for d in self
+            .dir_chain(dir)
+            .chain(self.by_collection.get(collection))
+        {
+            claim_defaults(&d.fields, &d.defaults, &mut claimed, &mut out);
         }
         claim_defaults(&self.site, &self.site_defaults, &mut claimed, &mut out);
         out
@@ -280,8 +296,8 @@ impl Schemas {
         for fields in self
             .by_dir
             .values()
-            .map(|(_, f, _)| f)
-            .chain(self.by_collection.values().map(|(_, f, _)| f))
+            .map(|d| &d.fields)
+            .chain(self.by_collection.values().map(|d| &d.fields))
             .chain(std::iter::once(&self.site))
         {
             for (k, t) in fields {
@@ -518,6 +534,7 @@ pub fn force(
     fields: &mut Fields,
     path: &Path,
 ) -> Result<()> {
+    let whose = format!("{}: the profile", path.display());
     for (name, v) in forced {
         let Some(ty) = schema.get(name.as_str()) else {
             bail!(
@@ -527,20 +544,16 @@ pub fn force(
                 knowns(schema)
             );
         };
-        let whose = format!("{}: the profile", path.display());
         write_typed(ty.clone(), name, v, fields, &whose)?;
     }
     Ok(())
 }
 
 pub(crate) fn knowns(schema: &BTreeMap<&str, FieldType>) -> String {
-    let mut known: Vec<&str> = schema.keys().copied().collect();
-    known.sort_unstable();
-    known.join(", ")
+    schema.keys().copied().collect::<Vec<_>>().join(", ")
 }
 
-/// Coerces one TOML value at `ty` into `fields`. An image value also lands
-/// in `fields.images`.
+/// Coerces one TOML value at `ty` into `fields`.
 pub(crate) fn write_typed(
     ty: FieldType,
     name: &str,
@@ -549,12 +562,7 @@ pub(crate) fn write_typed(
     whose: &str,
 ) -> Result<()> {
     let value = typed(&ty, name, v, whose)?;
-    if matches!(ty, FieldType::Image) {
-        if let Value::Str(s) = &value {
-            fields.images.insert(name.to_string(), s.clone());
-        }
-    }
-    fields.values.insert(name.to_string(), value);
+    fields.insert(&ty, name, value);
     Ok(())
 }
 
@@ -684,22 +692,17 @@ pub fn validate(
     let mut out = Fields::default();
     for (name, v) in extra {
         let Some(ty) = schema.get(name.as_str()) else {
-            let known: Vec<&str> = schema.keys().copied().collect();
             bail!(
                 "{}: front matter field {name:?} is not declared by any \
                  .schema.toml governing it\n  declared fields: {}",
                 path.display(),
-                known.join(", ")
+                knowns(schema)
             );
         };
         let whose = path.display().to_string();
         let value = match (ty, v) {
-            (FieldType::Str, Y::String(s)) => Value::Str(s.clone()),
+            (FieldType::Str | FieldType::Image, Y::String(s)) => Value::Str(s.clone()),
             (FieldType::Date, Y::String(s)) => Value::Str(date_str(s, name, &whose)?),
-            (FieldType::Image, Y::String(s)) => {
-                out.images.insert(name.clone(), s.clone());
-                Value::Str(s.clone())
-            }
             (FieldType::Int, Y::Number(n)) if n.as_i64().is_some() => {
                 Value::Int(n.as_i64().unwrap())
             }
@@ -731,7 +734,7 @@ pub fn validate(
                 ty.name()
             ),
         };
-        out.values.insert(name.clone(), value);
+        out.insert(ty, name, value);
     }
     Ok(out)
 }
@@ -745,20 +748,19 @@ pub(crate) fn cascade_front(
     fields: &mut Fields,
     path: &Path,
 ) -> Result<()> {
-    let worn: [(&str, Option<Value>); 3] = [
+    let typed_front: [(&str, Option<Value>); 3] = [
         ("theme", front.theme.clone().map(Value::Str)),
         ("shell", front.shell.clone().map(Value::Str)),
         ("slot", front.slot.clone().map(Value::Str)),
     ];
-    for (name, value) in worn {
+    for (name, value) in typed_front {
         let Some(value) = value else { continue };
         if !schema.contains_key(name) {
-            let known: Vec<&str> = schema.keys().copied().collect();
             bail!(
                 "{}: front matter field {name:?} is not declared by any \
                  schema governing it\n  declared fields: {}",
                 path.display(),
-                known.join(", ")
+                knowns(schema)
             );
         }
         fields.values.insert(name.to_string(), value);
@@ -771,7 +773,7 @@ mod tests {
     use super::*;
 
     fn schemas() -> Schemas {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         s.add(
             Path::new("books"),
             "author = { type = \"string\" }\nshelf = { type = \"string\" }\ncover = { type = \"image\" }\n",
@@ -964,7 +966,7 @@ mod tests {
 
     #[test]
     fn a_mistyped_default_names_its_declaration() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         let e = s
             .add(
                 Path::new("books"),
@@ -979,7 +981,7 @@ mod tests {
 
     #[test]
     fn a_nearer_redeclaration_shadows_a_farther_default() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         s.add(
             Path::new("books"),
             "toc = { type = \"bool\", default = true }\n",
@@ -1006,7 +1008,7 @@ mod tests {
 
     #[test]
     fn a_records_field_declines_a_default() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         let e = s
             .add(
                 Path::new("books"),
@@ -1113,7 +1115,7 @@ mod tests {
 
     #[test]
     fn a_records_field_parses_item_maps() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         s.add(
             Path::new("recipes"),
             "ingredients = { type = \"records\", fields = { amount = \"string\", name = \"string\" } }\n",
@@ -1147,7 +1149,7 @@ mod tests {
 
     #[test]
     fn records_reject_unknown_item_keys_and_nested_lists() {
-        let e = Schemas::new(grackle_model::row_schema())
+        let e = Schemas::new()
             .add(
                 Path::new("r"),
                 "ingredients = { type = \"records\", fields = { name = \"list\" } }\n",
@@ -1157,7 +1159,7 @@ mod tests {
             .to_string();
         assert!(e.contains("must be \"string\""), "{e}");
 
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         s.add(
             Path::new("r"),
             "ingredients = { type = \"records\", fields = { name = \"string\" } }\n",
@@ -1176,7 +1178,7 @@ mod tests {
 
     #[test]
     fn declaring_a_built_in_field_is_a_load_error() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         let e = s
             .add(
                 Path::new("books"),
@@ -1202,7 +1204,7 @@ mod tests {
 
     #[test]
     fn an_unknown_key_in_a_declaration_is_a_load_error() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         let e = s
             .add(
                 Path::new("books"),
@@ -1218,7 +1220,7 @@ mod tests {
 
     #[test]
     fn a_same_rung_type_disagreement_is_a_load_error() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         s.add(
             Path::new("recipes"),
             "series = { type = \"string\" }\n",
@@ -1237,7 +1239,7 @@ mod tests {
         assert!(e.contains("recipes/.schema.toml says string"), "{e}");
         assert!(e.contains("\"series\""), "it names the field: {e}");
 
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         s.add(
             Path::new("books"),
             "series = { type = \"int\" }\n",
@@ -1257,7 +1259,7 @@ mod tests {
 
     #[test]
     fn agreeing_and_nested_redeclarations_stay_legal() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         for dir in ["books", "recipes"] {
             s.add(
                 Path::new(dir),
@@ -1282,7 +1284,7 @@ mod tests {
 
     #[test]
     fn two_collections_may_not_disagree_about_a_field() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         s.add_collection(
             "notes",
             "series = { type = \"string\" }\n".parse().unwrap(),
@@ -1310,7 +1312,7 @@ mod tests {
 
     #[test]
     fn cross_rung_redeclaration_is_nearest_wins_not_a_collision() {
-        let mut s = Schemas::new(grackle_model::row_schema());
+        let mut s = Schemas::new();
         s.set_site("series = { type = \"int\" }\n".parse().unwrap(), "[schema]")
             .unwrap();
         s.add_collection(

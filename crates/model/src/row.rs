@@ -133,6 +133,11 @@ impl Row {
     pub fn list(&self, name: &str) -> Vec<String> {
         filter::Row::field(self, name).as_str_list()
     }
+
+    fn date_part(&self, field: &str, part: impl Fn(NaiveDate) -> i64) -> filter::Value {
+        self.as_date(field)
+            .map_or(filter::Value::Null, |d| filter::Value::Int(part(d)))
+    }
 }
 
 // `grackle explain` prints `version` as 16 hex digits, and the export
@@ -195,15 +200,9 @@ impl filter::Row for Row {
                 Some(("image", "width")) => self.width.map_or(V::Null, |w| V::Int(w as i64)),
                 Some(("image", "height")) => self.height.map_or(V::Null, |h| V::Int(h as i64)),
                 // Any field `as_date` can read, declared date-typed or not.
-                Some((field, "year")) => self
-                    .as_date(field)
-                    .map_or(V::Null, |d| V::Int(d.year() as i64)),
-                Some((field, "month")) => self
-                    .as_date(field)
-                    .map_or(V::Null, |d| V::Int(d.month() as i64)),
-                Some((field, "day")) => self
-                    .as_date(field)
-                    .map_or(V::Null, |d| V::Int(d.day() as i64)),
+                Some((field, "year")) => self.date_part(field, |d| d.year() as i64),
+                Some((field, "month")) => self.date_part(field, |d| d.month() as i64),
+                Some((field, "day")) => self.date_part(field, |d| d.day() as i64),
                 _ => self
                     .metadata
                     .get(other)

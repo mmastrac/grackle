@@ -149,7 +149,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn depth_is_where_the_first_atom_sits() {
+    fn depth_is_where_the_deepest_atom_sits() {
         let map = |v: Shape| Shape::Map(Box::new(v));
         assert_eq!(Shape::Atom.depth(), 0);
         assert_eq!(

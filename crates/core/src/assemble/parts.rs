@@ -40,12 +40,7 @@ impl PartMap {
     /// Panics in debug builds if `kind` is not in the engine schema.
     pub fn new(kind: &'static str) -> Self {
         debug_assert!(schema(kind).is_some(), "unknown part-map kind `{kind}`");
-        PartMap {
-            kind,
-            parts: Vec::new(),
-            face: None,
-            scope: String::new(),
-        }
+        PartMap::new_unchecked(kind)
     }
 
     pub fn set_face(&mut self, name: String) {
@@ -93,16 +88,16 @@ impl PartMap {
         );
         self.parts.push((name, part));
         // Schema order is also the null theme's reading order. Parts from
-        // `set_declared` sort last.
+        // `push_unchecked` sort last.
         if let Some(sch) = schema(self.kind) {
             self.parts
                 .sort_by_key(|(n, _)| sch.iter().position(|(sn, _)| sn == n).unwrap_or(usize::MAX));
         }
     }
 
-    /// Skips the engine schema check. The kind may come from the theme's
-    /// `Schemas`, which the engine schema lacks.
-    fn new_declared(kind: &'static str) -> Self {
+    /// The kind may come from the theme's `Schemas`, which the engine schema
+    /// lacks.
+    fn new_unchecked(kind: &'static str) -> Self {
         PartMap {
             kind,
             parts: Vec::new(),
@@ -111,9 +106,8 @@ impl PartMap {
         }
     }
 
-    /// Skips the engine schema check and the sort. `name` comes from the
-    /// theme's `Schemas`.
-    fn set_declared(&mut self, name: &'static str, part: Part) {
+    /// `name` comes from the theme's `Schemas`.
+    fn push_unchecked(&mut self, name: &'static str, part: Part) {
         debug_assert!(
             self.parts.iter().all(|(n, _)| *n != name),
             "part `{name}` set twice on `{}`",
@@ -126,13 +120,10 @@ impl PartMap {
         self.parts.is_empty()
     }
 
-    // The binder reads through `get`. Only tests use the typed accessors
-    // below, hence the dead_code allows.
     pub fn get(&self, name: &str) -> Option<&Part> {
         self.parts.iter().find(|(n, _)| *n == name).map(|(_, p)| p)
     }
 
-    #[allow(dead_code)]
     pub fn text(&self, name: &str) -> Option<&str> {
         match self.get(name) {
             Some(Part::Text(s)) => Some(s),
@@ -140,7 +131,6 @@ impl PartMap {
         }
     }
 
-    #[allow(dead_code)]
     pub fn html(&self, name: &str) -> Option<&str> {
         match self.get(name) {
             Some(Part::Html(s)) => Some(s),
@@ -148,7 +138,6 @@ impl PartMap {
         }
     }
 
-    #[allow(dead_code)]
     pub fn stream(&self, name: &str) -> &[PartMap] {
         match self.get(name) {
             Some(Part::Stream(v)) => v,
@@ -156,7 +145,6 @@ impl PartMap {
         }
     }
 
-    #[allow(dead_code)]
     pub fn map(&self, name: &str) -> Option<&PartMap> {
         match self.get(name) {
             Some(Part::Map(m)) => Some(m),
@@ -164,13 +152,11 @@ impl PartMap {
         }
     }
 
-    #[allow(dead_code)]
     pub fn flag(&self, name: &str) -> bool {
         matches!(self.get(name), Some(Part::Flag(true)))
     }
 
     /// Parts in schema order.
-    #[allow(dead_code)]
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, &Part)> {
         self.parts.iter().map(|(n, p)| (*n, p))
     }
@@ -206,20 +192,22 @@ impl PartType {
 
 /// The engine schema: derived once from the base fragments, with no site
 /// fields. `PartMap::new` and `set` check against this one.
-type KindSchemas = Vec<(String, Vec<(String, PartType)>)>;
+type KindSchemas = Vec<(String, Vec<(&'static str, PartType)>)>;
 static SCHEMAS: std::sync::OnceLock<KindSchemas> = std::sync::OnceLock::new();
 
 /// The part schema of one theme: base and theme fragments, the site's
 /// `[schema.decls]` fields, and the theme's `.schema.toml`.
 #[derive(Debug, Clone)]
 pub struct Schemas {
-    kinds: Vec<(String, Vec<(&'static str, PartType)>)>,
+    kinds: KindSchemas,
 }
 
 impl Schemas {
     /// The engine schema alone. Used by tests.
     pub fn engine_only() -> Schemas {
-        Schemas { kinds: engine() }
+        Schemas {
+            kinds: schemas().to_vec(),
+        }
     }
 
     /// Derives kinds and parts from fragment slot uses, then adds the parts
@@ -229,7 +217,7 @@ impl Schemas {
         fragments: &crate::assemble::binder::Fragments,
         fields: &[(String, grackle_source::schema::FieldType)],
     ) -> Schemas {
-        let mut kinds: Vec<(String, Vec<(&'static str, PartType)>)> = Vec::new();
+        let mut kinds: KindSchemas = Vec::new();
 
         for (kind, uses) in fragments.slot_uses() {
             let mut parts = Vec::new();
@@ -269,22 +257,21 @@ impl Schemas {
             .parse()
             .with_context(|| format!("parsing {}", path.display()))?;
         let mut kinds = self.kinds.clone();
+        let Some((_, parts)) = kinds.iter_mut().find(|(k, _)| k == "row") else {
+            return Ok(Schemas { kinds });
+        };
         for (name, val) in &table {
             let Some(part_ty) = field_value_as_part(val) else {
                 continue;
             };
-            let leaked: &'static str = Box::leak(name.clone().into_boxed_str());
-            let Some((_, parts)) = kinds.iter_mut().find(|(k, _)| k == "row") else {
-                continue;
-            };
-            match parts.iter().find(|(n, _)| *n == leaked) {
+            match parts.iter().find(|(n, _)| n == name) {
                 Some((_, prev)) if *prev != part_ty => anyhow::bail!(
                     "{}: part `row.{name}` is {:?}; a theme may not retype an engine part",
                     path.display(),
                     prev
                 ),
                 Some(_) => {}
-                None => parts.push((leaked, part_ty)),
+                None => parts.push((Box::leak(name.clone().into_boxed_str()), part_ty)),
             }
         }
         Ok(Schemas { kinds })
@@ -301,18 +288,6 @@ impl Schemas {
     /// Every kind name.
     pub fn kind_names(&self) -> Vec<&str> {
         self.kinds.iter().map(|(k, _)| k.as_str()).collect()
-    }
-
-    fn into_static(self) -> Vec<(String, Vec<(String, PartType)>)> {
-        self.kinds
-            .into_iter()
-            .map(|(k, parts)| {
-                (
-                    k,
-                    parts.into_iter().map(|(n, t)| (n.to_string(), t)).collect(),
-                )
-            })
-            .collect()
     }
 }
 
@@ -366,7 +341,7 @@ fn infer_part_type(u: &crate::assemble::binder::SlotUse) -> PartType {
 }
 
 /// Parts the engine sets that no base fragment reads as a slot.
-fn seed_furniture(kinds: &mut Vec<(String, Vec<(&'static str, PartType)>)>) {
+fn seed_furniture(kinds: &mut KindSchemas) {
     // `item` is the child kind of list and records fields. `raw` is what
     // `raw()` builds.
     ensure_kind(kinds, "item", &[("label", PartType::Text)]);
@@ -399,11 +374,7 @@ fn seed_furniture(kinds: &mut Vec<(String, Vec<(&'static str, PartType)>)>) {
     }
 }
 
-fn ensure_kind(
-    kinds: &mut Vec<(String, Vec<(&'static str, PartType)>)>,
-    kind: &str,
-    parts: &[(&'static str, PartType)],
-) {
+fn ensure_kind(kinds: &mut KindSchemas, kind: &str, parts: &[(&'static str, PartType)]) {
     if kinds.iter().any(|(k, _)| k == kind) {
         return;
     }
@@ -412,10 +383,7 @@ fn ensure_kind(
 
 /// `fields` come from `[schema.decls]` in grackle.toml. A fragment use of the
 /// same name keeps its inferred type.
-fn overlay_fields(
-    kinds: &mut Vec<(String, Vec<(&'static str, PartType)>)>,
-    fields: &[(String, grackle_source::schema::FieldType)],
-) {
+fn overlay_fields(kinds: &mut KindSchemas, fields: &[(String, grackle_source::schema::FieldType)]) {
     let Some((_, parts)) = kinds.iter_mut().find(|(k, _)| k == "row") else {
         return;
     };
@@ -429,29 +397,17 @@ fn overlay_fields(
     }
 }
 
-fn engine() -> Vec<(String, Vec<(&'static str, PartType)>)> {
-    schemas()
-        .iter()
-        .map(|(k, parts)| {
-            (
-                k.clone(),
-                parts.iter().map(|(n, t)| (n.as_str(), *t)).collect(),
-            )
-        })
-        .collect()
-}
-
-fn schemas() -> &'static [(String, Vec<(String, PartType)>)] {
+fn schemas() -> &'static KindSchemas {
     SCHEMAS.get_or_init(|| {
         let sources = crate::base::base_sources();
         let frags =
             crate::assemble::binder::Fragments::parse(sources).expect("base fragments must parse");
-        Schemas::derive(&frags, &[]).into_static()
+        Schemas::derive(&frags, &[]).kinds
     })
 }
 
 /// The parts of `kind` in the engine schema. None for an unknown kind.
-pub fn schema(kind: &str) -> Option<&'static [(String, PartType)]> {
+pub fn schema(kind: &str) -> Option<&'static [(&'static str, PartType)]> {
     schemas()
         .iter()
         .find(|(k, _)| k == kind)
@@ -649,19 +605,17 @@ fn pill_stream(
     url_key: &'static str,
 ) -> Part {
     let ids = grackle_db::filter::Row::field(p, field).as_str_list();
+    let member = cfg.pairing_member(p);
     let v = ids
         .iter()
         .map(|id| {
-            let mut m = PartMap::new_declared(child);
-            m.set_declared(
+            let mut m = PartMap::new_unchecked(child);
+            m.push_unchecked(
                 name_key,
-                Part::Text(
-                    cfg.record_name(field, id, &cfg.pairing_member(p))
-                        .to_string(),
-                ),
+                Part::Text(cfg.record_name(field, id, &member).to_string()),
             );
-            if let Some(url) = cfg.archive_url(field, id, &cfg.pairing_member(p)) {
-                m.set_declared(url_key, Part::Text(url));
+            if let Some(url) = cfg.archive_url(field, id, &member) {
+                m.push_unchecked(url_key, Part::Text(url));
             }
             m
         })
@@ -926,7 +880,7 @@ fn record_part_map(
     entries: &[(grackle_db::Value, grackle_db::Value)],
 ) -> PartMap {
     use grackle_db::Value as V;
-    let mut item = PartMap::new_declared(child);
+    let mut item = PartMap::new_unchecked(child);
     for (part, ty) in shape {
         let val = entries.iter().find_map(|(k, v)| match k {
             V::Str(s) if s == *part => Some(v),
@@ -934,13 +888,13 @@ fn record_part_map(
         });
         match (val, ty) {
             (Some(V::Str(s)), PartType::Text) => {
-                item.set_declared(part, Part::Text(s.clone()));
+                item.push_unchecked(part, Part::Text(s.clone()));
             }
             (Some(V::Int(n)), PartType::Text) => {
-                item.set_declared(part, Part::Text(n.to_string()));
+                item.push_unchecked(part, Part::Text(n.to_string()));
             }
             (Some(V::Bool(true)), PartType::Flag) => {
-                item.set_declared(part, Part::Flag(true));
+                item.push_unchecked(part, Part::Flag(true));
             }
             _ => {}
         }
@@ -991,7 +945,7 @@ pub fn fill_from_fields(
                 continue;
             };
             let member = cfg.pairing_member(row);
-            m.set_declared(name, Part::Text(cfg.format_date(d, "medium_date", &member)));
+            m.push_unchecked(name, Part::Text(cfg.format_date(d, "medium_date", &member)));
             continue;
         }
         let v = FilterRow::field(row, name);
@@ -1039,8 +993,8 @@ pub fn fill_from_fields(
                                 _ => None,
                             })
                             .map(|s| {
-                                let mut item = PartMap::new_declared(child);
-                                item.set_declared(label, Part::Text(s.clone()));
+                                let mut item = PartMap::new_unchecked(child);
+                                item.push_unchecked(label, Part::Text(s.clone()));
                                 item
                             })
                             .collect(),
@@ -1055,11 +1009,66 @@ pub fn fill_from_fields(
                 m.kind
             ),
         };
-        m.set_declared(name, part);
+        m.push_unchecked(name, part);
     }
-    fill_computed_str_fields(cfg, m, row, decl, resolve_asset, &opts);
-    fill_computed_content_fields(cfg, m, row, decl, &opts);
-    fill_computed_outline_fields(cfg, m, row, decl, &opts);
+    fill_computed(
+        cfg,
+        m,
+        row,
+        decl,
+        &opts,
+        grackle_db::Type::Str,
+        |ty| matches!(ty, PartType::Url | PartType::Text),
+        |m, name, ty, v| {
+            let V::Str(s) = v else { return };
+            if s.is_empty() {
+                return;
+            }
+            match ty {
+                PartType::Url => set_url_with_dims(m, name, &s, resolve_asset, opts.thumbs),
+                _ => m.push_unchecked(name, Part::Text(s)),
+            }
+        },
+    );
+    fill_computed(
+        cfg,
+        m,
+        row,
+        decl,
+        &opts,
+        grackle_db::Type::Content,
+        |ty| ty == PartType::Html,
+        |m, name, _, v| {
+            let V::Content(c) = v else { return };
+            let html = c.html_string();
+            if html.is_empty() {
+                return;
+            }
+            m.push_unchecked(name, Part::Html(html));
+            if c.truncated && m.get("truncated").is_none() {
+                m.set("truncated", Part::Flag(true));
+            }
+        },
+    );
+    fill_computed(
+        cfg,
+        m,
+        row,
+        decl,
+        &opts,
+        grackle_db::Type::Outline,
+        |ty| matches!(ty, PartType::Stream(_)),
+        |m, name, _, v| {
+            let V::Outline(nodes) = v else { return };
+            let tree: Vec<crate::outline::Node> =
+                nodes.into_iter().map(db_outline_to_node).collect();
+            let parts = crate::outline::to_parts(&tree, &row.url);
+            if parts.is_empty() {
+                return;
+            }
+            m.push_unchecked(name, Part::Stream(parts));
+        },
+    );
     Ok(())
 }
 
@@ -1070,7 +1079,7 @@ fn set_url_with_dims(
     resolve_asset: &dyn Fn(&str) -> String,
     thumbs: Option<&crate::thumbs::Renditions>,
 ) {
-    m.set_declared(name, Part::Text(resolve_asset(path)));
+    m.push_unchecked(name, Part::Text(resolve_asset(path)));
     // `dims` from Presentation win.
     if m.get("width").is_some() {
         return;
@@ -1087,70 +1096,32 @@ fn set_url_with_dims(
     }
 }
 
-fn fill_computed_str_fields(
-    cfg: &crate::config::Config,
-    m: &mut PartMap,
-    row: &Row,
-    decl: &[(&'static str, PartType)],
-    resolve_asset: &dyn Fn(&str) -> String,
-    opts: &FillOpts<'_>,
-) {
-    let content = grackle_db::Content::new(opts.blocks.map(|b| b.to_vec()).unwrap_or_default());
-    let bind = crate::passes::preview::FieldBind { row, content };
-    for (name, expr) in computed_field_exprs(cfg, opts.view, grackle_db::Type::Str) {
-        if m.get(name).is_some() {
-            continue;
-        }
-        let Some(&(static_name, ty)) = decl.iter().find(|(n, _)| *n == name) else {
-            continue;
-        };
-        if !matches!(ty, PartType::Url | PartType::Text) {
-            continue;
-        }
-        let grackle_db::Value::Str(s) = expr.eval(&bind) else {
-            continue;
-        };
-        if s.is_empty() {
-            continue;
-        }
-        match ty {
-            PartType::Url => set_url_with_dims(m, static_name, &s, resolve_asset, opts.thumbs),
-            PartType::Text => {
-                m.set_declared(static_name, Part::Text(s));
-            }
-            _ => {}
-        }
-    }
-}
-
-fn fill_computed_outline_fields(
+/// For each computed field returning `ty` whose part in `decl` is unset and
+/// passes `wants`, evaluates the field and hands the value to `fill`.
+#[allow(clippy::too_many_arguments)]
+fn fill_computed(
     cfg: &crate::config::Config,
     m: &mut PartMap,
     row: &Row,
     decl: &[(&'static str, PartType)],
     opts: &FillOpts<'_>,
+    ty: grackle_db::Type,
+    wants: impl Fn(PartType) -> bool,
+    mut fill: impl FnMut(&mut PartMap, &'static str, PartType, grackle_db::Value),
 ) {
     let content = grackle_db::Content::new(opts.blocks.map(|b| b.to_vec()).unwrap_or_default());
     let bind = crate::passes::preview::FieldBind { row, content };
-    for (name, expr) in computed_field_exprs(cfg, opts.view, grackle_db::Type::Outline) {
+    for (name, expr) in computed_field_exprs(cfg, opts.view, ty) {
         if m.get(name).is_some() {
             continue;
         }
-        let Some(&(static_name, ty)) = decl.iter().find(|(n, _)| *n == name) else {
+        let Some(&(static_name, part_ty)) = decl.iter().find(|(n, _)| *n == name) else {
             continue;
         };
-        if !matches!(ty, PartType::Stream(_)) {
+        if !wants(part_ty) {
             continue;
         }
-        let grackle_db::Value::Outline(nodes) = expr.eval(&bind) else {
-            continue;
-        };
-        let tree: Vec<crate::outline::Node> = nodes.into_iter().map(db_outline_to_node).collect();
-        let parts = crate::outline::to_parts(&tree, &row.url);
-        if parts.is_empty() {
-            continue;
-        }
-        m.set_declared(static_name, Part::Stream(parts));
+        fill(m, static_name, part_ty, expr.eval(&bind));
     }
 }
 
@@ -1161,39 +1132,6 @@ fn db_outline_to_node(n: grackle_db::OutlineNode) -> crate::outline::Node {
         order: None,
         heading: true,
         children: n.children.into_iter().map(db_outline_to_node).collect(),
-    }
-}
-
-fn fill_computed_content_fields(
-    cfg: &crate::config::Config,
-    m: &mut PartMap,
-    row: &Row,
-    decl: &[(&'static str, PartType)],
-    opts: &FillOpts<'_>,
-) {
-    let content = grackle_db::Content::new(opts.blocks.map(|b| b.to_vec()).unwrap_or_default());
-    let bind = crate::passes::preview::FieldBind { row, content };
-    for (name, expr) in computed_field_exprs(cfg, opts.view, grackle_db::Type::Content) {
-        if m.get(name).is_some() {
-            continue;
-        }
-        let Some(&(static_name, ty)) = decl.iter().find(|(n, _)| *n == name) else {
-            continue;
-        };
-        if !matches!(ty, PartType::Html) {
-            continue;
-        }
-        let grackle_db::Value::Content(c) = expr.eval(&bind) else {
-            continue;
-        };
-        let html = c.html_string();
-        if html.is_empty() {
-            continue;
-        }
-        m.set_declared(static_name, Part::Html(html));
-        if c.truncated && m.get("truncated").is_none() {
-            m.set("truncated", Part::Flag(true));
-        }
     }
 }
 

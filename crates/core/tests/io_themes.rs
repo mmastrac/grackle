@@ -75,18 +75,23 @@ fn published(dir: &Path) -> Vec<String> {
     urls
 }
 
-/// Returns the declared field names, the section directories, and the count
-/// of marker files the scan found.
-fn declarations(dir: &Path) -> (Vec<String>, Vec<String>, usize) {
+struct Declarations {
+    fields: Vec<String>,
+    sections: Vec<String>,
+    markers: usize,
+}
+
+fn declarations(dir: &Path) -> Declarations {
     let db = load(dir);
-    (
-        db.declared.keys().map(|k| k.to_string()).collect(),
-        db.sections
+    Declarations {
+        fields: db.declared.keys().map(|k| k.to_string()).collect(),
+        sections: db
+            .sections
             .iter()
             .map(|p| p.display().to_string())
             .collect(),
-        db.stats.markers,
-    )
+        markers: db.stats.markers,
+    }
 }
 
 /// `/css/mine.css` is compiled from `themes/mine/theme.scss`, so the theme
@@ -163,7 +168,11 @@ fn a_themes_declarations_are_not_the_sites() {
         &format!("{CONFIG}{TREE}{MARKERS}{CATCH_ALL}"),
         declaration_files(),
     );
-    let (declared, sections, markers) = declarations(&dir);
+    let Declarations {
+        fields: declared,
+        sections,
+        markers,
+    } = declarations(&dir);
 
     assert!(!declared.contains(&"cover".to_string()), "{declared:?}");
     assert!(
@@ -188,7 +197,11 @@ fn include_is_the_escape_hatch_for_declarations_too() {
         &format!("{CONFIG}[files]\ninclude = [\"themes/**\"]\n{TREE}{MARKERS}{CATCH_ALL}"),
         declaration_files(),
     );
-    let (declared, sections, markers) = declarations(&dir);
+    let Declarations {
+        fields: declared,
+        sections,
+        markers,
+    } = declarations(&dir);
 
     assert!(declared.contains(&"cover".to_string()), "{declared:?}");
     assert!(

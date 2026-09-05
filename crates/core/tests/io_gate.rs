@@ -26,7 +26,8 @@ fn site(who: &str, config: &str, files: &[(&str, &str)]) -> PathBuf {
     support::site("io-gate", who, &all)
 }
 
-/// `support::render` drops `db.warnings`, and these tests assert on them.
+/// `support::render` drops `db.warnings`, and these tests assert on the
+/// load-time warnings before the render adds its own.
 fn build(dir: &Path) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
     let cfg =
         grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
@@ -34,11 +35,7 @@ fn build(dir: &Path) -> (std::collections::BTreeMap<String, String>, Vec<String>
     let warnings = db.warnings.clone();
     let (out, _) = grackle_core::build::render_site(&cfg, &mut db).expect("the site renders");
     let _ = std::fs::remove_dir_all(dir.join("_cache"));
-    let files = out
-        .into_iter()
-        .map(|(u, b)| (u, String::from_utf8_lossy(&b).into_owned()))
-        .collect();
-    (files, warnings)
+    (support::utf8_lossy(out), warnings)
 }
 
 /// `light_html` is the second document shell, so it gets its own file.

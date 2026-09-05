@@ -86,20 +86,12 @@ pub struct Loaded {
 pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     std::fs::create_dir_all(cache_dir)?;
     let index = read_index(cache_dir);
-    let keys: Vec<crate::model::Key> = db
-        .rows
-        .iter()
-        .filter(|p| cfg.body_held(p))
-        .map(|p| p.key.clone())
-        .collect();
-    let mut vectors = Vec::with_capacity(keys.len());
+    let mut keys = Vec::new();
+    let mut vectors = Vec::new();
     let mut pending = Vec::new();
 
-    for k in &keys {
-        let Some(p) = db.rows.get(k) else {
-            vectors.push(None);
-            continue;
-        };
+    for p in db.rows.iter().filter(|p| cfg.body_held(p)) {
+        keys.push(p.key.clone());
         let text = text_of(cfg, p, &crate::store::read_body(&p.path)?)?;
         if text.trim().is_empty() {
             vectors.push(None);

@@ -213,18 +213,24 @@ struct HeadRow<'a, R: crate::filter::Row + ?Sized> {
     url: &'a str,
 }
 
-impl<R: crate::filter::Row + ?Sized> crate::filter::Row for HeadRow<'_, R> {
-    fn field(&self, name: &str) -> crate::filter::Value {
+impl<R: crate::filter::Row + ?Sized> HeadRow<'_, R> {
+    fn own_field(&self, name: &str) -> Option<crate::filter::Value> {
         use crate::filter::Value as V;
-        match name {
+        Some(match name {
             "site.url" => V::Str(self.site.base()),
             "site.title" => V::Str(self.site.title.to_string()),
             "site.author" => V::Str(self.site.author.to_string()),
             "site.icon" => V::Str(self.site.icon.to_string()),
             "title" => V::Str(self.title.to_string()),
             "url" => V::Str(self.site.absolute(self.url)),
-            other => self.row.field(other),
-        }
+            _ => return None,
+        })
+    }
+}
+
+impl<R: crate::filter::Row + ?Sized> crate::filter::Row for HeadRow<'_, R> {
+    fn field(&self, name: &str) -> crate::filter::Value {
+        self.own_field(name).unwrap_or_else(|| self.row.field(name))
     }
 }
 
@@ -233,48 +239,41 @@ impl<R: crate::filter::Row + ?Sized> crate::filter::Row for HeadRow<'_, R> {
 /// The base config's `lang = 'locale'` then names the canonical member on a
 /// row that never stamped one.
 struct AttrRow<'a, R: crate::filter::Row + ?Sized> {
-    row: &'a R,
+    head: HeadRow<'a, R>,
     cfg: &'a Config,
-    site: &'a Site<'a>,
-    title: &'a str,
-    url: &'a str,
 }
 
 impl<R: crate::filter::Row + ?Sized> crate::filter::Row for AttrRow<'_, R> {
     fn field(&self, name: &str) -> crate::filter::Value {
         use crate::filter::Value as V;
-        match name {
-            "site.url" => V::Str(self.site.base()),
-            "site.title" => V::Str(self.site.title.to_string()),
-            "site.author" => V::Str(self.site.author.to_string()),
-            "site.icon" => V::Str(self.site.icon.to_string()),
-            "title" => V::Str(self.title.to_string()),
-            "url" => V::Str(self.site.absolute(self.url)),
-            other => {
-                let v = self.row.field(other);
-                let empty = match &v {
-                    V::Null => true,
-                    V::Str(s) if s.is_empty() => true,
-                    _ => false,
-                };
-                if empty {
-                    let pairing_field = self
-                        .cfg
-                        .pairing_axis()
-                        .map(|(_, a)| a.field.as_str())
-                        .or(self.cfg.i18n.axis.as_deref());
-                    if pairing_field == Some(other) {
-                        return V::Str(self.cfg.pairing_member(self.row));
-                    }
-                }
-                v
+        if let Some(v) = self.head.own_field(name) {
+            return v;
+        }
+        let v = self.head.row.field(name);
+        let empty = match &v {
+            V::Null => true,
+            V::Str(s) if s.is_empty() => true,
+            _ => false,
+        };
+        if empty {
+            let pairing_field = self
+                .cfg
+                .pairing_axis()
+                .map(|(_, a)| a.field.as_str())
+                .or(self.cfg.i18n.axis.as_deref());
+            if pairing_field == Some(name) {
+                return V::Str(self.cfg.pairing_member(self.head.row));
             }
         }
+        v
     }
 }
 
-/// The `site.*` names, so head expressions type-check.
-fn with_site(mut s: crate::filter::Schema) -> crate::filter::Schema {
+fn head_env(declared: &crate::filter::Schema) -> crate::filter::Schema {
+    let mut s = grackle_model::row_schema();
+    for (k, t) in declared {
+        s.insert(k, *t);
+    }
     for n in ["site.url", "site.title", "site.author", "site.icon"] {
         s.insert(n, crate::filter::Type::Str);
     }
@@ -289,20 +288,17 @@ fn with_site(mut s: crate::filter::Schema) -> crate::filter::Schema {
 /// against the route schema, since the pool is routes.
 pub fn compile_metas(cfg: &Config, declared: &crate::filter::Schema) -> Result<Metas> {
     use crate::config::HeadEntry;
-    let mut env = grackle_model::row_schema();
-    for (k, t) in declared {
-        env.insert(k, *t);
-    }
-    let env = with_site(env);
+    let env = head_env(declared);
     let route_env = grackle_model::route_schema(declared);
     let mut tags = Vec::new();
     let h = &cfg.html.head;
     let tables = [
-        (Tag::Meta, "[html.head.meta]", &h.meta),
-        (Tag::Property, "[html.head.property]", &h.property),
-        (Tag::Link, "[html.head.link]", &h.link),
+        (Tag::Meta, &h.meta),
+        (Tag::Property, &h.property),
+        (Tag::Link, &h.link),
     ];
-    for (tag, whose, table) in tables {
+    for (tag, table) in tables {
+        let whose = table_name(tag);
         for (key, entry) in table {
             match entry {
                 HeadEntry::Expr(src) => {
@@ -377,10 +373,6 @@ pub fn compile_metas(cfg: &Config, declared: &crate::filter::Schema) -> Result<M
                         map.contains_key(primary),
                         "{whose} {key}: a table entry needs a {primary} expression"
                     );
-                    anyhow::ensure!(
-                        !map.is_empty(),
-                        "{whose} {key}: a table entry needs at least one attribute"
-                    );
                     let mut attrs = Vec::new();
                     for (attr, src) in map {
                         let expr = crate::filter::Text::parse(src, &env)
@@ -431,11 +423,7 @@ fn compile_jsonld_value(
 /// Parses `[html.html.attribute]` and `[html.body.attribute]` against the
 /// same schema as `compile_metas`.
 pub fn compile_attrs(cfg: &Config, declared: &crate::filter::Schema) -> Result<HtmlAttrs> {
-    let mut env = grackle_model::row_schema();
-    for (k, t) in declared {
-        env.insert(k, *t);
-    }
-    let env = with_site(env);
+    let env = head_env(declared);
     let compile = |whose: &str, table: &std::collections::BTreeMap<String, String>| {
         table
             .iter()
@@ -463,11 +451,13 @@ pub fn eval_attrs(
     url: &str,
 ) -> Vec<(String, String)> {
     let env = AttrRow {
-        row,
+        head: HeadRow {
+            row,
+            site,
+            title,
+            url,
+        },
         cfg,
-        site,
-        title,
-        url,
     };
     attrs
         .iter()
@@ -744,23 +734,6 @@ impl crate::filter::Row for MemberRow<'_> {
     }
 }
 
-impl Head {
-    fn empty(title: String) -> Head {
-        Head {
-            title,
-            meta: Vec::new(),
-            jsonld: None,
-            alternates: Vec::new(),
-            injected: Vec::new(),
-        }
-    }
-}
-
-/// A head holding only `title`.
-pub fn head_simple(title: &str, _url: &str, _site: &Site) -> Head {
-    Head::empty(title.to_string())
-}
-
 /// A head with `meta` and `jsonld` evaluated for `row`. `alternates` and
 /// `injected` are left for the caller.
 pub fn head_for(
@@ -770,10 +743,12 @@ pub fn head_for(
     metas: &Metas,
     row: &impl crate::filter::Row,
 ) -> Head {
-    let mut head = head_simple(title, url, site);
-    head.meta = eval_metas(metas, row, site, title, url);
-    head.jsonld = eval_jsonld(metas, row, site, title, url);
-    head
+    Head {
+        title: title.to_string(),
+        meta: eval_metas(metas, row, site, title, url),
+        jsonld: eval_jsonld(metas, row, site, title, url),
+        ..Default::default()
+    }
 }
 
 /// [`head_for`] with the post's own title and URL. A post without a title
@@ -839,14 +814,8 @@ pub fn root_shell(
             format!("{attrs} style=\"{styles}\"")
         }
     };
-    let declared = |attrs: &[(String, String)]| -> String {
-        attrs
-            .iter()
-            .map(|(k, v)| format!(" {}=\"{}\"", esc(k), esc(v)))
-            .collect()
-    };
-    let html_a = declared(html_attrs);
-    let body_a = declared(body_attrs);
+    let html_a = attr_pairs(html_attrs);
+    let body_a = attr_pairs(body_attrs);
     format!(
         "<!doctype html>\n<html data-kind=\"root\"{html_a}{sub}{prof}{ax}>\n<head>{head}</head>\n<body{body_a}>\n{}\n</body>\n</html>\n",
         body.trim_end()
@@ -857,30 +826,24 @@ pub fn root_shell(
 /// the charset. Property and link items, JSON-LD, alternates, widget heads,
 /// `[html.head.include]` and the stylesheet are all absent.
 pub fn light_head(head: &Head) -> String {
-    let kept = Head {
-        meta: head
-            .meta
-            .iter()
-            .filter(|m| m.tag == Tag::Meta)
-            .cloned()
-            .collect(),
-        ..Head::empty(head.title.clone())
-    };
     format!(
         "\n\t<title>{}</title>{}\n\t<meta charset=\"utf-8\">\n",
         esc(&head.title),
-        meta_tags(&kept)
+        meta_tags(head.meta.iter().filter(|m| m.tag == Tag::Meta))
     )
 }
 
-fn meta_tags(head: &Head) -> String {
+fn attr_pairs(attrs: &[(String, String)]) -> String {
+    attrs
+        .iter()
+        .map(|(k, v)| format!(" {}=\"{}\"", esc(k), esc(v)))
+        .collect()
+}
+
+fn meta_tags<'a>(items: impl IntoIterator<Item = &'a MetaItem>) -> String {
     let mut out = String::new();
-    for m in &head.meta {
-        let extras = m
-            .attrs
-            .iter()
-            .map(|(k, v)| format!(" {}=\"{}\"", esc(k), esc(v)))
-            .collect::<String>();
+    for m in items {
+        let extras = attr_pairs(&m.attrs);
         let _ = match m.tag {
             Tag::Meta => write!(
                 out,
@@ -911,7 +874,7 @@ fn meta_tags(head: &Head) -> String {
 pub fn head_html(head: &Head, css: &str, include: &[String]) -> String {
     let mut h = String::with_capacity(2048);
     let _ = write!(h, "\n\t<title>{}</title>", esc(&head.title));
-    h.push_str(&meta_tags(head));
+    h.push_str(&meta_tags(&head.meta));
     for frag in include {
         let _ = write!(h, "\n\t{frag}");
     }
@@ -1240,24 +1203,12 @@ mod meta_tests {
 
     #[test]
     fn the_tags_escape_and_render_in_declaration_order() {
-        let mut head = head_simple(
-            "T",
-            "/u/",
-            &Site {
-                url: "https://e.com",
-                baseurl: "",
-                title: "t",
-                author: "a",
-                email: None,
-                icon: "",
-            },
-        );
-        head.meta = vec![
+        let items = vec![
             MetaItem::simple(Tag::Meta, "a".into(), "one".into()),
             MetaItem::simple(Tag::Property, "b".into(), "a \"quoted\" & escaped".into()),
             MetaItem::simple(Tag::Link, "canonical".into(), "https://e.com/".into()),
         ];
-        let out = meta_tags(&head);
+        let out = meta_tags(&items);
         assert!(out.contains("<meta name=\"a\" content=\"one\">"), "{out}");
         assert!(out.contains("<meta property=\"b\""), "{out}");
         assert!(out.contains("<link rel=\"canonical\" href="), "{out}");
@@ -1292,10 +1243,7 @@ mod meta_tests {
         let attrs: std::collections::BTreeMap<_, _> = item.attrs.iter().cloned().collect();
         assert_eq!(attrs.get("sizes").map(String::as_str), Some("180x180"));
         assert_eq!(attrs.get("type").map(String::as_str), Some("image/png"));
-        let out = meta_tags(&Head {
-            meta: items,
-            ..Head::empty("T".into())
-        });
+        let out = meta_tags(&items);
         assert!(
             out.contains("rel=\"apple-touch-icon\"")
                 && out.contains("href=\"/icon.png\"")
@@ -1307,7 +1255,10 @@ mod meta_tests {
 
     #[test]
     fn head_include_is_emitted_verbatim_and_empty_adds_nothing() {
-        let head = Head::empty("T".into());
+        let head = Head {
+            title: "T".into(),
+            ..Default::default()
+        };
         let frag = "<script async src=\"https://x/g.js?id=G-1\"></script>";
         let with = head_html(&head, "/c.css", std::slice::from_ref(&frag.to_string()));
         assert!(with.contains(frag), "{with}");

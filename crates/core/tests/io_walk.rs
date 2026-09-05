@@ -9,12 +9,14 @@ use support::{load, render};
 /// `extends = "none"` keeps the base config's own collections out, so the
 /// scopes under test are the only ones. A rule default and a `{date.*}` file
 /// pattern both need their field declared in `[schema]`, or the load fails.
-fn config(scopes: &str) -> String {
-    format!(
+fn config(scopes: &[&str]) -> String {
+    let mut out = String::from(
         "extends = \"none\"\n\
          [site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
-         [schema]\nshell = {{ type = \"string\" }}\ndate = {{ type = \"date\" }}\n\n{scopes}"
-    )
+         [schema]\nshell = { type = \"string\" }\ndate = { type = \"date\" }\n\n",
+    );
+    out.extend(scopes.iter().copied());
+    out
 }
 
 /// Claim order at load: scopes with a `source` (deepest first), then scopes
@@ -64,9 +66,7 @@ fn published(dir: &Path) -> Vec<String> {
 fn claim(dir: &Path, url: &str) -> (String, String) {
     let db = load(dir);
     let r = db
-        .by_url
-        .get(url)
-        .and_then(|k| db.rows.get(k))
+        .row_by_url(url)
         .unwrap_or_else(|| panic!("no row at {url}"));
     (
         r.collection.clone(),
@@ -81,7 +81,7 @@ fn claim(dir: &Path, url: &str) -> (String, String) {
 fn a_scope_owns_its_source_so_a_drafts_bundle_is_not_content() {
     let dir = site(
         "owns",
-        &config(&format!("{POSTS}{DRAFTS}{OBJECTS}{TREE}")),
+        &config(&[POSTS, DRAFTS, OBJECTS, TREE]),
         &[
             (
                 "_drafts/caret/why-a-caret.md",
@@ -114,7 +114,7 @@ fn a_scope_owns_its_source_so_a_drafts_bundle_is_not_content() {
 fn the_same_files_outside_a_source_are_claimed_as_they_always_were() {
     let dir = site(
         "control",
-        &config(&format!("{POSTS}{DRAFTS}{OBJECTS}{TREE}")),
+        &config(&[POSTS, DRAFTS, OBJECTS, TREE]),
         &[
             ("page.md", b"---\ntitle: P\n---\n\n![pic](/pic.gif)\n"),
             ("pic.gif", GIF),
@@ -148,7 +148,7 @@ fn the_same_files_outside_a_source_are_claimed_as_they_always_were() {
 fn a_source_beats_the_root_whatever_order_the_config_declared() {
     let dir = site(
         "order",
-        &config(&format!("{TREE}{POSTS}{OBJECTS}")),
+        &config(&[TREE, POSTS, OBJECTS]),
         &[
             (
                 "_posts/2020-01-01-hello.md",
@@ -180,7 +180,7 @@ fn a_source_beats_the_root_whatever_order_the_config_declared() {
 fn a_declared_source_punches_through_the_underscore_skip_and_nothing_else_does() {
     let dir = site(
         "punch",
-        &config(&format!("{POSTS}{OBJECTS}{TREE}")),
+        &config(&[POSTS, OBJECTS, TREE]),
         &[
             (
                 "_posts/2020-01-01-hello.md",
@@ -214,7 +214,7 @@ fn a_declared_source_punches_through_the_underscore_skip_and_nothing_else_does()
 fn a_site_with_no_source_walks_exactly_as_it_did() {
     let dir = site(
         "nosource",
-        &config(&format!("{OBJECTS}{TREE}")),
+        &config(&[OBJECTS, TREE]),
         &[
             ("index.html", b"---\ntitle: Home\n---\nhi\n"),
             ("_posts/2020-01-01-hello.md", b"---\ntitle: H\n---\n\nx\n"),
@@ -242,12 +242,14 @@ fn a_site_with_no_source_walks_exactly_as_it_did() {
 fn a_source_the_tree_excludes_is_a_load_error() {
     let dir = site(
         "excluded",
-        &config(&format!(
-            "[files]\nexclude = [\"_posts/**\"]\n\n\
-             {POSTS}{OBJECTS}[[collections]]\nname = \"entries\"\nsource = \".\"\n\n  \
-             [[collections.rules]]\n  match = \"**/*\"\n  route = \"/{{path}}\"\n  \
-             defaults = {{ shell = \"raw\" }}\n\n"
-        )),
+        &config(&[
+            "[files]\nexclude = [\"_posts/**\"]\n\n",
+            POSTS,
+            OBJECTS,
+            "[[collections]]\nname = \"entries\"\nsource = \".\"\n\n  \
+             [[collections.rules]]\n  match = \"**/*\"\n  route = \"/{path}\"\n  \
+             defaults = { shell = \"raw\" }\n\n",
+        ]),
         &[
             (
                 "_posts/2020-01-01-hello.md",
@@ -257,12 +259,7 @@ fn a_source_the_tree_excludes_is_a_load_error() {
         ],
     );
 
-    let cfg =
-        grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
-    let e = format!(
-        "{:#}",
-        grackle_source::load(&cfg).expect_err("the load must refuse the contradiction")
-    );
+    let e = support::load_err(&dir);
     assert!(e.contains("posts"), "names the scope: {e}");
     assert!(e.contains("_posts"), "names the source: {e}");
     assert!(e.contains("exclude"), "names the key to delete: {e}");

@@ -8,20 +8,10 @@
 //! Each test also reads the published URL set, since an engine could call a
 //! row an image at load and still route it as a tree row.
 
-use grackle_core::model::{Row, SiteDb};
 use std::path::{Path, PathBuf};
 
 mod support;
-use support::{load, render};
-
-/// A 2 by 3 pixel PNG. The header read fills `width` and `height` from it.
-const PNG: &[u8] = &[
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
-    0xd6, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x10, 0x91, 0x03,
-    0x21, 0x2e, 0x11, 0x39, 0x2e, 0x10, 0x4b, 0x44, 0x0e, 0x88, 0x00, 0x0d, 0x49, 0x01, 0x69, 0x37,
-    0x8b, 0x8f, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-];
+use support::{load, picture_count, render, row, text, PNG};
 
 fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-objects", who, files)
@@ -34,14 +24,8 @@ fn published(dir: &Path) -> Vec<String> {
 }
 
 fn members(dir: &Path, route: &str) -> Vec<String> {
-    let out = render(dir);
-    let page = String::from_utf8(
-        out.get(route)
-            .unwrap_or_else(|| panic!("no listing at {route} (routes: {:?})", out.keys()))
-            .clone(),
-    )
-    .expect("the listing is utf-8");
-    page.split("href=\"")
+    text(&render(dir), route)
+        .split("href=\"")
         .skip(1)
         .filter_map(|s| s.split('"').next())
         .filter(|h| h.starts_with("/gallery/"))
@@ -49,26 +33,20 @@ fn members(dir: &Path, route: &str) -> Vec<String> {
         .collect()
 }
 
-fn row<'a>(db: &'a SiteDb, rel: &str) -> &'a Row {
-    db.rows
-        .iter()
-        .find(|r| r.rel.to_string_lossy() == rel)
-        .unwrap_or_else(|| panic!("no row at {rel}"))
-}
-
-/// The objects rule is `on_demand`, so an image it claims is published only
+/// Under `on_demand`, an image the objects rule claims is published only
 /// when another output references it. Nothing here references one, so the
 /// tree catch-all claimed any image in `published`. `db.by_name` and
 /// `width`/`height` are set only for rows an objects glob matched, so they
 /// prove the same ownership from the load side.
-fn case_config(glob: &str) -> String {
+fn config(glob: &str, on_demand: bool, views: &str) -> String {
+    let on_demand = if on_demand { "on_demand = true\n" } else { "" };
     format!(
         "extends = \"none\"\n\
          [site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
          [[collections]]\nname = \"objects\"\n\n\
-         [[collections.rules]]\nmatch = \"{glob}\"\nroute = \"/{{path}}\"\non_demand = true\n\n\
+         [[collections.rules]]\nmatch = \"{glob}\"\nroute = \"/{{path}}\"\n{on_demand}\n\
          [[collections]]\nname = \"entries\"\nsource = \".\"\n\n\
-         [[collections.rules]]\nmatch = \"**/*\"\nroute = \"/{{path}}\"\n"
+         [[collections.rules]]\nmatch = \"**/*\"\nroute = \"/{{path}}\"\n{views}"
     )
 }
 
@@ -80,7 +58,10 @@ fn an_upper_cased_extension_is_claimed_by_the_same_glob() {
     let dir = site(
         "case",
         &[
-            ("grackle.toml", case_config("**/*.{png,jpg}").as_bytes()),
+            (
+                "grackle.toml",
+                config("**/*.{png,jpg}", true, "").as_bytes(),
+            ),
             ("assets/lower.png", PNG),
             ("assets/UPPER.PNG", PNG),
             ("notes.txt", b"Bytes.\n"),
@@ -96,11 +77,7 @@ fn an_upper_cased_extension_is_claimed_by_the_same_glob() {
             "{rel} lost its header read"
         );
     }
-    assert_eq!(
-        db.by_name.values().map(|v| v.len()).sum::<usize>(),
-        2,
-        "both images got a header read"
-    );
+    assert_eq!(picture_count(&db), 2, "both images got a header read");
 
     let urls = published(&dir);
     assert!(
@@ -120,7 +97,10 @@ fn case_insensitivity_widens_nothing_but_the_case() {
     let dir = site(
         "control",
         &[
-            ("grackle.toml", case_config("**/*.{png,jpg}").as_bytes()),
+            (
+                "grackle.toml",
+                config("**/*.{png,jpg}", true, "").as_bytes(),
+            ),
             ("assets/UPPER.PNG", PNG),
             ("notes.TXT", b"Bytes.\n"),
         ],
@@ -136,15 +116,11 @@ fn case_insensitivity_widens_nothing_but_the_case() {
 #[test]
 fn one_extension_leaving_the_glob_empties_the_gallery() {
     let cfg = |exts: &str| {
-        format!(
-            "extends = \"none\"\n\
-             [site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
-             [[collections]]\nname = \"objects\"\n\n\
-             [[collections.rules]]\nmatch = \"gallery/**/*.{exts}\"\nroute = \"/{{path}}\"\n\n\
-             [[collections]]\nname = \"entries\"\nsource = \".\"\n\n\
-             [[collections.rules]]\nmatch = \"**/*\"\nroute = \"/{{path}}\"\n\n\
-             [views.gallery]\npath = \"/photos/\"\nfrom = \"objects\"\n\
-             order_by = \"name\"\nlayout = \"card\"\ntitle = \"Photos\"\n"
+        config(
+            &format!("gallery/**/*.{exts}"),
+            false,
+            "\n[views.gallery]\npath = \"/photos/\"\nfrom = \"objects\"\n\
+             order_by = \"name\"\nlayout = \"card\"\ntitle = \"Photos\"\n",
         )
     };
     let dir = site(
@@ -155,11 +131,7 @@ fn one_extension_leaving_the_glob_empties_the_gallery() {
             ("gallery/two.jpg", PNG),
         ],
     );
-    assert_eq!(
-        load(&dir).by_name.values().map(|v| v.len()).sum::<usize>(),
-        2,
-        "both jpgs are pictures"
-    );
+    assert_eq!(picture_count(&load(&dir)), 2, "both jpgs are pictures");
     assert_eq!(
         members(&dir, "/photos/"),
         vec!["/gallery/one.jpg", "/gallery/two.jpg"],
@@ -168,7 +140,7 @@ fn one_extension_leaving_the_glob_empties_the_gallery() {
 
     std::fs::write(dir.join("grackle.toml"), cfg("{png}")).unwrap();
     assert_eq!(
-        load(&dir).by_name.values().map(|v| v.len()).sum::<usize>(),
+        picture_count(&load(&dir)),
         0,
         "with `jpg` gone from the glob nothing claims the gallery"
     );

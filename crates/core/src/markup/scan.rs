@@ -167,6 +167,7 @@ fn expand_inner(
             break;
         };
         let inner = rest[next + 2..next + end].trim().to_string();
+        let after = &rest[next + end + close.len()..];
         out.push_str(&rest[..next]);
 
         if is_tag {
@@ -177,7 +178,6 @@ fn expand_inner(
                 let args = parse_args(args_str)
                     .map_err(|e| anyhow::anyhow!("{source}: {{% {name} %}}: {e}"))?;
                 if tmpl.contains("{body}") {
-                    let after = &rest[next + end + close.len()..];
                     let Some((body_end, resume)) = find_end_tag(after, name) else {
                         bail!("{source}: {{% {name} %}} has no matching {{% end{name} %}}");
                     };
@@ -194,7 +194,7 @@ fn expand_inner(
                     rest = &after[resume..];
                 } else {
                     out.push_str(&fill(tmpl, &args, None, eval_arg)?);
-                    rest = &rest[next + end + close.len()..];
+                    rest = after;
                 }
                 continue;
             }
@@ -211,7 +211,7 @@ fn expand_inner(
             Some(r) => out.push_str(&r),
             None => out.push_str(&rest[next..next + end + close.len()]),
         }
-        rest = &rest[next + end + close.len()..];
+        rest = after;
     }
     out.push_str(rest);
     Ok(out)
