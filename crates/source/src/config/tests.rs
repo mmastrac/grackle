@@ -1368,6 +1368,15 @@ fn cyclic_chain_terminates() {
     let c = cfg("[views.a]\nfrom = \"b\"\n\n[views.b]\nfrom = \"a\"\n");
     let e = c.query("a").unwrap_err().to_string();
     assert!(e.contains("cyclic"), "unexpected error: {e}");
+    assert_eq!(c.from_cycle("a"), Some("a"));
+    assert_eq!(c.from_cycle("blog"), None);
+}
+
+/// `grouped_chain` walked the cycle forever, so `Config::load` never returned.
+#[test]
+fn a_cyclic_trail_is_refused() {
+    let e = cfg_err("trail = \"a\"\n[views.a]\nfrom = \"b\"\n[views.b]\nfrom = \"a\"\n");
+    assert!(e.contains("cyclic `from` chain at \"a\""), "{e}");
 }
 
 /// `[i18n] axis` defaults to "locale" in serde, so the axis pairs under

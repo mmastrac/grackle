@@ -829,11 +829,17 @@ impl Config {
     }
 
     /// The view and each view it composes `from` by a single name, nearest
-    /// first. Stops at a collection, a union, or an unknown name.
+    /// first. Stops at a collection, a union, an unknown name, or a cycle.
+    ///
+    /// A cycle truncates the chain rather than erroring. [`Config::query`]
+    /// reports it.
     pub fn chain<'a: 'b, 'b>(&'a self, name: &'b str) -> Vec<(&'b str, &'a View)> {
         let mut out = Vec::new();
         let mut cur = name;
         while let Some(v) = self.views.get(cur) {
+            if out.iter().any(|(n, _)| *n == cur) {
+                break;
+            }
             out.push((cur, v));
             let Some(n) = v.from.as_ref().and_then(From::single) else {
                 break;
@@ -841,6 +847,14 @@ impl Config {
             cur = n;
         }
         out
+    }
+
+    /// The view a `from` cycle closes on, when `name`'s chain has one.
+    pub fn from_cycle(&self, name: &str) -> Option<&str> {
+        let chain = self.chain(name);
+        let (_, last) = chain.last()?;
+        let next = last.from.as_ref().and_then(From::single)?;
+        chain.iter().any(|(n, _)| *n == next).then_some(next)
     }
 
     /// The `group_by` of each view along the chain, farthest first.

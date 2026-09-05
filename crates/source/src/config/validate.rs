@@ -291,6 +291,12 @@ impl Config {
                     knowns()
                 );
             }
+            if let Some(at) = cfg.from_cycle(name) {
+                anyhow::bail!(
+                    "collection {cname}: trail {name:?} composes a cyclic \
+                     `from` chain at {at:?}"
+                );
+            }
             let chain = cfg.grouped_chain(name);
             if chain.is_empty() {
                 anyhow::bail!(
