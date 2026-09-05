@@ -93,11 +93,13 @@ fn find_end_tag(s: &str, name: &str) -> Option<(usize, usize)> {
     let mut idx = 0;
     while let Some(start) = s[idx..].find("{%") {
         let start = idx + start;
-        let close = s[start..].find("%}")? + start;
+        let close = s[start + 2..].find("%}")? + start + 2;
         if s[start + 2..close].trim() == want {
             return Some((start, close + 2));
         }
-        idx = close + 2;
+        // Resume just past the opener: a degenerate `{%}` borrows the next
+        // tag's close, and skipping to it would swallow that tag.
+        idx = start + 2;
     }
     None
 }
@@ -163,7 +165,8 @@ fn expand_inner(
         };
         let is_tag = rest[next..].starts_with("{%");
         let close = if is_tag { "%}" } else { "}}" };
-        let Some(end) = rest[next..].find(close) else {
+        // The close is searched past the opener, so `{%}` is not a tag.
+        let Some(end) = rest[next + 2..].find(close).map(|e| e + 2) else {
             break;
         };
         let inner = rest[next + 2..next + end].trim().to_string();
@@ -232,6 +235,23 @@ mod tests {
             |e| Ok(format!("[{e}]")),
         )
         .unwrap()
+    }
+
+    /// The close was found inside the opener, so the slice ran backwards.
+    #[test]
+    fn a_degenerate_tag_stays_verbatim() {
+        assert_eq!(go("a {%} b", None), "a {%} b");
+        assert_eq!(go("{%}", None), "{%}");
+    }
+
+    /// `find_end_tag` sliced backwards the same way.
+    #[test]
+    fn a_degenerate_tag_inside_a_body() {
+        let w = widgets(&[("box", "<b>{body}</b>")]);
+        assert_eq!(
+            go("{% box %}a {%} b{% endbox %}", Some(&w)),
+            "<b>a {%} b</b>"
+        );
     }
 
     fn widgets(pairs: &[(&str, &str)]) -> BTreeMap<String, WidgetDef> {
