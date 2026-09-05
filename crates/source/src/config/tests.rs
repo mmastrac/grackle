@@ -1534,6 +1534,16 @@ fn string_hierarchy_fails_loud() {
     assert!(e.contains("no chains"), "{e}");
 }
 
+/// Both names read by code were called unused, so neither could be labelled.
+#[test]
+fn a_view_or_relation_name_is_a_string_key() {
+    let c = cfg("[views.notes]\nfrom = \"blog\"\n\n[i18n.strings]\nnotes = \"Notes\"\n");
+    assert_eq!(c.i18n_string("notes", ""), "Notes");
+    let c = cfg("[collections.relations.seealso]\nfrom = \"blog\"\n\n\
+         [i18n.strings]\nseealso = \"See also\"\n");
+    assert_eq!(c.i18n_string("seealso", ""), "See also");
+}
+
 #[test]
 fn an_i18n_name_must_name_a_declared_locale() {
     let c = cfg(

@@ -454,6 +454,16 @@ impl Config {
                     referenced.push(key);
                 }
             }
+            // `trails` titles a crumb with `i18n_string(<view name>)`, and an
+            // unlabelled relation heads its box with its own name.
+            referenced.extend(cfg.views.keys().map(String::as_str));
+            for c in cfg.collections.values() {
+                for (rname, r) in &c.relations {
+                    if r.label.is_none() {
+                        referenced.push(rname);
+                    }
+                }
+            }
             // The engine reads base keys by name from code ("home", "page",
             // "search" and so on), so no config reference names them.
             let base_keys = base_i18n_string_keys();
