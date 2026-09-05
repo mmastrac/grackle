@@ -19,9 +19,17 @@ theme = "almanac"
 
 # `shells/**` is build tooling, not content: a script shell's source is
 # input to the build, and without this the engine routed it as a static
-# page and served llms.py to the public. Joins the base's own excludes.
+# page and served llms.py to the public. The list replaces the base's
+# wholesale, so the base globs this site still wants are restated.
 [files]
-exclude = ["themes/**", "shells/**"]
+exclude = [
+  "themes/**",
+  "shells/**",
+  "**/node_modules",
+  "**/vendor",
+  "_cache/**",
+  "@.gitignore",
+]
 
 # ---------------------------------------------------------------- posts
 

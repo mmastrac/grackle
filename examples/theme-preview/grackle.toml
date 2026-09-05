@@ -111,8 +111,16 @@ values = [
 ]
 field = "theme"
 
+# The list replaces the base's wholesale, so the base globs this site still
+# wants are restated.
 [files]
-exclude = ["themes/**"]
+exclude = [
+  "themes/**",
+  "**/node_modules",
+  "**/vendor",
+  "_cache/**",
+  "@.gitignore",
+]
 
 [[collections]]
 name = "entries"
