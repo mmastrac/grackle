@@ -119,6 +119,9 @@ pub fn last_commits(root: &Path) -> HashMap<PathBuf, GitMeta> {
     // it, which is how `row.rel` is keyed. `root` may sit below the repository
     // root.
     let args = [
+        // `--name-only` octal-quotes a non-ASCII path without this.
+        "-c",
+        "core.quotePath=false",
         "log",
         "--no-merges",
         "--name-only",
@@ -179,6 +182,34 @@ mod tests {
         assert_eq!(m[&PathBuf::from("a.md")].commit, "h1");
         assert_eq!(m[&PathBuf::from("a.md")].comment, "fix a");
         assert_eq!(m[&PathBuf::from("b.md")].lastmod, "2026-07-20");
+    }
+
+    /// A quoted path never matched `row.rel`, so those rows had no `git.*`.
+    #[test]
+    fn a_non_ascii_path_keys_the_map() {
+        let dir = std::env::temp_dir().join("grackle-git-non-ascii");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        };
+        if !git(&["init", "-q", "."]) {
+            return;
+        }
+        assert!(git(&["config", "user.email", "t@t"]));
+        assert!(git(&["config", "user.name", "t"]));
+        std::fs::write(dir.join("café.md"), "x").unwrap();
+        assert!(git(&["add", "-A"]));
+        assert!(git(&["commit", "-qm", "one"]));
+        let m = last_commits(&dir);
+        assert!(m.contains_key(&PathBuf::from("café.md")), "{m:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
