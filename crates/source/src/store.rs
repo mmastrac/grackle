@@ -43,14 +43,17 @@ pub enum FmFmt {
 
 /// Splits `text` into the fence format, the front matter block, and the body.
 ///
-/// The opening fence must start at byte 0. The closing fence must be a whole
-/// line equal to the opening fence, with an optional trailing `\r`. If no
-/// closing fence is found, this returns `(None, "", text)`.
+/// The opening fence is [`opens_front_matter`]'s: a whole line at byte 0. The
+/// closing fence must be a whole line equal to it, with an optional trailing
+/// `\r`. If no closing fence is found, this returns `(None, "", text)`, which
+/// [`opens_front_matter`] tells apart from a file that opened none.
 pub fn split_front_matter(text: &str) -> (Option<FmFmt>, &str, &str) {
-    let (fence, fmt) = match text.as_bytes() {
-        [b'-', b'-', b'-', ..] => ("---", FmFmt::Yaml),
-        [b'+', b'+', b'+', ..] => ("+++", FmFmt::Toml),
-        _ => return (None, "", text),
+    if !opens_front_matter(text) {
+        return (None, "", text);
+    }
+    let (fence, fmt) = match text.as_bytes()[0] {
+        b'-' => ("---", FmFmt::Yaml),
+        _ => ("+++", FmFmt::Toml),
     };
     let rest = &text[fence.len()..];
     let rest = rest.strip_prefix('\n').unwrap_or(rest);
@@ -95,7 +98,9 @@ pub fn peek_front_matter(path: &Path) -> bool {
     }
 }
 
-fn opens_front_matter(text: impl AsRef<[u8]>) -> bool {
+/// Reports whether `text` opens with a fence line: `---` or `+++` then a
+/// line break.
+pub fn opens_front_matter(text: impl AsRef<[u8]>) -> bool {
     matches!(
         text.as_ref(),
         [b'-', b'-', b'-', b'\n' | b'\r', ..] | [b'+', b'+', b'+', b'\n' | b'\r', ..]
@@ -365,6 +370,17 @@ mod tests {
         assert_eq!(fmt, Some(FmFmt::Toml));
         assert_eq!(toml, "title = \"x\"\n");
         assert_eq!(body, "hello\n");
+    }
+
+    /// `----` opened a block, so a later `---` line ate the text between.
+    #[test]
+    fn four_dashes_open_no_block() {
+        let text = "----\nnot front matter\n---\nhello\n";
+        let (fmt, block, body) = split_front_matter(text);
+        assert_eq!(fmt, None);
+        assert_eq!(block, "");
+        assert_eq!(body, text);
+        assert!(!opens_front_matter(text));
     }
 
     #[test]

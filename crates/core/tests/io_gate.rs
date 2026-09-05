@@ -184,3 +184,20 @@ fn front_matter_beats_the_implied_title() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An unclosed fence loaded as a bodyless default, with `---` left in the body.
+#[test]
+fn an_unclosed_fence_is_refused() {
+    let dir = site(
+        "unclosed",
+        &format!(
+            "{HEAD}\n  [[collections.rules]]\n  match = \"**/*.md\"\n  \
+             route = \"/{{stem}}/\"\n"
+        ),
+        &[("note.md", "---\ntitle: X\n\nBody with no closing fence.\n")],
+    );
+    let e = support::load_err(&dir);
+    assert!(e.contains("note.md"), "{e}");
+    assert!(e.contains("no later line closes"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

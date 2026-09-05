@@ -506,6 +506,12 @@ pub(crate) fn read_front_matter(path: &Path) -> Result<(store::FrontMatter, usiz
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let (fmt, block, body) = store::split_front_matter(&text);
+    if fmt.is_none() && store::opens_front_matter(&text) {
+        anyhow::bail!(
+            "{}: front matter opens with a fence that no later line closes",
+            path.display()
+        );
+    }
     let fm = if block.trim().is_empty() {
         store::FrontMatter::default()
     } else {
