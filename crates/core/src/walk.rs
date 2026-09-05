@@ -158,6 +158,7 @@ pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
             while let Some(k) = after[j] {
                 j = k;
                 hops += 1;
+                // A cycle has no head. `traverse` reports it.
                 if hops > rows.len() {
                     break;
                 }
@@ -180,27 +181,38 @@ pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
             slot(i, parent[i]);
         }
     }
-    for i in 0..rows.len() {
-        let Some(t) = after[i] else { continue };
-        let list: &mut Vec<usize> = match parent[i] {
-            Some(p) => &mut children[p],
-            None => &mut roots,
-        };
-        let mut at = match list.iter().position(|&x| x == t) {
-            Some(p) => p + 1,
-            None => list.len(),
-        };
-        while at < list.len() && after[list[at]].is_some() {
-            at += 1;
+    // An override row waits for its target, so a target later in view order
+    // still lands ahead of it. Rows left waiting form a cycle.
+    let mut pending: Vec<usize> = (0..rows.len()).filter(|&i| after[i].is_some()).collect();
+    while !pending.is_empty() {
+        let mut waiting = Vec::new();
+        for &i in &pending {
+            let Some(t) = after[i] else { continue };
+            let list: &mut Vec<usize> = match parent[i] {
+                Some(p) => &mut children[p],
+                None => &mut roots,
+            };
+            let Some(pos) = list.iter().position(|&x| x == t) else {
+                waiting.push(i);
+                continue;
+            };
+            let mut at = pos + 1;
+            while at < list.len() && after[list[at]].is_some() {
+                at += 1;
+            }
+            list.insert(at, i);
         }
-        list.insert(at, i);
+        if waiting.len() == pending.len() {
+            break;
+        }
+        pending = waiting;
     }
 
     traverse(view, rows, roots, children)
 }
 
-// Each row is placed in a single list. A row missing from `seq` therefore
-// sits under a chain that never reaches a root, and that is a cycle.
+// Each row is placed in a single list, so a row missing from `seq` sits on a
+// `parent` or `prev_sibling` chain that never reaches a root.
 fn traverse(
     view: &str,
     rows: &[&Row],
@@ -220,8 +232,8 @@ fn traverse(
             .collect();
         off.sort();
         bail!(
-            "view {view:?}: the walk's shape loops — these rows are their \
-             own ancestors: {}",
+            "view {view:?}: the walk's shape loops, so these rows never \
+             reach a root: {}",
             off.join(", ")
         );
     }
@@ -462,8 +474,36 @@ mod tests {
         ];
         let refs: Vec<&Row> = rows.iter().collect();
         let e = format!("{:#}", tables("v", &refs).unwrap_err());
-        assert!(e.contains("own ancestors"), "{e}");
+        assert!(e.contains("never reach a root"), "{e}");
         assert!(e.contains("a/index.md") && e.contains("a/x.md"), "{e}");
+    }
+
+    /// Both rows were appended, so the cycle built a walk instead of failing.
+    #[test]
+    fn a_sibling_cycle_is_refused() {
+        let rows = [
+            with(row("a.md", "/a/"), "prev_sibling", "b.md"),
+            with(row("b.md", "/b/"), "prev_sibling", "a.md"),
+        ];
+        let refs: Vec<&Row> = rows.iter().collect();
+        let e = format!("{:#}", tables("v", &refs).unwrap_err());
+        assert!(e.contains("never reach a root"), "{e}");
+        assert!(e.contains("a.md") && e.contains("b.md"), "{e}");
+    }
+
+    /// A target later in view order was unplaced, so the row went to the end.
+    #[test]
+    fn a_forward_target_still_lands() {
+        let rows = [
+            row("a.md", "/a/"),
+            with(row("d.md", "/d/"), "prev_sibling", "c.md"),
+            row("b.md", "/b/"),
+            with(row("c.md", "/c/"), "prev_sibling", "a.md"),
+        ];
+        let refs: Vec<&Row> = rows.iter().collect();
+        let f = forest("v", &refs).unwrap();
+        let order: Vec<&str> = f.seq.iter().map(|&i| refs[i].url.as_str()).collect();
+        assert_eq!(order, ["/a/", "/c/", "/d/", "/b/"]);
     }
 
     #[test]

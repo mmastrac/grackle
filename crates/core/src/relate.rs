@@ -791,7 +791,7 @@ mod tests {
             Err(e) => e,
             Ok(_) => panic!("a cycle must fail construction"),
         };
-        assert!(format!("{e:#}").contains("own ancestors"), "{e:#}");
+        assert!(format!("{e:#}").contains("never reach a root"), "{e:#}");
     }
 
     #[test]
