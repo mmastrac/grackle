@@ -82,8 +82,8 @@ fn to_html<'a>(node: &'a AstNode<'a>, opts: &Options) -> String {
 
 /// A rendered markdown document.
 ///
-/// Pages emit `whole`. Headings read `blocks`, so the two must agree, and
-/// `concat_equals_whole_over_corpus` checks that they do.
+/// Pages emit `whole`. `blocks` is the same content split for slicing and
+/// previews, and carries its own heading ids.
 pub struct Doc {
     /// The full render.
     pub whole: String,
@@ -162,9 +162,13 @@ pub fn render_source(
 pub use grackle_model::Heading;
 
 impl Doc {
-    /// Returns the headings in `blocks`, with the ids comrak wrote.
+    /// Returns the headings of `whole`, with the ids comrak wrote there.
+    ///
+    /// Pages emit `whole`, so these ids are the ones a fragment link can
+    /// reach. The same heading rendered into `blocks` may carry a different
+    /// id, since comrak dedups per formatter run.
     pub fn headings(&self) -> Vec<Heading> {
-        grackle_db::Content::new(self.blocks.clone())
+        grackle_db::Content::from_html_document(&self.whole)
             .headings()
             .into_iter()
             .map(|h| Heading {
@@ -247,11 +251,17 @@ mod tests {
         assert_eq!(hs[2].level, 2);
         for h in &hs {
             let target = format!("id=\"{}\"", h.id);
-            assert!(
-                d.blocks.iter().any(|b| b.contains(&target)),
-                "{target} not emitted"
-            );
+            assert!(d.whole.contains(&target), "{target} not emitted");
         }
+    }
+
+    /// Both headings read `notes`, so every toc link hit the first one.
+    #[test]
+    fn repeated_heading_text_dedups() {
+        let d = render_doc("## Notes\n\ntext\n\n## Notes\n\nmore\n");
+        let ids: Vec<String> = d.headings().into_iter().map(|h| h.id).collect();
+        assert_eq!(ids, ["notes", "notes-1"]);
+        assert!(d.whole.contains(r#"id="notes-1""#));
     }
 
     #[test]
@@ -265,7 +275,7 @@ mod tests {
 mod block_tests {
     use super::*;
 
-    /// Pages emit `whole` and headings read `blocks`, so the two must agree.
+    /// Previews emit blocks, so their concat must rebuild the page.
     #[test]
     fn concat_equals_whole_over_corpus() {
         let root = crate::workspace_root().join("examples/field-notes");
