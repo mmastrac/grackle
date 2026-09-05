@@ -1,13 +1,4 @@
-//! A table: rows of one type, and everything you can do to them without
-//! knowing what that type is.
-//!
-//! A row here is whatever answers `filter::Row`: a name goes in, a typed
-//! value comes out. That contract is what lets one `matching` serve every row
-//! type a caller defines.
-//!
-//! Every index in this engine names rows by `Key`, so a query result composes
-//! with an index result without either knowing what the other selected on,
-//! and a set outlives the load it was built against.
+//! A row store looked up by `Key`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -20,23 +11,22 @@ use crate::index::{self, Collision};
 use crate::key::{Key, Keyed};
 use crate::view::View;
 
-/// Rows of one type, in load order.
+/// Rows in a stored order, plus a map from key to position.
 ///
-/// Derefs to a slice, so reading a table reads like reading the `Vec` it
-/// wraps. Writing does not: rows go in through `push`/`extend` and come out
-/// through queries, which is what keeps an index from silently outliving the
-/// rows it points at.
+/// The caller must keep keys unique within one table. If two rows share a
+/// key, `get` returns the later row and both rows stay in iteration.
+/// Every method that reorders or removes rows rebuilds the map. There is no
+/// `DerefMut`, so rows cannot be reordered or removed without it.
 #[derive(Debug, Serialize)]
 #[serde(transparent)]
 pub struct Table<R> {
     rows: Vec<R>,
-    /// Where each key currently sits. Rebuilt whenever the order changes, so
-    /// a `Key` a caller held across a sort still resolves.
     #[serde(skip)]
     at: HashMap<Key, usize>,
 }
 
 impl<R: Keyed> Table<R> {
+    /// A table over `rows`, kept in the given order.
     pub fn new(rows: Vec<R>) -> Table<R> {
         let mut t = Table {
             rows,
@@ -46,24 +36,26 @@ impl<R: Keyed> Table<R> {
         t
     }
 
+    /// Appends `row`.
     pub fn push(&mut self, row: R) {
         self.at.insert(row.key().clone(), self.rows.len());
         self.rows.push(row);
     }
 
+    /// Appends every row in `rows`, in order.
     pub fn extend(&mut self, rows: impl IntoIterator<Item = R>) {
         for r in rows {
             self.push(r);
         }
     }
 
-    /// Drop rows that fail the predicate. Held `Key`s still resolve
-    /// afterwards, as they do across `sort_by`.
+    /// Keeps the rows `f` accepts and drops the rest.
     pub fn retain(&mut self, f: impl FnMut(&R) -> bool) {
         self.rows.retain(f);
         self.reindex();
     }
 
+    /// Reorders the rows by `cmp`. Held keys still resolve afterwards.
     pub fn sort_by(&mut self, cmp: impl FnMut(&R, &R) -> std::cmp::Ordering) {
         self.rows.sort_by(cmp);
         self.reindex();
@@ -77,26 +69,27 @@ impl<R: Keyed> Table<R> {
         }
     }
 
-    /// The row a key names.
+    /// The row `key` names.
     pub fn get(&self, key: &Key) -> Option<&R> {
         self.at.get(key).map(|&i| &self.rows[i])
     }
 
-    /// Mutable access, for the passes that revise a row after the table is
-    /// built.
+    /// The row `key` names, mutably. The caller must leave the row's key
+    /// unchanged, since the position map is not rebuilt.
     pub fn get_mut(&mut self, key: &Key) -> Option<&mut R> {
         let i = *self.at.get(key)?;
         self.rows.get_mut(i)
     }
 
-    /// Mutate every row in place. A caller revises fields, so keys are
-    /// unchanged and the position index stays valid.
+    /// Every row, mutably. The caller must leave each row's key unchanged,
+    /// since the position map is not rebuilt.
     pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, R> {
         self.rows.iter_mut()
     }
 
-    /// A unique index over this table: at most one row per key, a second
-    /// claim is a `Collision` naming both.
+    /// One row per index key. A row for which `key` returns `None` is left
+    /// out. If two rows yield the same index key, this returns a `Collision`
+    /// naming both.
     pub fn unique_index<K: Eq + Hash + Clone>(
         &self,
         key: impl Fn(&R) -> Option<K>,
@@ -104,7 +97,7 @@ impl<R: Keyed> Table<R> {
         index::unique(&self.rows, key)
     }
 
-    /// A non-unique index: a row joins the list of every key it yields.
+    /// Every row under each index key it yields, in index key order.
     pub fn multi_index<K: Ord, I: IntoIterator<Item = K>>(
         &self,
         keys: impl Fn(&R) -> I,
@@ -114,13 +107,13 @@ impl<R: Keyed> Table<R> {
 }
 
 impl<R: Row + Keyed> Table<R> {
-    /// The rows a filter admits, in table order.
+    /// The rows `f` accepts, in table order.
     pub fn matching<'a>(&'a self, f: &'a Filter) -> impl Iterator<Item = &'a R> {
         self.rows.iter().filter(move |r| f.eval(*r))
     }
 
-    /// The keys a filter admits, in table order, for callers that name the
-    /// rows rather than read them.
+    /// The keys of the rows `f` accepts, in table order. Keys stay valid
+    /// across `sort_by` and `retain`, where borrowed rows do not.
     pub fn select(&self, f: &Filter) -> Vec<Key> {
         self.rows
             .iter()
@@ -129,12 +122,8 @@ impl<R: Row + Keyed> Table<R> {
             .collect()
     }
 
-    /// The keys a filter admits within `within`, a set the caller narrowed
-    /// by something the query language cannot say (a locale, a collection).
-    ///
-    /// Order follows `within`, so a caller that sorted its subset keeps that
-    /// sort. A key naming no row is dropped: `within` may have been built
-    /// against an earlier load, which is the whole reason these are keys.
+    /// The keys in `within` whose rows `f` accepts, in the order of `within`.
+    /// A key naming no row is dropped.
     pub fn select_within(&self, within: &[Key], f: &Filter) -> Vec<Key> {
         within
             .iter()
@@ -143,16 +132,16 @@ impl<R: Row + Keyed> Table<R> {
             .collect()
     }
 
-    /// Resolve a view over the whole table.
+    /// Resolves `v` over every row, starting from table order.
     pub fn view(&self, v: &View) -> Vec<Key> {
         let all: Vec<Key> = self.rows.iter().map(|r| r.key().clone()).collect();
         self.view_within(&all, v)
     }
 
-    /// Resolve a view within `within`.
+    /// Resolves `v` over the rows `within` names, starting from that order.
     ///
-    /// Sorting is stable, so a view with no `order_by` keeps `within`'s order
-    /// and a partial sort leaves ties as they came.
+    /// The sort is stable: an empty `order_by` keeps the order of `within`,
+    /// and ties keep it. `limit` truncates after the sort.
     pub fn view_within(&self, within: &[Key], v: &View) -> Vec<Key> {
         let mut out = self.select_within(within, &v.filter);
         if !v.order_by.is_empty() {
@@ -257,7 +246,6 @@ mod tests {
         assert_eq!(names(&table().select(&f)), ["b", "c"]);
     }
 
-    /// Reordering the table leaves every selected key still naming its row.
     #[test]
     fn keys_survive_a_reorder() {
         let mut t = table();
@@ -276,8 +264,6 @@ mod tests {
         assert_eq!(got, vec![2, 3]);
     }
 
-    /// `select_within` keeps the caller's ordering, which is what lets a
-    /// sorted set stay sorted through a second narrowing.
     #[test]
     fn select_within_follows_the_subset_order() {
         let f = Filter::parse("n >= 2", &schema()).unwrap();
@@ -285,8 +271,6 @@ mod tests {
         assert_eq!(names(&table().select_within(&within, &f)), ["c", "b"]);
     }
 
-    /// A key naming no row is dropped, which is how a set built against an
-    /// earlier load degrades.
     #[test]
     fn select_within_ignores_keys_that_name_nothing() {
         let within = [Key::new("a"), Key::new("gone")];

@@ -1,23 +1,19 @@
-//! A view: which rows, in what order, how many.
-//!
-//! Narrow, sort, truncate. Naming them together makes a view a value a caller
-//! can build, pass around and resolve, rather than a shape three functions
-//! happen to share.
-//!
-//! Where the rows came from and what the resolved keys become are the
-//! caller's. So is grouping, still entangled with route templates there.
-
 use crate::filter::Filter;
 
-/// One level of a sort, in priority order.
+/// One sort key: a field name and a direction.
+///
+/// `Value::order` compares the values. Two values of different types compare
+/// equal.
 #[derive(Debug, Clone)]
 pub struct Order {
+    /// The field name handed to `Row::field`.
     pub column: String,
-    /// Reverse the values. Nulls stay last either way (see `Value::order`).
+    /// Reverses the comparison. A `Null` sorts last in both directions.
     pub desc: bool,
 }
 
 impl Order {
+    /// Returns an ascending sort on `column`.
     pub fn asc(column: impl Into<String>) -> Order {
         Order {
             column: column.into(),
@@ -25,6 +21,7 @@ impl Order {
         }
     }
 
+    /// Returns a descending sort on `column`.
     pub fn desc(column: impl Into<String>) -> Order {
         Order {
             column: column.into(),
@@ -33,20 +30,22 @@ impl Order {
     }
 }
 
-/// A selection over a table.
+/// A query over a table: filter, then sort, then truncate.
 ///
-/// `order_by` is a list because a single column rarely settles it: a tie on
-/// the sort column has to break somewhere, and leaving that to the table's
-/// load order makes output depend on directory iteration.
+/// `Table::view` runs it. The sort is stable. Rows that tie on every `Order`,
+/// and every row when `order_by` is empty, keep the order they came in.
 #[derive(Debug, Clone)]
 pub struct View {
     pub filter: Filter,
+    /// Sort keys in priority order. A later key breaks ties left by an
+    /// earlier one.
     pub order_by: Vec<Order>,
+    /// Keeps only the first `n` keys after the sort.
     pub limit: Option<usize>,
 }
 
 impl View {
-    /// Everything, in table order.
+    /// Returns a view with no filter, no sort and no limit.
     pub fn all() -> View {
         View {
             filter: Filter::always(),
@@ -55,16 +54,19 @@ impl View {
         }
     }
 
+    /// Sets the filter.
     pub fn filter(mut self, f: Filter) -> View {
         self.filter = f;
         self
     }
 
+    /// Sets the sort keys.
     pub fn order(mut self, order: Vec<Order>) -> View {
         self.order_by = order;
         self
     }
 
+    /// Sets the limit. `None` removes it.
     pub fn limit(mut self, n: Option<usize>) -> View {
         self.limit = n;
         self
@@ -78,7 +80,6 @@ mod tests {
     use crate::key::{Key, Keyed};
     use crate::table::Table;
 
-    /// `(name, rank)` where a `None` rank is a null column.
     struct Fixture(&'static str, Option<i64>, Key);
 
     impl Fixture {
@@ -127,15 +128,12 @@ mod tests {
         assert_eq!(names(&table(), &v), vec!["b", "c", "d", "a"]);
     }
 
-    /// Descending reverses the values and leaves nulls at the end, so newest
-    /// first still puts the undated last.
     #[test]
     fn a_null_column_sorts_last_descending_too() {
         let v = View::all().order(vec![Order::desc("rank")]);
         assert_eq!(names(&table(), &v), vec!["c", "d", "b", "a"]);
     }
 
-    /// Ties fall through to the next key, which is why `order_by` is a list.
     #[test]
     fn later_keys_break_ties() {
         let v = View::all().order(vec![Order::desc("rank"), Order::asc("name")]);
@@ -161,7 +159,6 @@ mod tests {
         assert_eq!(names(&table(), &v), vec!["c", "d"]);
     }
 
-    /// A sort with no keys must not disturb a set the caller already ordered.
     #[test]
     fn view_within_keeps_the_callers_order_when_unsorted() {
         let t = table();

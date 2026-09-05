@@ -1,7 +1,7 @@
 //! DOM assembly: part maps, binders, themes, and the render chain.
 //!
-//! Producers fill typed parts; fragments place them; `chain` decides which
-//! rung of root -> document -> content a row enters at.
+//! Producers fill typed parts and fragments place them. `chain` decides which
+//! rung of root, document or content a row enters at.
 
 pub mod base;
 pub mod binder;

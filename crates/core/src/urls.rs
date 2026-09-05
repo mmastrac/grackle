@@ -1,43 +1,33 @@
-//! URL-set parity against a reference build.
+//! URL parity between a build and a directory holding a reference build.
 //!
-//! A missing URL breaks a link the reference site answered, so it exits
-//! non-zero. An extra URL is usually content published since the reference was
-//! built, so it is reported only.
-//!
-//! The reference is any directory of built output, `_site-prod`, or a tree
-//! rsynced from the server.
-//!
-//! Derived assets are exempt: both sides go through `parity_set`, so a
-//! changed thumbnail scheme cannot register as a difference on one side.
+//! A reference URL the build lacks fails the `urls` command. A URL only the
+//! build publishes is printed and passes.
 
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Map a built file to the URL a server would answer it at.
-///
-/// `index.html` is the directory itself (`blog/2022/index.html` ->
-/// `/blog/2022/`). Everything else is its own path. Returns `None` for
-/// dotfiles and for paths under a dot directory.
+/// Inverse of `pipeline::out_path`, so reference URLs take the same form as
+/// `SiteOutput` keys.
 fn url_of(rel: &Path) -> Option<String> {
     let s = rel.to_str()?.replace('\\', "/");
     if s.starts_with('.') || s.contains("/.") {
         return None;
     }
     Some(match s.strip_suffix("index.html") {
-        // The leading slash turns a root "index.html" into "/".
         Some(dir) => format!("/{dir}"),
         None => format!("/{s}"),
     })
 }
 
-/// Whether `url` is a derived asset that parity skips.
+/// Returns true if `url` starts with any of `prefixes`.
 pub fn exempt(url: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|p| url.starts_with(p.as_str()))
 }
 
-/// Filters a URL set to the addressable, parity-bearing ones. Both sides go
-/// through this, so an exemption or a dotfile counts the same on each.
+/// Filters `urls` to the ones the comparison counts. Exempt prefixes and
+/// dotfile basenames drop. Both sides pass through here, so a dotfile or an
+/// exempt URL counts the same on each.
 pub fn parity_set<I: IntoIterator<Item = String>>(
     urls: I,
     exempt_prefixes: &[String],
@@ -49,7 +39,9 @@ pub fn parity_set<I: IntoIterator<Item = String>>(
         .collect()
 }
 
-/// Every URL a directory of built output would serve.
+/// Returns every URL a server would answer from the built output under `root`.
+///
+/// Unreadable entries and non-UTF-8 paths are skipped.
 pub fn urls_in_dir(root: &Path) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     for e in walkdir::WalkDir::new(root)
@@ -70,15 +62,18 @@ pub fn urls_in_dir(root: &Path) -> Result<BTreeSet<String>> {
     Ok(out)
 }
 
-/// What the comparison found. Kept as data so the caller owns presentation and
-/// the exit code.
+/// The result of comparing a build's URL set against a reference set.
 pub struct Parity {
+    /// URLs in the reference that the build lacks.
     pub missing: Vec<String>,
+    /// URLs the build publishes that the reference lacks.
     pub extra: Vec<String>,
+    /// Count of URLs in both.
     pub shared: usize,
 }
 
 impl Parity {
+    /// Splits `ours` and `reference` into missing, extra and shared.
     pub fn compare(ours: &BTreeSet<String>, reference: &BTreeSet<String>) -> Parity {
         Parity {
             missing: reference.difference(ours).cloned().collect(),
@@ -87,11 +82,12 @@ impl Parity {
         }
     }
 
-    /// Returns true when nothing is missing. Extra URLs pass.
+    /// Returns true if `missing` is empty. `extra` has no effect on the result.
     pub fn ok(&self) -> bool {
         self.missing.is_empty()
     }
 
+    /// Prints the counts and up to `limit` URLs from each list to stdout.
     pub fn report(&self, limit: usize) {
         println!("  shared    {}", self.shared);
         print_capped(
@@ -104,8 +100,6 @@ impl Parity {
     }
 }
 
-/// One capped, labelled list for the parity report. Missing and extra share it
-/// so their formats cannot drift.
 fn print_capped(label: &str, note: &str, items: &[String], limit: usize) {
     println!("  {label:<9} {} ({note})", items.len());
     for u in items.iter().take(limit) {
@@ -138,16 +132,12 @@ mod tests {
         );
     }
 
-    /// `.htaccess` and friends would otherwise read as URLs one side is always
-    /// missing.
     #[test]
     fn dotfiles_are_not_urls() {
         assert!(url_of(Path::new(".htaccess")).is_none());
         assert!(url_of(Path::new("_thumbs/.htaccess")).is_none());
     }
 
-    /// The thumbnail scheme differs between builds, so parity has to drop
-    /// derived assets from both sides.
     #[test]
     fn derived_assets_are_exempt_on_both_sides() {
         let ex = vec!["/static/".to_string(), "/_thumbs/".to_string()];
@@ -164,8 +154,6 @@ mod tests {
     #[test]
     fn dotfiles_drop_from_both_sides() {
         let s = parity_set(["/.htaccess".to_string(), "/a/".to_string()], &[]);
-        // A count alone would pass if the filter kept the dotfile and dropped
-        // the page.
         assert_eq!(s, set(&["/a/"]));
     }
 

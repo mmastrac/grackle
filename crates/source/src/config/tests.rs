@@ -15,7 +15,8 @@ fn cfg_raw(views: &str) -> Config {
     c
 }
 
-/// The text every helper here parses: one posts collection, no base.
+// A bare key or a `[[collections.rules]]` table at the head of `views`
+// belongs to the `blog` collection. `TRAIL_CHAIN` relies on that.
 fn cfg_source(views: &str) -> String {
     format!(
         "root = \".\"\nextends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
@@ -23,20 +24,12 @@ fn cfg_source(views: &str) -> String {
     )
 }
 
-/// The same site as [`cfg`], projected through `profile`.
-///
-/// A projection is a config built through the ordinary entry point: the
-/// overlay merges into the merged table, the deserializer sees the result,
-/// and `validate` runs on it. The test drives what `Config::load_profile`
-/// drives, minus the filesystem.
 fn projected(views: &str, profile: &str) -> Result<Config> {
     let c = Config::from_toml_profile(&cfg_source(views), Some(profile))?;
     c.validate()?;
     Ok(c)
 }
 
-/// Parsed, with collections keyed and queries not yet folded, which is what
-/// the `merge_queries` checks below exercise.
 fn cfg_unmerged(views: &str) -> Config {
     let src = cfg_source(views);
     let mut c: Config = toml::from_str(&src).expect("test config should parse");
@@ -45,7 +38,6 @@ fn cfg_unmerged(views: &str) -> Config {
     c
 }
 
-/// The error `merge_queries` produces, as a full anyhow chain.
 fn merge_err(views: &str) -> String {
     let mut c = cfg_unmerged(views);
     format!(
@@ -55,7 +47,6 @@ fn merge_err(views: &str) -> String {
     )
 }
 
-/// The load-time error a config produces, as a full anyhow chain.
 fn cfg_err(views: &str) -> String {
     let c = cfg_raw(views);
     format!(
@@ -78,12 +69,9 @@ fn chain_flattens_and_conjoins_filters() {
         "#);
     let q = c.query("latest").unwrap();
     assert_eq!(q.base, ["blog"]);
-    // Outermost last, and every link in the chain must hold.
     assert_eq!(q.predicate().unwrap(), "(!draft && !hidden) && (!noindex)");
 }
 
-/// `[schema.fields]` is read as a bag and unions into every view, so a
-/// listing that declares no fields of its own still carries the row's hero.
 #[test]
 fn schema_fields_union_into_a_view() {
     let c = cfg("[views.recent]\nfrom = \"blog\"\n\
@@ -95,16 +83,12 @@ fn schema_fields_union_into_a_view() {
     );
 }
 
-/// The vocabulary is open: a name the engine has never heard of is a
-/// computed column like any other, typed by its expression.
 #[test]
 fn an_arbitrary_schema_field_is_accepted() {
     let c = cfg("[schema.fields]\nblurb = 'truncate_chars(content, 50)'\n");
     assert!(c.schema_fields().contains_key("blurb"));
 }
 
-/// The name is free, but the expression is still type-checked: a field whose
-/// body does not type is a load error naming the table and the field.
 #[test]
 fn a_malformed_schema_field_is_a_load_error() {
     let e = cfg_err("[schema.fields]\nbogus = 'as_html(4)'\n");
@@ -112,14 +96,12 @@ fn a_malformed_schema_field_is_a_load_error() {
     assert!(e.contains("bogus"), "{e}");
 }
 
-/// A computed field wants an expression; a literal is a load error.
 #[test]
 fn a_schema_field_literal_is_a_load_error() {
     let e = cfg_err("[schema.fields]\nhero = 42\n");
     assert!(e.contains("must be an expression"), "{e}");
 }
 
-/// An embedding is a computed field, found by its return type.
 #[test]
 fn the_embedding_field_is_found_by_type() {
     let c = cfg("[schema.fields]\nvec = 'embed(\"t: \" + title)'\n");
@@ -128,8 +110,6 @@ fn the_embedding_field_is_found_by_type() {
     assert!(cfg("").embedding_field().is_none(), "none declared");
 }
 
-/// One site, one embedding: `embedding_similarity` reads the site embedding,
-/// so a second field would be silently dead. The error names both.
 #[test]
 fn two_embedding_fields_are_a_load_error() {
     let e = cfg_err("[schema.fields]\na = 'embed(title)'\nb = 'embed(title)'\n");
@@ -137,8 +117,6 @@ fn two_embedding_fields_are_a_load_error() {
     assert!(e.contains("a, b"), "{e}");
 }
 
-/// The embed pass reads `[schema.fields]` only, so a view's embedding would
-/// never be embedded. Load refuses it rather than leave it inert.
 #[test]
 fn a_view_embedding_field_is_a_load_error() {
     let e =
@@ -147,7 +125,6 @@ fn a_view_embedding_field_is_a_load_error() {
     assert!(e.contains("[schema.fields]"), "{e}");
 }
 
-/// An ordering is a relation's rank; a column holding one would be dead.
 #[test]
 fn a_rank_typed_field_is_a_load_error() {
     let e = cfg_err("[schema.fields]\nord = 'rank(title)'\n");
@@ -157,8 +134,6 @@ fn a_rank_typed_field_is_a_load_error() {
     assert!(e.contains("only a relation's `rank`"), "{e}");
 }
 
-/// A search entry is a text expression, checked at load like a head value,
-/// and the error names its table and key.
 #[test]
 fn a_search_expression_is_checked_at_load() {
     let e = cfg_err("[schema.search.index]\nbogus = 'nope'\n");
@@ -168,14 +143,12 @@ fn a_search_expression_is_checked_at_load() {
     assert!(e.contains("[schema.search.store] bogus"), "{e}");
 }
 
-/// Weight zero contributes nothing to any score: dead config, refused.
 #[test]
 fn a_zero_boost_stream_is_a_load_error() {
     let e = cfg_err("[schema.search.index]\nt = { text = 'title', boost = 0 }\n");
     assert!(e.contains("boost = 0"), "{e}");
 }
 
-/// The bare spelling is boost 1, the table spelling carries its number.
 #[test]
 fn an_index_entry_spells_bare_or_boosted() {
     let c = cfg("[schema.search.index]\nbody = 'plain(content)'\n\
@@ -196,7 +169,6 @@ fn unfiltered_chain_has_no_predicate() {
     assert!(c.query("all").unwrap().predicate().is_none());
 }
 
-/// The rule that keeps composition from needing inheritance semantics.
 #[test]
 fn composing_over_a_materialized_view_is_an_error() {
     let c = cfg(r#"
@@ -217,8 +189,6 @@ fn composing_over_a_materialized_view_is_an_error() {
     );
 }
 
-/// Subdivision: a grouped view may compose over a grouped view, and the
-/// filters flatten straight through it.
 #[test]
 fn grouped_over_grouped_is_subdivision() {
     let c = cfg(r#"
@@ -238,8 +208,6 @@ fn grouped_over_grouped_is_subdivision() {
     assert_eq!(q.predicate().unwrap(), "!draft");
 }
 
-/// Only subdivision is defined: a non-grouped view over a grouped one has no
-/// meaning yet, and pagination combined with subdivision is unimplemented.
 #[test]
 fn non_grouped_over_grouped_is_an_error() {
     let c = cfg(r#"
@@ -274,9 +242,6 @@ fn subdividing_a_paginated_view_is_unimplemented() {
     assert!(e.contains("unimplemented"), "unexpected error: {e}");
 }
 
-/// Computed fields flow with rows through composition: declared
-/// once on a shared query view, visible to everything over it; nearest
-/// redeclaration wins.
 #[test]
 fn fields_inherit_along_over_nearest_wins() {
     let c = cfg(r#"
@@ -309,7 +274,6 @@ fn fields_inherit_along_over_nearest_wins() {
     );
 }
 
-/// The directory names the table, so it is written once.
 #[test]
 fn a_collection_takes_its_name_from_its_source_directory() {
     let c = Config::from_toml(
@@ -322,7 +286,6 @@ fn a_collection_takes_its_name_from_its_source_directory() {
     assert_eq!(names, vec!["posts", "recipes"]);
 }
 
-/// A rootward source has no directory to name it.
 #[test]
 fn a_root_collection_is_named_entries() {
     let c = Config::from_toml(
@@ -347,7 +310,6 @@ fn an_explicit_name_overrides_the_directory() {
     assert!(c.collections.contains_key("notes"));
 }
 
-/// Objects are matched by their rules' globs, so no directory names them.
 #[test]
 fn a_sourceless_collection_must_be_named() {
     let e = Config::from_toml(
@@ -371,22 +333,14 @@ fn two_collections_may_not_resolve_to_one_name() {
     assert!(e.contains("resolve to the name"), "{e}");
 }
 
-/// Layout names are open: themes invent faces by shipping `row--*`.
-/// Config only records the name; missing faces bail at render time.
+/// A layout names a theme fragment. Themes load in grackle-core at build,
+/// so the config loader has nothing to check the name against.
 #[test]
 fn an_unknown_layout_name_is_accepted_at_config_time() {
     let c = cfg("[views.x]\npath = \"/x/\"\nfrom = \"blog\"\nlayout = \"tag_index\"\n");
     assert_eq!(c.views["x"].layout.as_deref(), Some("tag_index"));
 }
 
-/// A set's `theme` can never apply: a set never lands, and an embedded set is
-/// content in the host's document, which wears one stylesheet. Declared and
-/// ignored, so load refuses it.
-///
-/// The controls are the point of the item: a route's theme is the shape this
-/// key exists for (its name is checked against the registry once the themes
-/// are loaded), and `layout`/`variant` on a set are live, since `{% view %}`
-/// dispatches on the one and renders through the other.
 #[test]
 fn a_set_may_not_declare_a_theme() {
     let e = cfg_err(
@@ -405,20 +359,6 @@ fn a_set_may_not_declare_a_theme() {
     assert_eq!(c.views["latest"].variant.as_deref(), Some("compact"));
 }
 
-/// A set may not wear a fold shell, because a fold lands at a route.
-///
-/// There is no routeless-fold shape. All four fold passes in `build.rs`
-/// (atom, sitemap, search, the script shells) iterate `db.routes` and reach a
-/// view through the route carrying it; a routeless view only reaches
-/// `db.views` via `insert_routeless`, which `{% view %}` embedding reads by
-/// layout and variant. Nothing reads `shell`. Both live outcomes are bad and
-/// neither says why: `from`-less, it reaches `build_pool_folds` and dies
-/// mid-build with "view x needs a route"; with a `from`, it goes quietly
-/// through `insert_routeless` and publishes nothing.
-///
-/// Mutation: delete the `declared_set`/fold check in `validate` and the first
-/// case validates clean (then dies late), the second validates and publishes
-/// nothing.
 #[test]
 fn a_set_may_not_wear_a_fold_shell() {
     for src in [
@@ -432,23 +372,16 @@ fn a_set_may_not_wear_a_fold_shell() {
         assert!(e.contains("declares no `path`"), "{e}");
         assert!(e.contains("[views.everything]"), "{e}");
     }
-    // The controls. A routed fold is the shape the key exists for, and a
-    // set with no shell is still an ordinary query.
     let c = cfg(
         "[views.everything]\npath = \"/sitemap.xml\"\nshell = \"sitemap\"\n\
              [views.latest]\nfrom = \"blog\"\nlimit = 3\n",
     );
     assert_eq!(c.views["everything"].shell.as_deref(), Some("sitemap"));
     assert!(c.views["latest"].shell.is_none());
-    // A map shell on a set is still the arity mistake `check_view` owns;
-    // this check does not steal that sentence.
     let e = cfg_err("[views.latest]\nfrom = \"blog\"\nshell = \"html\"\n");
     assert!(e.contains("is a map shell"), "{e}");
 }
 
-/// noindex is editorial and schema-declared (base.toml `[schema]`). An
-/// undeclared listing is indexed; `noindex = true` on a route stamps the
-/// field the head expression reads.
 #[test]
 fn noindex_is_a_view_declaration_defaulting_to_indexed() {
     let head =
@@ -480,9 +413,6 @@ fn a_route_noindex_without_schema_is_a_load_error() {
     assert!(e.contains("schema fields"), "{e}");
 }
 
-/// Regression: `draft: true` on a page was once read, dropped, and published.
-/// The flag family reaches the page schema, so a filter over it type-checks.
-/// The site's own `[schema]` supplies the vocabulary.
 #[test]
 fn the_flag_family_is_queryable_on_pages() {
     let c = cfg("[views.pages]\nfrom = \"blog\"\nwhere = \"!draft && !hidden && !noindex\"\n");
@@ -491,15 +421,10 @@ fn the_flag_family_is_queryable_on_pages() {
     for f in ["draft", "hidden", "noindex"] {
         schema.insert(f, grackle_db::filter::Type::Bool);
     }
-    // Type-checking the filter is the assertion.
     grackle_db::filter::Filter::parse(&q.predicate().unwrap(), &schema)
         .expect("!draft && !hidden should type-check against a page");
 }
 
-/// The site's rules go first, which is the whole mechanism: first writer
-/// wins, so the site writes the route and the base's catch-all fills what is
-/// left. Mutation-checked by reversing the concatenation, which puts the
-/// base's `/blog/...` route first.
 #[test]
 fn a_sites_rules_prepend_to_the_inherited_ones() {
     let c = Config::from_toml(
@@ -515,16 +440,12 @@ fn a_sites_rules_prepend_to_the_inherited_ones() {
         4,
         "the base's own rules (draft pair + post rule) still there, below"
     );
-    // Not restated, so it comes from the base.
     assert_eq!(
         c.collections["posts"].file,
         vec!["{date.year}-{date.month}-{date.day}-{slug}".to_string()]
     );
 }
 
-/// Collections are matched by source. A site renaming its posts collection is
-/// still talking about `_posts/`, and two collections over one directory
-/// would read every post twice.
 #[test]
 fn a_renamed_collection_replaces_the_inherited_one_over_the_same_source() {
     let c = Config::from_toml(
@@ -540,8 +461,6 @@ fn a_renamed_collection_replaces_the_inherited_one_over_the_same_source() {
     );
 }
 
-/// A registry entry is the unit: your `[views.feed]` replaces the base's
-/// whole, so you never have to know what the base put in one.
 #[test]
 fn a_named_route_shadows_the_inherited_one_entire() {
     let c = Config::from_toml(
@@ -552,12 +471,9 @@ fn a_named_route_shadows_the_inherited_one_entire() {
     let feed = &c.views["feed"];
     assert_eq!(feed.route.as_deref(), Some("/feed.xml"));
     assert_eq!(feed.limit, None, "the base's limit = 20 must not leak in");
-    // Untouched neighbours survive.
     assert!(c.views.contains_key("blog_index"));
 }
 
-/// `[site]` is a settings bag: you set the two keys you care about and keep
-/// the rest.
 #[test]
 fn site_keys_merge_one_at_a_time() {
     let c = Config::from_toml("[site]\ntitle = \"Mine\"\n").unwrap();
@@ -565,11 +481,6 @@ fn site_keys_merge_one_at_a_time() {
     assert_eq!(c.site.url, "http://localhost:8080", "inherited");
 }
 
-/// The law dispatch with a base of the test's own. `base.toml` declares no
-/// `[axes]` and no `[links]`, so `Config::from_toml` cannot reach the arms
-/// below: a key the base never wrote is the site's whole under every law.
-/// This is the same `merge_table` the merge runs, so the law read here is the
-/// law that ships.
 fn merged(base: &str, site: &str) -> toml::Table {
     let b = toml::from_str(base).expect("test base should parse");
     let s = toml::from_str(site).expect("test site should parse");
@@ -579,9 +490,6 @@ fn merged(base: &str, site: &str) -> toml::Table {
     }
 }
 
-/// A registry: declaring an axis of your own leaves the inherited ones alone.
-/// `[axes]` once fell through to wholesale replace, which is the bug that
-/// made merge depth structural.
 #[test]
 fn a_base_declared_axis_survives_a_site_declaring_a_different_one() {
     let m = merged(
@@ -596,9 +504,6 @@ fn a_base_declared_axis_survives_a_site_declaring_a_different_one() {
     assert!(axes.contains_key("locale"), "{axes:?}");
 }
 
-/// The other half of the registry law: a definition is the unit, so
-/// redeclaring one replaces it entire. `values` and `field` are one thought,
-/// so neither side supplies half of an axis.
 #[test]
 fn a_redeclared_axis_shadows_the_inherited_one_entire() {
     let m = merged(
@@ -617,13 +522,6 @@ fn a_redeclared_axis_shadows_the_inherited_one_entire() {
     );
 }
 
-/// A marker is a definition under its filename, so redeclaring one says what
-/// it means whole, which is why `MarkerDef` exists. The base declares
-/// `".noindex" = { noindex = true }`; a site that repurposes the name gets
-/// its own payload and nothing else.
-///
-/// This is the live path: `base.toml` really does declare the three markers,
-/// so `from_toml` reaches the arm.
 #[test]
 fn a_redeclared_marker_replaces_the_payload_whole() {
     let c = Config::from_toml(
@@ -639,13 +537,9 @@ fn a_redeclared_marker_replaces_the_payload_whole() {
         "the base's `noindex = true` composed itself into the site's \
              marker: {payload:?}"
     );
-    // The markers the site left alone are untouched: a definition is the
-    // unit, and `[markers]` itself is the namespace.
     assert!(c.markers.contains_key(".draft"), "{:?}", c.markers.keys());
 }
 
-/// `[links]` is a bag like `[site]`: setting one key keeps the others.
-/// `merge_to_depth` is what runs; `reach` stands in for a key not added yet.
 #[test]
 fn links_keys_merge_one_at_a_time() {
     let m = merged(
@@ -665,8 +559,6 @@ fn links_keys_merge_one_at_a_time() {
     );
 }
 
-/// Which views the site declared, recorded before the merge blurs it. The
-/// flag keeps an inherited route from minting an empty URL.
 #[test]
 fn declared_views_are_told_apart_from_inherited_ones() {
     let c = Config::from_toml(
@@ -696,7 +588,6 @@ fn brace_alternatives_expand_in_order() {
     assert_eq!(brace_alternatives("index.md"), ["index.md"]);
 }
 
-/// A view may not both demand a row and offer to take one.
 #[test]
 fn content_and_default_content_are_exclusive() {
     let e = Config::from_toml(
@@ -710,7 +601,6 @@ fn content_and_default_content_are_exclusive() {
     assert!(e.contains("Pick which"), "{e}");
 }
 
-/// A `[site]`-only config over an empty tree must name the missing collections.
 #[test]
 fn a_config_with_no_collections_says_so() {
     let src = "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n";
@@ -723,10 +613,6 @@ fn a_config_with_no_collections_says_so() {
     );
 }
 
-/// A path scope conjoins along the chain: a child narrows within its
-/// parent's subtree and cannot escape it. The glob is a clause of `where`,
-/// so the filter conjunction carries it, and the assertion is on the source
-/// the type-checker actually sees.
 #[test]
 fn a_path_scope_conjoins_along_the_chain() {
     let c = cfg(
@@ -738,14 +624,12 @@ fn a_path_scope_conjoins_along_the_chain() {
         c.query("desserts").unwrap().predicate().unwrap(),
         "(glob(path, \"recipes/**\")) && (glob(path, \"**/sweet/**\") && !draft)"
     );
-    // The parent keeps only its own.
     assert_eq!(
         c.query("recipes").unwrap().predicate().unwrap(),
         "glob(path, \"recipes/**\")"
     );
 }
 
-/// `order_by` is nearest-wins, so re-sorting a parent's rows is ordinary.
 #[test]
 fn order_by_inherits_nearest_wins() {
     let c = cfg("[views.books]\nfrom = \"blog\"\norder_by = \"-month\"\n\
@@ -755,36 +639,23 @@ fn order_by_inherits_nearest_wins() {
         c.query("by_title").unwrap().order_by.as_deref(),
         Some("title")
     );
-    // Undeclared: inherited from the parent rather than lost.
     assert_eq!(
         c.query("newest").unwrap().order_by.as_deref(),
         Some("-month")
     );
 }
 
-/// One namespace: `from` resolves against collections, sets and routes
-/// alike, so a shared name is a conflict.
 #[test]
 fn a_name_may_not_be_both_a_collection_and_a_query() {
     let e = merge_err("[views.blog]\nfrom = \"blog\"\n");
     assert!(e.contains("one namespace"), "{e}");
 }
 
-// ---------------------------------------------------------------- trail
-//
-// `cfg_unmerged` splices its argument straight after the collection's
-// `source`, so a `trail = "..."` line lands on the collection and the
-// `[routes]` after it close the table, which is the shape these need.
-
-/// The control, and the shape grack.com really has: a month archive
-/// composed `over` a year archive, both routed and both labelled.
 #[test]
 fn a_grouped_routed_trail_validates() {
     cfg(TRAIL_CHAIN);
 }
 
-/// The typo. Also a fixture (`trail-unknown-view`), which pins that the site
-/// fails rather than that the function does.
 #[test]
 fn a_trail_naming_no_view_is_a_load_error() {
     let e = cfg_err(&TRAIL_CHAIN.replace("monthly_archive\"\n", "montly_archive\"\n"));
@@ -792,10 +663,6 @@ fn a_trail_naming_no_view_is_a_load_error() {
     assert!(e.contains("monthly_archive"), "the knowns are listed: {e}");
 }
 
-/// A trail is a subdivision chain: `post_trail` renders each grouped view
-/// along the `from` chain from the row's own group keys. A view that groups
-/// by nothing, over nothing that groups, once produced a silently empty
-/// trail.
 #[test]
 fn a_trail_over_nothing_grouped_is_a_load_error() {
     let e = cfg_err(
@@ -806,9 +673,6 @@ fn a_trail_over_nothing_grouped_is_a_load_error() {
     assert!(e.contains("Grouped views: "), "the knowns are listed: {e}");
 }
 
-/// A level with no `path` has no URL to hang its crumb on, so `post_trail`
-/// skips it and the trail comes out with a hole in the middle: Home >
-/// December > 16, with the year missing.
 #[test]
 fn a_trail_level_that_lands_nowhere_is_a_load_error() {
     let e = cfg_err(&TRAIL_CHAIN.replace("path = \"/blog/{year}/\"\n", ""));
@@ -816,7 +680,6 @@ fn a_trail_level_that_lands_nowhere_is_a_load_error() {
     assert!(e.contains("yearly_archive > monthly_archive"), "{e}");
 }
 
-/// Same hole, other cause: nothing to write in the crumb.
 #[test]
 fn a_trail_level_with_no_label_is_a_load_error() {
     let e = cfg_err(&TRAIL_CHAIN.replace("title = \"{year}\"\n", ""));
@@ -840,13 +703,8 @@ const TRAIL_CHAIN: &str = "trail = \"monthly_archive\"\n\
          crumb = \"@months[{month}]\"\n";
 
 /// The field names serde accepts for `T`, read out of its own
-/// `deny_unknown_fields` complaint, renames applied and skipped fields
-/// absent. This is the list the merge keys on.
-///
-/// The complaint comes two ways: "expected one of `a`, `b`" for a struct with
-/// several fields, and plain "expected `head`" for one with a single field
-/// (`HtmlCfg`, `LinksCfg`). Splitting on the shorter prefix takes both, and
-/// the invented key sits before it either way.
+/// unknown-field error. The wording is serde's, so a release that rewords
+/// it fails every shape test below.
 fn serde_keys<T: serde::de::DeserializeOwned>() -> Vec<String> {
     let e = toml::from_str::<T>("no_such_key = 1")
         .err()
@@ -870,17 +728,9 @@ fn serde_keys<T: serde::de::DeserializeOwned>() -> Vec<String> {
     keys
 }
 
-/// The other half of the completeness check, struct by struct.
-/// `every_config_key_has_a_law` pins the fields at compile time; this pins
-/// their TOML spellings, which is what the merge dispatches on. A renamed or
-/// skipped field would otherwise leave a key no shape claims, and `law_of`
-/// would hand it back whole.
-///
-/// The description is in TOML's name space, so `collections` (renamed from
-/// `declared_collections`) appears while the `#[serde(skip)]` fields
-/// (`noindex`, `dir`, `views`) stay out. Only the structs the merge descends
-/// are listed: a definition's fields are nobody's business
-/// (see [`Shape::definition`]).
+/// `every_config_key_has_a_law` in types.rs makes a new `Config` field a
+/// compile error until it is listed there. This test catches one missing
+/// from `shape()`.
 #[test]
 fn the_shape_covers_the_config_surface() {
     for (what, shape, serde) in [
@@ -903,14 +753,6 @@ fn the_shape_covers_the_config_surface() {
     }
 }
 
-/// The annotation is the one law here that is not derived, and there are
-/// exactly two of them. With every other law read off the shape, the only way
-/// to write one by hand is `annotated(...)`, so counting those counts the
-/// exceptions.
-///
-/// A third one means someone decided a key does not merge the way its type
-/// says. That deserves an explanation and probably a question, so this fails
-/// until it gets one.
 #[test]
 fn only_the_annotated_keys_have_a_hand_written_law() {
     let hand_written = |shape: &Shape| -> Vec<(String, Law)> {
@@ -933,41 +775,19 @@ fn only_the_annotated_keys_have_a_hand_written_law() {
     );
 }
 
-/// Each merge depth, traced back to the type it falls out of.
 #[test]
 fn table_as_depths_fall_out_of_the_types() {
-    // `law_of` is the merge's own lookup, so this reads the laws that ship.
     let law = |key: &str| law_of(&Config::shape(), key);
     let collection_law = |key: &str| law_of(&Collection::shape(), key);
-    // `[site]`: a struct under an engine-chosen name, all scalars.
     assert_eq!(law("site"), Law::Descend(1));
-    // `[axes.*]`: a map whose value is a definition. `Axis` is a struct under
-    // the axis's own name, so the descent stops above it, as a consequence of
-    // `BTreeMap<String, Axis>`.
     assert_eq!(law("axes"), Law::Descend(1));
-    // `[links]`: `LinksCfg` is a struct under an engine-chosen name, so it
-    // descends per field however many fields it grows.
     assert_eq!(law("links"), Law::Descend(1));
-    // `[schema]`: `toml::Table`, a map of values the merge does not type.
     assert_eq!(law("schema"), Law::Descend(1));
-    // `[records.<field>.<id>]`: map -> map -> `RecordCfg`, a definition.
     assert_eq!(law("records"), Law::Descend(2));
-    // `[i18n]`: the bag, then `names`/`strings` by key. `axis` is a scalar
-    // beside the maps and is unharmed, since no descent can split a string.
-    // (`default` is serde-skipped; synced from the pairing axis at load.)
     assert_eq!(law("i18n"), Law::Descend(2));
-    // `[html]`: head tables and element attribute maps. Descend(3) reaches
-    // the expression (head.meta.robots, html.attribute.lang, and so on).
     assert_eq!(law("html"), Law::Descend(3));
-    // `[markers.<filename>]`: a map whose value is a `MarkerDef`, a
-    // definition under the marker's own filename, so what a marker means is
-    // taken whole. Unwrap that newtype back to a bare table and this is the
-    // assertion that fails.
     assert_eq!(law("markers"), Law::Descend(1));
-    // Arrays and scalars are atoms whatever they hold.
     assert_eq!(law("extends"), Law::Atom);
-    // Structurally `[[collections]]` is an array, so only the annotation
-    // tells it apart from a plain atom array.
     assert_eq!(law("collections"), Law::Collections);
     assert_eq!(collection_law("rules"), Law::Prepend);
     assert_eq!(
@@ -977,18 +797,11 @@ fn table_as_depths_fall_out_of_the_types() {
     );
 }
 
-/// One described field: its TOML name, the depth of its own shape, and
-/// whether that shape is an atom a descent would split (`Shape::TableAtom`).
 type Field = (&'static str, usize, bool);
 
-/// Every struct in `shape`, with whether it sits under an engine-chosen
-/// name (a field) or a user-chosen one (a map value).
 fn each_struct(shape: &Shape, engine_named: bool, seen: &mut Vec<(Vec<Field>, bool)>) {
     match shape {
         Shape::Atom | Shape::TableAtom => {}
-        // The annotation overrides the law and leaves the description alone:
-        // walk what it wraps, so an annotated field is held to the same
-        // invariants as any other.
         Shape::Annotated(_, inner) => each_struct(inner, engine_named, seen),
         Shape::Struct(fields) => {
             seen.push((
@@ -1013,11 +826,9 @@ fn config_structs() -> Vec<(Vec<Field>, bool)> {
     seen
 }
 
-/// [`Shape::definition`] leaves a definition's fields undescribed because
-/// nothing descends into one. That holds only while every undescribed
-/// struct sits under a user-chosen name: a `View`-shaped field of `Site`
-/// would be a namespace whose fields this file claims not to have, and
-/// would merge as if it had none.
+/// A definition has no described fields and merges whole under a map key.
+/// Under a struct field its own law is `Descend(1)`, and `merge_to_depth`
+/// would patch it key by key.
 #[test]
 fn a_definition_never_sits_under_an_engine_name() {
     for (fields, engine_named) in config_structs() {
@@ -1028,18 +839,10 @@ fn a_definition_never_sits_under_an_engine_name() {
     }
 }
 
-/// The depth invariant, written as a function of the shapes rather than as a
-/// body of assertions, which is the only way to mutation-check a tripwire
-/// nothing in the config trips
-/// (`a_localized_string_beside_a_map_would_be_split` fires it at a shape that
-/// does).
-///
-/// A field at the table's deepest level is the one `Descend(n)` was measured
-/// from. Anything shallower is descended past, which is safe exactly while
-/// `merge_to_depth` would then be handed a non-table and hand it back whole.
-/// So a scalar or an array at depth 0 is fine, and a table-spelled atom at
-/// depth 0 is the case a descent measured for its sibling would merge key by
-/// key.
+/// A struct's law is `Descend` to its deepest field. `merge_to_depth`
+/// returns a non-table whole at any depth, so a scalar beside a deeper
+/// sibling is safe. A table-spelled atom or a shallower struct is still a
+/// table when depth remains, and would merge key by key.
 fn an_atom_a_deeper_sibling_would_split(structs: &[(Vec<Field>, bool)]) -> Option<String> {
     for (fields, _) in structs {
         let deepest = fields.iter().map(|(_, d, _)| *d).max().unwrap_or(0);
@@ -1065,11 +868,7 @@ fn an_atom_a_deeper_sibling_would_split(structs: &[(Vec<Field>, bool)]) -> Optio
     None
 }
 
-/// Why one `Descend(n)` can serve a whole table: see
-/// [`an_atom_a_deeper_sibling_would_split`], which is this invariant.
-/// `[i18n]`'s `LocalizedStr`s sit at the bottom of the deepest path rather
-/// than beside it, so the config has none, and this says so for the next
-/// field anyone adds.
+/// The top level is exempt: `merge_table` reads a law per `Config` key.
 #[test]
 fn a_nested_struct_ends_at_one_depth() {
     let mut nested = Vec::new();
@@ -1082,24 +881,12 @@ fn a_nested_struct_ends_at_one_depth() {
     assert_eq!(an_atom_a_deeper_sibling_would_split(&nested), None);
 }
 
-/// Fires the tripwire, as the mutation check for a guard nothing in the
-/// config can trip today.
-///
-/// `[i18n]` is the table most likely to grow the field: a `LocalizedStr`
-/// beside `strings`, a site-wide `title`, say, reads as depth 0 under a
-/// `Descend(2)`, passes `a_definition_never_sits_under_an_engine_name`
-/// (it is not a struct) and `the_shape_covers_the_config_surface` (serde
-/// knows the key), and the merge would compose it out of two writers.
 #[test]
 fn a_localized_string_beside_a_map_would_be_split() {
     let i18n_with_a_title = Shape::Struct(vec![
-        // The three that are there today: a scalar at depth 0 is descended
-        // past harmlessly.
         ("default", Shape::Atom),
         ("locales", Shape::Atom),
         ("names", Shape::Map(Box::new(Shape::Atom))),
-        // The hypothetical field. It stays out of `I18nCfg`; the guard
-        // speaks without it.
         ("title", LocalizedStr::shape()),
         ("strings", Shape::Map(Box::new(LocalizedStr::shape()))),
     ]);
@@ -1115,8 +902,6 @@ fn a_localized_string_beside_a_map_would_be_split() {
         .expect("a table-spelled atom beside a map must trip the invariant");
     assert!(msg.contains("`title`"), "{msg}");
 
-    // What the invariant protects: at `Descend(2)` the base's `en` and the
-    // site's `fr` come back as one localized string neither file wrote.
     let base = toml::from_str::<toml::Value>("title = { en = \"Home\" }\n").unwrap();
     let site = toml::from_str::<toml::Value>("title = { fr = \"Accueil\" }\n").unwrap();
     let merged = merge_to_depth(base, site, 2, &mut Vec::new(), &mut Trace::off());
@@ -1128,22 +913,16 @@ fn a_localized_string_beside_a_map_would_be_split() {
     );
 }
 
-/// Retired spellings are refused rather than ignored. View-level stales
-/// (`match`, `over`) land in `route_fields` and fail validate; everything
-/// else is `deny_unknown_fields` at parse.
+/// A stray view key lands in `route_fields` and fails at validate. Every
+/// other table is `deny_unknown_fields` at parse.
 #[test]
 fn an_unknown_config_key_is_a_parse_error() {
     for stale in [
-        // The retired split tables; a view is one namespace.
         "[sets.published]\nfrom = \"blog\"\n",
         "[routes.blog_index]\nfrom = \"blog\"\npath = \"/blog/\"\n",
-        // `[files]` owns the not-content list.
         "gitignore = false\n",
-        // A relation's candidate pool is `from` now.
         "[collections.relations.related]\nover = \"published\"\n",
-        // `match` on a relation is a `where` clause now.
         "[collections.relations.related]\nmatch = \"recipes/**\"\n",
-        // Objects membership is a rule `match` glob now.
         "extensions = [\"png\"]\n",
     ] {
         let src = format!(
@@ -1155,7 +934,6 @@ fn an_unknown_config_key_is_a_parse_error() {
             .to_string();
         assert!(e.contains("unknown field"), "{stale} -> {e}");
     }
-    // Stale view keys fail at validate rather than parse.
     for stale in [
         "[views.s]\nover = \"blog\"\n",
         "[views.s]\nfrom = \"blog\"\nfilter = \"!draft\"\n",
@@ -1167,10 +945,6 @@ fn an_unknown_config_key_is_a_parse_error() {
     }
 }
 
-/// The strictness reaches the leaf tables too. Each of these parsed and
-/// dropped the key before: `[site] them =` left the site on the base
-/// theme, `[i18n] locale =` left i18n off, `[links] strict =` left the
-/// policy at its default.
 #[test]
 fn an_unknown_key_on_a_leaf_table_is_a_parse_error() {
     for stale in [
@@ -1196,8 +970,6 @@ fn an_unknown_key_on_a_leaf_table_is_a_parse_error() {
     assert!(e.contains("unknown field"), "{e}");
 }
 
-/// `[site] noindex` is refused: the field lives in `[schema]` and a profile
-/// forces it via `[profiles.*.force]`.
 #[test]
 fn site_noindex_is_an_unknown_field() {
     let e = Config::from_toml(
@@ -1209,27 +981,12 @@ fn site_noindex_is_an_unknown_field() {
     assert!(e.contains("unknown field `noindex`"), "{e}");
 }
 
-/// The two views every profile test below writes over: a set that never
-/// lands, and a route that does.
 const PROFILE_VIEWS: &str = "[schema]\nhidden = { type = \"bool\" }\n\
          [views.published]\nfrom = \"blog\"\nwhere = \"!hidden\"\n\
          [views.blog_index]\npath = \"/blog/\"\nfrom = \"published\"\nlayout = \"card\"\n";
 
-/// The fence, made checkable. A profile may touch what a projection says and
-/// selects. What loads is out of its reach. The two lists beside
-/// `Config::shape` are exhaustive over the config surface, so the error can
-/// tell "you may not project this" apart from "this is not a config key at
-/// all".
-///
-/// Mutation check: delete `"axes"` from `PROJECTABLE` and the first arm below
-/// fails (an axis overlay is refused); delete the `fence` call from
-/// `check_profiles` and the `[profiles.p.collections]` half loads in silence.
-/// The fixture `profile-projects-collections` is the same sentence at site
-/// scale, where the overlay would really have applied.
 #[test]
 fn the_fence_refuses_what_a_profile_may_not_write() {
-    // The control: every projectable key, written by a profile that also
-    // forces a field, on a config that loads.
     let ok = format!(
         "{PROFILE_VIEWS}[profiles.p.site]\nurl = \"https://drafts.example.com\"\n\
              [profiles.p.axes.look]\nfield = \"look\"\nvalues = [\"plain\"]\n\
@@ -1239,7 +996,6 @@ fn the_fence_refuses_what_a_profile_may_not_write() {
     assert_eq!(c.site.url, "https://drafts.example.com");
     assert!(c.axes.contains_key("look") && c.widgets.contains_key("note"));
 
-    // What loads is not a profile's to change, and the error says so.
     let e = cfg_err(&format!(
         "{PROFILE_VIEWS}[[profiles.p.collections]]\nname = \"x\"\n"
     ));
@@ -1247,30 +1003,20 @@ fn the_fence_refuses_what_a_profile_may_not_write() {
     assert!(e.contains("never changes what loads"), "{e}");
     assert!(e.contains("identical under every profile"), "{e}");
     assert!(e.contains("site, html, views"), "the knowns: {e}");
-    // Every non-projectable key says it.
     for key in ["schema", "markers", "extends", "root", "links"] {
         let e = cfg_err(&format!("{PROFILE_VIEWS}[profiles.p]\n{key} = \"x\"\n"));
         assert!(e.contains("never changes what loads"), "{key}: {e}");
     }
 
-    // No recursion: an overlay is one layer.
     let e = cfg_err(&format!(
         "{PROFILE_VIEWS}[profiles.p.profiles.q.site]\nurl = \"u\"\n"
     ));
     assert!(e.contains("never contains profiles"), "{e}");
 
-    // A key that is no config key at all gets a different sentence.
     let e = cfg_err(&format!("{PROFILE_VIEWS}[profiles.p]\nnosuch = 1\n"));
     assert!(e.contains("names no config key"), "{e}");
 }
 
-/// The fence is a decision, so it must be total over the config surface,
-/// which is what makes "names no config key" a true sentence rather than a
-/// guess. A field added to `Config` goes on one side or the other here, the
-/// same discipline `every_config_key_has_a_law` applies to the merge itself.
-///
-/// Mutation check: delete any key from either list and this fails naming
-/// it; move one to the other list and the disjointness assert fires.
 #[test]
 fn the_fence_classifies_every_top_level_key() {
     let shape = Config::shape();
@@ -1288,22 +1034,9 @@ fn the_fence_classifies_every_top_level_key() {
             "the fence names {k}, which is no config key"
         );
     }
-    // `force` is reserved rather than projectable: it is rung 0, lifted out
-    // before the overlay merges, and deliberately not a config key.
     assert!(!keys.contains(&FORCE));
 }
 
-/// The fence again, and the reason grack.com's drafts profile restates
-/// `[views.published]` in full: the shape decides. `[site]` is a bag, so a
-/// profile patches one key of it and the rest survive; a `[views.*]` entry is
-/// a definition, and a definition is an atom, so the profile's entry replaces
-/// the site's entire, `order_by` and all.
-///
-/// Mutation check: give `sets` `Law::Atom`'s depth-0 shape and the bag half
-/// fails; annotate `site` as an atom and the definition half stops being
-/// the distinction this test is about. The site-scale version of the second
-/// half is the parity gate: drop `order_by` from grack.com's restatement
-/// and `--profile drafts` lists by path.
 #[test]
 fn a_bag_patches_per_key_and_a_definition_replaces_whole() {
     let views = "[schema]\nhidden = { type = \"bool\" }\n\
@@ -1328,16 +1061,8 @@ fn a_bag_patches_per_key_and_a_definition_replaces_whole() {
     );
 }
 
-/// The migrations, both of them: the closed profile vocabulary's two typed
-/// keys are ordinary config paths now, and each old spelling names its new
-/// one rather than leaving the fence to say "not a config key".
-///
-/// Mutation check: delete either arm of `fence` and the spelling gets the
-/// generic sentence, which is true and says nothing about the fix.
 #[test]
 fn the_old_profile_spellings_name_the_new_ones() {
-    // The tombstone: `[profiles.NAME] noindex = true` overwrote the head
-    // declaration with a constant, so `noindex = false` is refused too.
     for old in ["noindex = true", "noindex = false"] {
         let e = cfg_err(&format!(
             "[schema]\nnoindex = {{ type = \"bool\" }}\n[profiles.drafts]\n{old}\n"
@@ -1346,39 +1071,23 @@ fn the_old_profile_spellings_name_the_new_ones() {
         assert!(e.contains("[profiles.drafts.force]"), "{e}");
         assert!(e.contains("noindex = true"), "the new spelling: {e}");
     }
-    // The other migration: `url` is the site's key. Serde says nothing here,
-    // since the body is a partial config, so an unknown top-level key is the
-    // fence's to explain.
     let e = cfg_err("[profiles.drafts]\nurl = \"https://drafts.example.com\"\n");
     assert!(e.contains("no longer a profile key of its own"), "{e}");
     assert!(e.contains("[profiles.drafts.site]"), "{e}");
     assert!(e.contains("url = "), "the new spelling: {e}");
 }
 
-/// The site every test below leans on: it declares `url` and lets the
-/// base supply `title` and `author`, which is the ordinary shape (a site
-/// need not restate what `extends` already said) and the shape that breaks
-/// a re-parse of the site's text alone.
 const BASE_LEANING: &str = "root = \".\"\n[site]\nurl = \"u\"\n";
 
-/// The spanned re-parse is a second opinion, and a second opinion that
-/// changes the subject must not be published: on this site the text alone is
-/// missing base-supplied `[site]` keys, so the re-parse says `missing field`,
-/// which is a fiction, since the merged config had every one of them. The
-/// real error is the retired `match` spelling in the overlay, and
-/// `deny_unknown_fields` is the only thing that teaches the three retired
-/// spellings, so masking it is the whole cost.
-///
-/// Mutation check: drop the `message()` comparison (re-parse's error whenever
-/// it errors, the earlier `?`) and this reports `missing field title` at
-/// line 2 instead.
+/// `from_toml_profile` re-parses the site's own text for an error with a
+/// span, and keeps it only when its message matches the merged parse. This
+/// site takes `title` and `author` from the base, so the re-parse fails on
+/// `missing field` instead.
 #[test]
 fn a_re_parse_that_changes_the_subject_does_not_speak() {
-    // `match` on a view is captured as a route field and refused at validate
-    // (View flattens schema stamps), so this uses a site-level unknown, where
-    // the re-parse path is what speaks for keys that fail deserialize on the
-    // merged table.
     let e = Config::from_toml_profile(
+        // A stray view key fails at validate, past the re-parse. A `[site]`
+        // key fails in the deserializer.
         &format!("{BASE_LEANING}[profiles.q.site]\nnosuch = 1\n"),
         Some("q"),
     )
@@ -1391,12 +1100,6 @@ fn a_re_parse_that_changes_the_subject_does_not_speak() {
     );
 }
 
-/// The other half: when the re-parse does reproduce the failure, its error is
-/// the one worth having, because it carries the line and column that
-/// deserializing a merged `toml::Value` threw away.
-///
-/// Mutation check: delete the fallback (return the merged error always) and
-/// the sentence survives while the span does not, no `line 4`, no caret.
 #[test]
 fn a_genuine_error_in_the_sites_own_text_keeps_its_span() {
     let e = Config::from_toml(&format!("{BASE_LEANING}nope = 1\n"))
@@ -1406,9 +1109,6 @@ fn a_genuine_error_in_the_sites_own_text_keeps_its_span() {
     assert!(e.contains("line 4"), "the span is the point: {e}");
 }
 
-/// The control that keeps the two above honest: leaning on the base is not
-/// itself an error, with a profile or without one. If this ever fails, the
-/// other two are passing for the wrong reason.
 #[test]
 fn a_site_that_leans_on_the_base_for_site_keys_loads() {
     let text = format!("{BASE_LEANING}[profiles.q.site]\ntitle = \"drafts\"\n");
@@ -1421,15 +1121,6 @@ fn a_site_that_leans_on_the_base_for_site_keys_loads() {
     assert_eq!(projected.site.author, "");
 }
 
-/// A profile's `where` is accepted exactly where the `where` it replaces is:
-/// the row built-ins and every declared field, one schema, because that is
-/// what `Schemas::row_filter_schema` hands `Base::resolve`.
-///
-/// The two-shot try this replaces (`row_schema()`, then
-/// `route_schema(declared)`, with `?`) could not mix them: `title` is only in
-/// the first, `hidden` only in the second, so a filter naming both failed
-/// both parses and the profile was refused. Mutation-checked by restoring the
-/// two-shot, which fails on `unknown field \`title\``.
 #[test]
 fn a_profile_filter_may_mix_builtins_and_declared_fields() {
     let c = projected(
@@ -1444,22 +1135,9 @@ fn a_profile_filter_may_mix_builtins_and_declared_fields() {
         c.views["published"].filter.as_deref(),
         Some("title != \"\" && !hidden")
     );
-    // Who wrote it. The overlay replaced the whole definition, so the config
-    // cannot recover this from the text; the projection records it as it is
-    // built, and that is what names the profile in an error about a filter
-    // the reader cannot find in `[sets]`.
     assert_eq!(c.views["published"].filter_profile.as_deref(), Some("p"));
 }
 
-/// The other half of the same question: which vocabulary is the patched
-/// view's own, and the three genuinely differ. `kind` is a route column no
-/// row has; `title` is a row column no route has; and `dir` is a `Str` on a
-/// row and a `Bool` on a route, so "the union of all three", which is what a
-/// two-shot try reaches for, is not a schema anything could type-check
-/// against. The dispatch is `build_views`'s, restated nowhere: an all-outputs
-/// fold reads routes, otherwise rows plus every declared field. An object is
-/// a row like any other, so a gallery reads the same row vocabulary a post's
-/// view does.
 #[test]
 fn a_profile_filter_takes_the_patched_views_own_vocabulary() {
     let c = cfg_raw(&format!(
@@ -1476,8 +1154,6 @@ fn a_profile_filter_takes_the_patched_views_own_vocabulary() {
     assert!(routes.contains_key("rows") && routes.contains_key("hidden"));
     assert!(!routes.contains_key("title"), "a route has no title");
 
-    // A gallery reads the one row schema: the image columns (`image.width`)
-    // and every declared field (`hidden`) alike.
     let objects = c.view_filter_schema("gallery");
     assert!(
         objects.contains_key("image.width"),
@@ -1485,12 +1161,11 @@ fn a_profile_filter_takes_the_patched_views_own_vocabulary() {
     );
     assert!(objects.contains_key("hidden"), "and the declared fields");
 
-    // The collision that rules the union out, stated rather than implied.
     use grackle_db::filter::Type;
+    // `dir` is the row's directory on a row and a directory flag on a route.
     assert_eq!(rows.get("dir"), Some(&Type::Str));
     assert_eq!(routes.get("dir"), Some(&Type::Bool));
 
-    // And the fold's own overlay applies, against route words.
     projected(
         &format!(
             "{PROFILE_VIEWS}[views.sitemap]\npath = \"/sitemap.xml\"\n\
@@ -1503,14 +1178,6 @@ fn a_profile_filter_takes_the_patched_views_own_vocabulary() {
     .expect("an all-outputs fold reads routes");
 }
 
-/// The deferral this rests on, at the unit level: a name this early
-/// vocabulary lacks is deferred rather than rejected, because a positional
-/// `.schema.toml` declares fields the tree walk has not read yet, and
-/// refusing them would make a profile's `where` stricter than the `where` it
-/// replaces. What is caught is everything wrong however the walk turns out,
-/// which `a_profile_filter_that_does_not_type_check_is_caught_at_load`
-/// covers. The tree-driven proof of both directions lives in
-/// `load::profile_filter_tests`.
 #[test]
 fn an_unknown_name_in_a_profile_filter_is_deferred_not_rejected() {
     let c = projected(
@@ -1523,14 +1190,6 @@ fn an_unknown_name_in_a_profile_filter_is_deferred_not_rejected() {
     assert_eq!(c.views["published"].filter.as_deref(), Some("!cover"));
 }
 
-/// The projection is a config `validate` has never seen, so it is validated.
-/// `check_profile_filters` is what makes that required, since it is keyed off
-/// the provenance recorded as the overlay merges.
-///
-/// Mutation-checked by deleting the `filter_profile` loop in
-/// `from_toml_profile`, after which this config projects happily and the
-/// type error surfaces at the pass that evaluates the filter, naming no
-/// profile.
 #[test]
 fn a_profile_filter_that_does_not_type_check_is_caught_at_load() {
     let e = format!(
@@ -1548,19 +1207,8 @@ fn a_profile_filter_that_does_not_type_check_is_caught_at_load() {
     assert!(e.contains("view published"), "names the view: {e}");
 }
 
-/// The ordinary rules say what the retired placement checks guarded, because
-/// the overlay produces an ordinary config. `[profiles.p.views.blog_index]`
-/// adds a `[sets]` definition of a name that is already a route, which
-/// collides in the one namespace `merge_queries` folds the two sections into.
-/// That is the same error a site writing it twice would get, and the reason
-/// no third rule is needed.
-///
-/// Mutation check: delete the `views.insert(...).is_some()` bail in
-/// `merge_queries` and the misplaced entry loads, its view patched twice
-/// in map order.
 #[test]
 fn a_misplaced_profile_entry_collides_in_the_one_namespace() {
-    // The control: both entries where they belong, both restated whole.
     let ok = projected(
         &format!(
             "{PROFILE_VIEWS}[profiles.p.views.published]\nfrom = \"blog\"\nwhere = \"!hidden\"\n\
@@ -1577,21 +1225,6 @@ fn a_misplaced_profile_entry_collides_in_the_one_namespace() {
     );
 }
 
-/// Every declared profile is projected, deserialized and validated at every
-/// load, so a broken overlay in a projection nobody is building is a load
-/// error. The config below loads the way `grackle build` loads it, with no
-/// `--profile` anywhere.
-///
-/// Its typo is `publised` for `[views.published]`, the query a drafts-shaped
-/// profile relaxes. A profile naming an unknown view adds a definition, which
-/// is what a registry does; the addition is then held to the same rules as
-/// any other entry, and a set with no `from` is not a set. An absent `from`
-/// is legal only on a fold shell, which reads every output, and this entry
-/// declares no shell.
-///
-/// Mutation check: delete the dry-run loop in `from_toml_profile` and both
-/// halves load in silence, failing only under `--profile staging`. The
-/// site-scale version is the `profile-unknown-view` fixture.
 #[test]
 fn a_broken_overlay_fails_a_load_that_never_applies_it() {
     let e = format!(
@@ -1605,8 +1238,6 @@ fn a_broken_overlay_fails_a_load_that_never_applies_it() {
     assert!(e.contains("checked at every load"), "and why: {e}");
     assert!(e.contains("no `from`"), "{e}");
 
-    // The other direction: a profile adding a well-formed view is legal,
-    // since a registry gains entries.
     let c = projected(
         &format!(
             "{PROFILE_VIEWS}[profiles.staging.views.drafts_only]\nfrom = \"blog\"\n\
@@ -1616,24 +1247,14 @@ fn a_broken_overlay_fails_a_load_that_never_applies_it() {
     )
     .expect("a profile may add a set");
     assert_eq!(c.views["drafts_only"].filter.as_deref(), Some("hidden"));
-    // The entry is the author's, so an error about it must not send them
-    // looking in a config they did not write.
     assert!(!c.views["drafts_only"].inherited);
 }
 
-/// A correct profile is unchanged by being checked early.
-///
-/// `dev` is implicit (`serve` defaults to it; undeclared it changes
-/// nothing), so the dry run must not invent a `[profiles.dev]` requirement.
-/// It only iterates profiles the config declares.
 #[test]
 fn checking_every_profile_leaves_the_correct_ones_alone() {
-    // A site with no profiles at all: reaching the next line is the
-    // assertion, since the dry run runs inside `from_toml`.
     let plain = Config::from_toml(&cfg_source(PROFILE_VIEWS)).expect("no profiles, no checks");
     assert!(plain.profiles.is_empty());
 
-    // grack.com's shape: one profile, correct, never applied.
     let declared = format!(
         "{PROFILE_VIEWS}[profiles.drafts.force]\nhidden = false\n\
              [profiles.drafts.views.published]\nfrom = \"blog\"\nwhere = \"true\"\n"
@@ -1645,22 +1266,16 @@ fn checking_every_profile_leaves_the_correct_ones_alone() {
         "the default projection is the config exactly as written"
     );
     assert!(both.forced.is_empty(), "nothing is forced until applied");
-    // And applying it still works, which is the same config one flag on.
     let applied = projected(&declared, "drafts").expect("as declared");
     assert_eq!(applied.views["published"].filter.as_deref(), Some("true"));
     assert_eq!(applied.forced["hidden"], toml::Value::Boolean(false));
 
-    // `serve`'s default: undeclared `dev` needs no `[profiles.dev]`, and a
-    // config carrying an unrelated profile still loads under it.
     let dev = projected(&declared, "dev").expect("dev is implicit");
     assert!(!dev.profiles.contains_key("dev"));
     assert_eq!(dev.profile.as_deref(), Some("dev"));
-    // It changes nothing, since `drafts` was declared and never applied.
     assert_eq!(dev.views["published"].filter.as_deref(), Some("!hidden"));
     assert!(dev.views["published"].filter_profile.is_none());
 
-    // A name that is neither declared nor implicit is a load error naming
-    // what exists, rather than a build that ships the wrong projection.
     let e = format!(
         "{:#}",
         Config::from_toml_profile(&cfg_source(&declared), Some("stagin"))
@@ -1670,24 +1285,14 @@ fn checking_every_profile_leaves_the_correct_ones_alone() {
     assert!(e.contains("declared: dev, drafts"), "{e}");
 }
 
-/// A `[routes]` entry whose `default_content` offer was declined loses its
-/// path, and what that leaves is still a route. The section an entry was
-/// declared under is recorded rather than re-derived for exactly this case:
-/// `is_materialized()` would call this view a set, and the error would tell
-/// the author to "declare your own [views.home]" over an entry that lives
-/// under `[routes]`.
-///
-/// `whose_from` is what keeps `declared_set` live. Mutation check: derive it
-/// from `is_materialized()` in `merge_queries` and this fails.
+/// A config whose `default_content` path was cleared, as `resolve_default_content`
+/// does when the offered file exists without a `{% view %}` tag, still routes.
 #[test]
 fn a_declined_default_content_route_is_still_a_route() {
     let mut c = cfg_raw(
         "[views.home]\npath = \"/\"\nfrom = \"blog\"\nlayout = \"card\"\n\
              default_content = \"index.md\"\n",
     );
-    // What `resolve_default_content` does to a route whose offered row
-    // exists and does not place `{% view home %}`: the row wants the URL to
-    // itself, so the route stands down.
     let v = c.views.get_mut("home").expect("declared");
     v.route = None;
     v.routes.clear();
@@ -1698,17 +1303,9 @@ fn a_declined_default_content_route_is_still_a_route() {
     );
 }
 
-/// The whole point of the shape: the profile writes the field, and the site's
-/// own `robots` expression stays as its author wrote it. The retired key
-/// overwrote `[html.head.meta] robots` with the constant `"noindex,follow"`
-/// on every page of the projection. The two configs below, one inheriting the
-/// base's expression and one writing its own, say different things about the
-/// same forced fact, which is what "the site's vocabulary" means.
-///
-/// Mutation check: leave `force` in the overlay (`split_profile` reading it
-/// rather than removing it) and the projected table carries a top-level
-/// `force` key the `Config` deserializer refuses. Rung 0 is reserved rather
-/// than config surface, and the fence lets it through for that reason.
+/// Regression: a profile-level `noindex` key once replaced
+/// `[html.head.meta] robots` with a constant, and the site's own expression
+/// was lost.
 #[test]
 fn a_forced_field_leaves_the_sites_robots_expression_alone() {
     let site = "[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n";
@@ -1738,13 +1335,6 @@ fn a_forced_field_leaves_the_sites_robots_expression_alone() {
     assert_eq!(own.forced["noindex"], toml::Value::Boolean(true));
 }
 
-/// Rung 0's names come from the site's own `[schema]`, checked for every
-/// declared profile at every load. `cfg_err` applies no profile at all.
-///
-/// Mutation-checked three ways: deleting the `declared.get` arm accepts
-/// `nosuchfield` (first half); deleting the `schema::typed` call accepts
-/// `noindex = "yes"` (second half); and deleting the whole block from
-/// `check_profiles` loses both.
 #[test]
 fn a_forced_field_is_declared_and_typed_for_every_profile() {
     const S: &str = "[schema]\nnoindex = { type = \"bool\" }\n";
@@ -1761,12 +1351,9 @@ fn a_forced_field_is_declared_and_typed_for_every_profile() {
     assert!(e.contains("[profiles.staging.force]"), "{e}");
     assert!(e.contains("declared bool"), "{e}");
 
-    // `force` is lifted out before the merge, so a table under it is never
-    // a config path.
     let e = cfg_err(&format!("{S}[profiles.staging]\nforce = 3\n"));
     assert!(e.contains("[profiles.staging.force] is a table"), "{e}");
 
-    // The control: correct, and inert on a load that applies no profile.
     let ok = cfg(&format!("{S}[profiles.staging.force]\nnoindex = true\n"));
     assert!(ok.forced.is_empty(), "nothing is forced until applied");
 }
@@ -1779,8 +1366,8 @@ fn unknown_from_is_an_error() {
         e.contains("neither a collection nor a view"),
         "unexpected error: {e}"
     );
-    // The author wrote this one, so there is nothing to explain about where
-    // it came from. The control for the two tests below.
+    // `whose_from` adds these notes for an inherited view or one reached
+    // through another view's `from`. A site's own view gets neither.
     assert!(!e.contains("inherited from the base config"), "{e}");
     assert!(!e.contains("reached from"), "{e}");
 }
@@ -1792,7 +1379,8 @@ fn cyclic_chain_terminates() {
     assert!(e.contains("cyclic"), "unexpected error: {e}");
 }
 
-/// The pairing axis's canonical is `values[0]`; without a declared axis, none.
+/// `[i18n] axis` defaults to "locale" in serde, so the axis pairs under
+/// `extends = "none"` with no `[i18n]` table.
 #[test]
 fn axes_locale_syncs_the_display_default() {
     let c = cfg("[axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n");
@@ -1806,7 +1394,6 @@ fn axes_locale_syncs_the_display_default() {
     assert!(off.pairing_axis().is_none());
 }
 
-/// A site may name the i18n axis anything; the engine follows `[i18n] axis`.
 #[test]
 fn i18n_axis_need_not_be_named_locale() {
     let c = cfg(
@@ -1819,8 +1406,6 @@ fn i18n_axis_need_not_be_named_locale() {
     assert_eq!(axis.values, ["en", "fr"]);
 }
 
-/// Display-name hierarchy: inline beats global beats built-in.
-/// "@key" references the global map; "@@" escapes a literal @.
 #[test]
 fn string_hierarchy_resolves() {
     let c = cfg("[views.a]\nfrom = \"posts\"\ntitle = \"@kitchen\"\n\n\
@@ -1835,14 +1420,12 @@ fn string_hierarchy_resolves() {
     assert_eq!(c.i18n_text(t, "fr"), "Inline wins");
     let t = c.views["b"].crumb.as_ref().unwrap();
     assert_eq!(c.i18n_text(t, "en"), "@literal-at");
-    // Declared override; absent key is empty (defaults live in base.toml).
     assert_eq!(c.i18n_string("home", "fr"), "Accueil");
     assert_eq!(c.i18n_string("related", "fr"), "");
 }
 
 #[test]
 fn i18n_tables_resolve_and_merge() {
-    // Base ships months; inherited untouched.
     let c = Config::from_toml(
         "[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
          [axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n",
@@ -1854,7 +1437,6 @@ fn i18n_tables_resolve_and_merge() {
     assert_eq!(c.i18n_table("months", "13", "en"), "");
     assert_eq!(c.i18n_string("home", "en"), "Home");
 
-    // A named table is a TableAtom: the site's months replace base's whole.
     let c = Config::from_toml(
         "[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
          [axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n\
@@ -1884,7 +1466,6 @@ fn render_localized_resolves_table_refs() {
     assert_eq!(c.render_localized(&crumb, "fr", &get).unwrap(), "juillet");
     let title = LocalizedStr::One("{year} @months[{month}]".into());
     assert_eq!(c.render_localized(&title, "en", &get).unwrap(), "2022 July");
-    // `@@` keeps a literal `@months[...]`.
     let lit = LocalizedStr::One("@@months[{month}]".into());
     assert_eq!(c.render_localized(&lit, "en", &get).unwrap(), "@months[07]");
 }
@@ -1900,7 +1481,6 @@ fn format_date_expands_medium_date_template() {
     assert_eq!(c.format_date(d, "medium_date", "en"), "16 March 2022");
     assert_eq!(c.format_date(d, "short_date", "en"), "16 Mar 2022");
     assert_eq!(c.format_date(d, "long_date", "en"), "March 16, 2022");
-    // Site override of the template + French month name.
     let c = Config::from_toml(
         "[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
          [axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n\
@@ -1935,7 +1515,6 @@ fn i18n_table_member_maps_are_checked() {
     assert!(e.contains("fr"), "{e}");
 }
 
-/// `extends = "none"` inherits no vocabulary, so Home is empty until declared.
 #[test]
 fn extends_none_has_no_i18n_vocabulary() {
     let c = cfg("");
@@ -1943,8 +1522,6 @@ fn extends_none_has_no_i18n_vocabulary() {
     assert_eq!(c.i18n_table("months", "1", "en"), "");
 }
 
-/// A dangling reference and an unused global string are both load errors.
-/// The unused string is what catches a typo'd engine-key override.
 #[test]
 fn string_hierarchy_fails_loud() {
     let e = cfg_err("[views.a]\nfrom = \"posts\"\ntitle = \"@nope\"\n");
@@ -1957,8 +1534,6 @@ fn string_hierarchy_fails_loud() {
     assert!(e.contains("no chains"), "{e}");
 }
 
-/// `[i18n.names]` is keyed by locale, so a key naming no declared locale
-/// is dead. The error names the default and the declared set.
 #[test]
 fn an_i18n_name_must_name_a_declared_locale() {
     let c = cfg(
@@ -1967,22 +1542,16 @@ fn an_i18n_name_must_name_a_declared_locale() {
     );
     assert_eq!(c.i18n.name_of("fr"), "Français");
     assert_eq!(c.i18n.name_of("en"), "English");
-    // The canonical member needs no `names` entry, and a name for it is
-    // the shape every live site uses.
     let e =
             cfg_err("[axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n\n[i18n.names]\nfr_CA = \"Français canadien\"\n");
     assert!(e.contains("fr_CA"), "{e}");
     assert!(e.contains("\"en\""), "the default is named: {e}");
     assert!(e.contains("\"fr\""), "the knowns are named: {e}");
-    // With no locale axis, no member may be named.
     let e = cfg_err("[i18n.names]\nfr = \"Français\"\n");
     assert!(e.contains("\"fr\""), "{e}");
     assert!(e.contains("[]"), "no axis means no known members: {e}");
 }
 
-/// Enum records: slug and display names default to the id; a per-locale name
-/// falls back to the default locale, then the id. The `intro` rides the same
-/// record.
 #[test]
 fn enum_records_default_to_id() {
     let c = cfg(
@@ -2006,8 +1575,6 @@ fn enum_records_default_to_id() {
     assert_eq!(c.i18n_text(i, "en"), "Sure to please!");
 }
 
-/// A multi-locale archive route spends `{axis:locale}` beside `{key}`;
-/// validate and pill URLs must accept the axis the same way materialize does.
 #[test]
 fn an_archive_route_may_spend_an_axis() {
     let c = cfg(
@@ -2028,10 +1595,6 @@ fn an_archive_route_may_spend_an_axis() {
     );
 }
 
-// ------------------------------------------- `config --effective`
-
-/// The effective config of a site whose text is `site`, with the preamble
-/// stripped so an assertion is about the config rather than the prose.
 fn effective(site: &str) -> String {
     let printed =
         Config::effective_toml(site, "test", None).expect("the effective config should print");
@@ -2042,7 +1605,6 @@ fn effective(site: &str) -> String {
         .join("\n")
 }
 
-/// The line that carries `key`, comment and all.
 fn provenance_of(printed: &str, key: &str) -> String {
     printed
         .lines()
@@ -2051,9 +1613,6 @@ fn provenance_of(printed: &str, key: &str) -> String {
         .to_string()
 }
 
-/// The registry law at the surface a person reads: a redeclared entry says
-/// site, and the base's entry is gone entirely. `limit = 20` is the base's
-/// `[views.feed]`, and its absence here is the whole claim.
 #[test]
 fn a_shadowed_registry_entry_reads_as_one_atom_from_the_site() {
     let out = effective(
@@ -2068,20 +1627,16 @@ fn a_shadowed_registry_entry_reads_as_one_atom_from_the_site() {
         !out.contains("limit = 20"),
         "the base's feed entry survived the shadow:\n{out}"
     );
-    // And the entry's own keys carry no provenance: the atom said it once.
     assert_eq!(
         provenance_of(&out, "path = \"/feed.xml\""),
         "path = \"/feed.xml\""
     );
-    // A neighbour the site never wrote is the point of the command.
     assert!(
         provenance_of(&out, "[views.home]").contains("# base, whole"),
         "{out}"
     );
 }
 
-/// A bag is the other law at the same depth, and reads differently: three
-/// keys, three answers, on one table.
 #[test]
 fn a_merged_bag_shows_its_sources_key_by_key() {
     let out = effective("[site]\ntitle = \"Mine\"\nemail = \"me@example.com\"\n");
@@ -2097,9 +1652,6 @@ fn a_merged_bag_shows_its_sources_key_by_key() {
     );
 }
 
-/// A whole table the site never mentioned. `[markers]` is the base's three,
-/// and a site that has never heard of `.draft` still has it. Showing the
-/// inherited config is the reason this command exists.
 #[test]
 fn an_untouched_table_is_all_base() {
     let out = effective("[site]\ntitle = \"Mine\"\n");
@@ -2113,17 +1665,12 @@ fn an_untouched_table_is_all_base() {
         provenance_of(&out, "[views.blog_index]").contains("# base, whole"),
         "{out}"
     );
-    // Never written by either file: serde's default, and it is named as
-    // such rather than passed off as the base's.
     assert!(
         provenance_of(&out, "root =").ends_with("# default"),
         "{out}"
     );
 }
 
-/// The prepend annotation, read out loud. A site's rules go in front and say
-/// `site`; the base's catch-all sits behind them and says `base`, which is
-/// how "first writer wins" looks when you can see the list.
 #[test]
 fn prepended_rules_carry_provenance_per_rule() {
     let out = effective(
@@ -2131,8 +1678,6 @@ fn prepended_rules_carry_provenance_per_rule() {
              [[collections]]\nname = \"posts\"\nsource = \"_posts\"\n\
              [[collections.rules]]\nmatch = \"drafts/**\"\nroute = \"/d/{slug}/\"\n",
     );
-    // Only the posts collection's rules: the base's other two collections
-    // are printed too, and their rules are a different list.
     let posts = out
         .split("\n[[collections]]")
         .find(|c| c.contains("source = \"_posts\""))
@@ -2150,9 +1695,6 @@ fn prepended_rules_carry_provenance_per_rule() {
     );
 }
 
-/// `extends = "none"` has no merge to record, so the walk that stands in
-/// for one must reach the same atoms: every key the site's own, at the
-/// same granularity (`[views.x]` whole, `[site]` per key).
 #[test]
 fn an_uninheriting_site_owns_every_key() {
     let out = effective(
@@ -2171,22 +1713,12 @@ fn an_uninheriting_site_owns_every_key() {
     assert!(!out.contains("# base"), "nothing was inherited:\n{out}");
 }
 
-/// The printer neither drops a key nor invents one: parsed back, the text is
-/// the merged table. Comments are TOML's own, so the parser strips them.
-///
-/// This is the test that makes the rest safe to read. Provenance is a comment
-/// and a comment cannot be wrong about a value it does not carry; what could
-/// go wrong is the value: a definition flattened, an inline table mis-quoted,
-/// a key printed under the wrong header. A round-trip catches every one.
 #[test]
 fn printing_the_merged_config_loses_nothing() {
     for site in [
         "",
         "[site]\ntitle = \"Mine\"\n",
         "extends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n",
-        // Every shape the printer distinguishes, in one file: an
-        // array-of-tables keyed by identity, its rules, a nested map of
-        // definitions, a localized string, a quoted key, an inline table.
         "root = \"..\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
              [[collections]]\nname = \"posts\"\nsource = \"_posts\"\n\
              [collections.schema]\ncover = { type = \"image\" }\n\
@@ -2217,11 +1749,6 @@ fn printing_the_merged_config_loses_nothing() {
     }
 }
 
-/// A key TOML would not accept bare has to be quoted in a table header as
-/// well as in a `k = v` line: `[markers.".archive"]`. Found by mutating the
-/// base-recording loop away, which turned every inherited marker into a block
-/// and printed `[markers..draft]`; the payload here is long enough to take
-/// that path without a mutation.
 #[test]
 fn a_quoted_key_stays_quoted_in_a_table_header() {
     let site = "[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n[markers]\n\
@@ -2232,16 +1759,6 @@ fn a_quoted_key_stays_quoted_in_a_table_header() {
         .expect("a quoted header must parse");
 }
 
-/// The family check, on the view side. A view is a query, so its declared
-/// shell folds the collection the query selects, and a map shell here is an
-/// arity error rather than an unknown word: `html` is a perfectly good shell
-/// that happens to wrap one output, which is the distinction the old "unknown
-/// shell" message could not make because the two vocabularies never met.
-///
-/// Mutation check: replace `shell::check_view`'s body with the old
-/// membership test (`is_fold(name) || registered.contains(&name)` alone,
-/// erroring with "unknown shell") and the map half fails on the message
-/// while the control still passes.
 #[test]
 fn a_map_shell_on_a_view_is_an_arity_error() {
     for map in crate::shell::MAP {
@@ -2252,7 +1769,6 @@ fn a_map_shell_on_a_view_is_an_arity_error() {
         assert!(e.contains("wraps ONE output"), "{map}: {e}");
         assert!(e.contains("atom, sitemap, search"), "{map}: {e}");
     }
-    // The controls: every fold, and a registered script shell beside them.
     for fold in crate::shell::FOLD {
         cfg_raw(&format!(
             "[views.feed]\npath = \"/f.xml\"\nfrom = \"blog\"\nshell = \"{fold}\"\n"
@@ -2266,7 +1782,6 @@ fn a_map_shell_on_a_view_is_an_arity_error() {
     )
     .validate()
     .expect("a registered script shell is a fold");
-    // And the retired spellings are hard cutoffs on this side too.
     for stale in ["none", "light"] {
         let e = cfg_err(&format!(
             "[views.feed]\npath = \"/f.xml\"\nfrom = \"blog\"\nshell = \"{stale}\"\n"
@@ -2275,17 +1790,6 @@ fn a_map_shell_on_a_view_is_an_arity_error() {
     }
 }
 
-/// The per-member half of the arity check. An `[axes.*]` over `shell`
-/// declares the serializations its members leave through, and a member is
-/// one output, so the values are map shells.
-///
-/// This is the one path a shell reaches `build.rs` on without passing through
-/// a row's cascade, which is why it needs a check of its own: the axis
-/// fixture's `light` went unvalidated, and a value outside the vocabulary
-/// rendered the fallback tier in silence.
-///
-/// Mutation check: delete the `a.field == "shell"` loop in `check` and both
-/// halves here pass an unchecked value straight through.
 #[test]
 fn an_axis_over_shell_takes_map_shells_only() {
     let e = cfg_err("[axes.serialization]\nvalues = [\"html\", \"atom\"]\nfield = \"shell\"\n");
@@ -2293,9 +1797,6 @@ fn an_axis_over_shell_takes_map_shells_only() {
     assert!(e.contains("fold shell"), "{e}");
     let e = cfg_err("[axes.s]\nvalues = [\"html\", \"light\"]\nfield = \"shell\"\n");
     assert!(e.contains("not a map shell"), "{e}");
-    // Controls: the map family passes, and an axis over another field is
-    // none of this check's business (a theme value carries subtheme
-    // tokens and would fail every shell test there is).
     cfg_raw("[axes.s]\nvalues = [\"html\", \"light_html\"]\nfield = \"shell\"\n")
         .validate()
         .expect("map shells are what a member leaves through");
@@ -2304,11 +1805,6 @@ fn an_axis_over_shell_takes_map_shells_only() {
         .expect("a theme axis is not a shell axis");
 }
 
-/// A script shell may not take a built-in's name, since `check_view` answers
-/// from the built-in vocabulary first and nothing could reach the command.
-///
-/// Mutation check: delete the `check_registered_name` loop and
-/// `[shells.atom]` registers a command the atom shell shadows, silently.
 #[test]
 fn a_script_shell_may_not_take_a_builtins_name() {
     for taken in ["atom", "sitemap", "search", "raw", "html", "light_html"] {
@@ -2320,9 +1816,6 @@ fn a_script_shell_may_not_take_a_builtins_name() {
         .expect("a name of its own is fine");
 }
 
-/// The cost argument, asserted rather than claimed: the load path merges
-/// with a recorder that is off, and an off recorder holds nothing however
-/// much config goes past it.
 #[test]
 fn the_load_path_records_nothing() {
     let mut off = Trace::off();

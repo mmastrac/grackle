@@ -1,28 +1,24 @@
-//! Fixture tests: a directory in, a directory out.
+//! Fixture tests. Each directory under `tests/fixtures/` is one site rendered
+//! through the same loader and renderer `grackle build` runs. A test of one
+//! function belongs in a unit test.
 //!
-//! Each fixture under `tests/fixtures/` is a whole site plus what it should
-//! render to. Its input is the same bytes a user would write, so it catches
-//! loader bugs that tests building `Row` values by hand cannot: those
-//! reconstruct what the loader produces and then assert the reconstruction.
+//! Layout of `tests/fixtures/<name>/`:
+//! - `site/`: the input, `grackle.toml` plus content.
+//! - `out/`: the rendered tree the build must match byte for byte.
+//! - `expected-error`: a substring of the error the build must fail with.
 //!
-//! A test that isolates one rule, such as a hole in a fragment or an operator
-//! in the filter language, is clearer as a unit test. If the subject is a site,
-//! it belongs here; if the subject is a function, it does not.
+//! If `expected-error` exists, the build must fail and `out/` is never read.
+//! The error is the whole context chain in `{:#}` form. Config load, source
+//! load and render errors all take this path. Bless never writes this file.
 //!
-//! ```text
-//! tests/fixtures/<name>/site/            the input: grackle.toml + content
-//! tests/fixtures/<name>/out/             the expected rendered tree
-//! tests/fixtures/<name>/expected-error   ...or the load error it must fail with
-//! ```
+//! To add or update an output fixture, create `site/` and run
+//! `UPDATE_EXPECT=1 cargo test --test fixtures`. That replaces every `out/`
+//! whole, so files the build stopped producing disappear. The `blessed`
+//! lines print only under `--nocapture`.
 //!
-//! A fixture has either `out/` or `expected-error`. Blessing new output:
-//!
-//! ```bash
-//! UPDATE_EXPECT=1 cargo test --test fixtures
-//! ```
-//!
-//! Read what it wrote before committing it. A blessing tool nobody checks
-//! turns the suite into an assertion that the code does what the code does.
+//! Output must be the same bytes on every run. The one clock read in the
+//! renderer is the atom feed's `<updated>` when the feed has no dated entry,
+//! so a fixture with a feed needs a dated post.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,19 +27,18 @@ fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
-/// Render one fixture's site, or the error it failed with.
 fn render(site: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let cfg = grackle_core::config::Config::load(&site.join("grackle.toml"))
         .map_err(|e| format!("{e:#}"))?;
     let mut db = grackle_source::load(&cfg).map_err(|e| format!("{e:#}"))?;
     let rendered = grackle_core::build::render_site(&cfg, &mut db).map_err(|e| format!("{e:#}"));
-    // Rendering creates `_cache/` beside the content. A fixture's `site/` must
-    // stay the bytes its author wrote, or `git status` goes dirty on every run
-    // and the next person cannot tell a real change from a test artifact.
+    // `render_site` writes `_cache/` under the site directory. Deleting it
+    // before the `?` covers a failed render too, and every run then renders
+    // from source.
     let _ = std::fs::remove_dir_all(site.join("_cache"));
     let (out, _) = rendered?;
-    // A route URL is the path it lands at: `/blog/` is `blog/index.html` on
-    // disk, which is what a fixture author sees in `out/`.
+    // Copy of the private `out_path` in `crates/core/src/pipeline/mod.rs`, which
+    // is how `build` writes a `SiteOutput` to disk. The two must agree.
     Ok(out
         .into_iter()
         .map(|(url, bytes)| (url_to_path(&url), bytes))
@@ -60,9 +55,6 @@ fn url_to_path(url: &str) -> String {
         p.to_string()
     }
 }
-
-// A build is a pure function of its inputs: the feed's `<updated>` reads the
-// newest entry's date (`shells::modified`), so fixtures compare raw bytes.
 
 fn read_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();
@@ -95,8 +87,6 @@ fn write_tree(root: &Path, files: &BTreeMap<String, Vec<u8>>) {
     }
 }
 
-/// Returns every difference rather than the first, so a fixture that moved
-/// three files reports all three in one run.
 fn compare(
     expected: &BTreeMap<String, Vec<u8>>,
     actual: &BTreeMap<String, Vec<u8>>,
@@ -134,13 +124,14 @@ fn compare(
     problems
 }
 
-/// The first differing line, with its number.
 fn first_line_diff(want: &str, got: &str) -> String {
     let (mut w, mut g) = (want.lines(), got.lines());
     let mut n = 0;
     loop {
         n += 1;
         match (w.next(), g.next()) {
+            // `str::lines` treats `\r\n` as `\n` and drops a final terminator, so
+            // bytes that differ only there compare line-equal.
             (None, None) => return " (whitespace only)".to_string(),
             (a, b) if a == b => continue,
             (a, b) => {
@@ -192,8 +183,6 @@ fn check(name: &str, dir: &Path, bless: bool) -> Vec<String> {
     }
 }
 
-/// One test over every fixture, collecting all failures before panicking, so a
-/// broken fixture cannot hide the ones after it.
 #[test]
 fn fixtures() {
     let bless = std::env::var_os("UPDATE_EXPECT").is_some();

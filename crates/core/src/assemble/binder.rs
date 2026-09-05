@@ -1,11 +1,9 @@
-//! The fragment binder: parse theme HTML once, validate slots against
-//! schemas, fill from part maps at render.
+//! Theme fragments: parse the HTML once, validate its slots against the
+//! part schemas, then fill it from part maps at render.
 //!
-//! Hole algebra: `data-slot` replaces content (empty deletes the element);
-//! `data-slot-attr` sets or omits attributes; a source-less media element and
-//! an empty wrapper both collapse, unless the wrapper carries
-//! `data-no-collapse`; flags stamp `data-*` on the root. Every check runs at
-//! load time, so render is infallible.
+//! A fragment is one `.html` file. Its stem is the fragment name, and the
+//! stem before the first `--` is the kind of part map it renders. The base
+//! theme's fragments load first and a theme directory overlays them by name.
 
 use anyhow::{bail, Result};
 use std::collections::BTreeMap;
@@ -17,21 +15,10 @@ use crate::render::esc;
 
 #[derive(Debug)]
 enum Node {
-    /// Verbatim output: text, comments, doctype. One variant, because they
-    /// all render the same way, byte for byte. `line` is where the run
-    /// starts; only `split_root`'s top-level rules read it, to name a line in
-    /// an error.
-    Text {
-        text: String,
-        line: usize,
-    },
+    Text { text: String, line: usize },
     Element(Element),
 }
 
-/// The three flavours of `Node::Text` that a theme root's top level tells
-/// apart: a comment is ignored, a doctype is the wrapper mistake, and
-/// authored words would be dropped. Spelled as prefixes because that is what
-/// the parser branched on to make them.
 fn is_comment(text: &str) -> bool {
     text.starts_with("<!--")
 }
@@ -40,9 +27,6 @@ fn is_doctype(text: &str) -> bool {
     text.starts_with("<!") && !is_comment(text)
 }
 
-/// Enough of a text run to recognize it in the file, on one line: whitespace
-/// collapsed, forty characters, an ellipsis if there was more. An error about
-/// dropped words has to quote some of them.
 fn snippet(text: &str) -> String {
     let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let short: String = flat.chars().take(40).collect();
@@ -56,77 +40,72 @@ fn snippet(text: &str) -> String {
 #[derive(Debug)]
 struct Element {
     tag: String,
-    /// Literal attributes, in source order. Slot-filled attributes keep their
-    /// position here as placeholders (`data-slot-href` renders as `href`).
     attrs: Vec<Attr>,
-    /// `data-slot`: this element is a content hole.
     slot: Option<String>,
-    /// `data-fragment`: override the child fragment for a stream/map slot.
     fragment: Option<String>,
-    /// `data-no-collapse`: keep this element even when it renders empty.
     no_collapse: bool,
     children: Vec<Node>,
     void: bool,
     line: usize,
-    /// Source span of this element's children: the bytes between its open and
-    /// close tags. Only `split_root` reads it, to hand a document-shaped theme
-    /// root's two halves on as sources, so the same parser that already read
-    /// the file checks the head fence and the chrome fragment.
+    /// Bytes between the open and close tag, as offsets into the parser's
+    /// source. `0..0` for a void element.
     inner: std::ops::Range<usize>,
 }
 
 #[derive(Debug)]
 enum Attr {
-    /// `name="value"` or bare `name`, emitted verbatim.
     Literal(String, Option<String>),
-    /// `data-slot-<attr>="part"`: fill `attr` from a Text part, or omit.
     Slot(String, String),
 }
 
-/// One parsed fragment file. The file stem is its name; the stem before `--`
-/// is the kind it binds to, so `row.html` and `row--card.html` both bind
-/// `row` and a view's `variant` selects between them.
 #[derive(Debug)]
+/// One parsed fragment. `row.html` and `row--card.html` both render the
+/// `row` kind. A caller picks the variant with `render_with`, or a part
+/// map's face picks it per item.
 pub struct Fragment {
+    /// The kind this fragment renders: its name before the first `--`.
     pub kind: String,
     nodes: Vec<Node>,
 }
 
-/// A theme's fragment set, keyed by fragment name. Loading validates every
-/// fragment against the part schemas; after that, `render` cannot fail.
 #[derive(Debug, Default)]
+/// A theme's fragments by name. After `validate_against` passes, `render`
+/// cannot fail.
 pub struct Fragments {
     map: BTreeMap<String, Fragment>,
-    /// Display path per fragment name (for validate errors).
     files: BTreeMap<String, String>,
-    /// Fragment names in load order (base first, then theme).
+    /// Insertion order. Schema derivation reads slots in this order, so part
+    /// order within a kind follows the first fragment that names each part.
     order: Vec<String>,
 }
 
-/// One hole seen while deriving part schemas from fragments.
 #[derive(Debug, Clone)]
+/// One part's uses across a kind's fragments. `Schemas::derive` infers the
+/// part type from it: a fragment target means Stream or Map, a url
+/// attribute means Url, anything else Text or Html.
 pub struct SlotUse {
+    /// The part name.
     pub part: String,
-    /// `data-fragment` target, when present.
+    /// The first `data-fragment` target seen on this part.
     pub fragment: Option<String>,
-    /// Used as `data-slot-href` / `data-slot-src` (url-shaped attr).
+    /// Named by `data-slot-href` or `data-slot-src`.
     pub as_url_attr: bool,
-    /// Used as a content `data-slot`.
+    /// Named by `data-slot`.
     pub as_content: bool,
 }
 
 impl Fragments {
-    /// Whether a fragment name is present (base or theme).
+    /// Returns true when a fragment named `name` is loaded.
     pub fn has(&self, name: &str) -> bool {
         self.map.contains_key(name)
     }
 
-    /// Whether `row--{face}` is present.
+    /// Returns true when the `row--{face}` fragment is loaded.
     pub fn has_face(&self, face: &str) -> bool {
         self.has(&format!("row--{face}"))
     }
 
-    /// Member face names shipped as `row--*` fragments (sorted).
+    /// Sorted face names, from the `row--*` fragments.
     pub fn faces(&self) -> Vec<&str> {
         let mut faces: Vec<&str> = self
             .map
@@ -137,7 +116,7 @@ impl Fragments {
         faces
     }
 
-    /// Kind names present (fragment stems before `--`).
+    /// Sorted kind names, one entry per kind.
     pub fn kinds(&self) -> Vec<&str> {
         let mut kinds: Vec<&str> = self.map.keys().map(|n| kind_of_name(n)).collect();
         kinds.sort_unstable();
@@ -145,9 +124,9 @@ impl Fragments {
         kinds
     }
 
-    /// Parse without schema validation, used when deriving schemas from the
-    /// fragments themselves. Extracts optional inline fragment defaults from
-    /// stream/map holes before returning.
+    /// Parses `sources` without validating slots. Each source is (fragment
+    /// name, HTML, display path for errors). The schemas derive from the parsed
+    /// fragments, so validation waits for `validate_against`.
     pub fn parse(sources: Vec<(String, String, String)>) -> Result<Fragments> {
         let mut f = Fragments::default();
         for (name, text, file) in &sources {
@@ -161,10 +140,9 @@ impl Fragments {
         Ok(f)
     }
 
-    /// Replace or insert fragments from `sources`, then re-extract inlines.
-    /// Used when a theme overlays the base: inline defaults harvested from a
-    /// base parent survive even if the theme replaces that parent file, unless
-    /// the theme also ships a fragment of the same name (file wins).
+    /// Replaces or adds fragments from `sources`, shaped as for `parse`. A
+    /// replaced fragment keeps its position and the inline fragments its
+    /// earlier version defined.
     pub fn overlay(&mut self, sources: Vec<(String, String, String)>) -> Result<()> {
         for (name, text, file) in &sources {
             let kind = kind_of_name(name).to_string();
@@ -179,12 +157,9 @@ impl Fragments {
         Ok(())
     }
 
-    /// Pull default bodies out of stream/map holes into the fragment map.
-    /// A hole with `data-fragment="NAME"` and element children defines `NAME`
-    /// when no file already provided it; a file always wins (children dropped).
-    /// A later inline replaces an earlier one (theme over base).
     fn extract_inlines(&mut self) {
         let mut i = 0;
+        // `order` grows while this runs.
         while i < self.order.len() {
             let name = self.order[i].clone();
             self.extract_inlines_in(&name);
@@ -208,7 +183,8 @@ impl Fragments {
         }
     }
 
-    /// Check every fragment against `schemas` (unknown kind / slot / arity).
+    /// Checks every fragment's kind, slots and attribute slots against
+    /// `schemas`. Errors name the file and line.
     pub fn validate_against(&self, schemas: &crate::parts::Schemas) -> Result<()> {
         for name in &self.order {
             let frag = &self.map[name];
@@ -225,7 +201,7 @@ impl Fragments {
         Ok(())
     }
 
-    /// Slot uses per kind, in first-seen document order across fragments.
+    /// Slot uses per kind, in load order then document order.
     pub fn slot_uses(&self) -> BTreeMap<String, Vec<SlotUse>> {
         let mut out: BTreeMap<String, Vec<SlotUse>> = BTreeMap::new();
         for name in &self.order {
@@ -236,7 +212,7 @@ impl Fragments {
         out
     }
 
-    /// Load from `(name, source, display-name)` triples.
+    /// Parses `sources` and validates them against `schemas`.
     pub fn load(
         sources: Vec<(String, String, String)>,
         schemas: &crate::parts::Schemas,
@@ -251,9 +227,9 @@ impl Fragments {
     }
 }
 
-/// Walk a node tree: stream/map holes with element children become named
-/// fragments when `NAME` is not already file-backed. A later inline replaces
-/// an earlier one (theme overlay over base); a real file always wins.
+/// A slot with `data-fragment="NAME"` and element children defines `NAME`
+/// from those children. A file fragment outranks it and the children are
+/// dropped. A later inline replaces an earlier one.
 fn extract_inline_nodes(nodes: &mut [Node], frags: &mut Fragments, parent_file: &str) {
     for n in nodes.iter_mut() {
         let Node::Element(el) = n else { continue };
@@ -291,8 +267,6 @@ fn extract_inline_nodes(nodes: &mut [Node], frags: &mut Fragments, parent_file: 
             .files
             .insert(fname.clone(), format!("{parent_file} (inline `{fname}`)"));
         frags.order.push(fname.clone());
-        // Nested inlines inside the new body (order walk picks it up too;
-        // extract now so a same-pass sibling can see the name).
         frags.extract_inlines_in(&fname);
     }
 }
@@ -305,15 +279,12 @@ fn has_element_child(nodes: &[Node]) -> bool {
     nodes.iter().any(|n| matches!(n, Node::Element(_)))
 }
 
-/// `row--card` -> the `row` schema.
 fn kind_of_name(name: &str) -> &str {
     name.split_once("--").map(|(k, _)| k).unwrap_or(name)
 }
 
-/// Every `*.html` in a theme directory, as `(name, source, display)` triples.
-/// The file stem names the fragment; its prefix names the kind it binds to.
-/// Separate from `Fragments::load` because a theme's sources are only the top
-/// layer; the engine's base theme supplies the rest (`theme.rs`).
+/// Reads every `*.html` in `dir`, sorted by file name, as (stem, text, path)
+/// sources for `Fragments::parse`.
 pub fn dir_sources(dir: &Path) -> Result<Vec<(String, String, String)>> {
     let mut sources = Vec::new();
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
@@ -329,26 +300,21 @@ pub fn dir_sources(dir: &Path) -> Result<Vec<(String, String, String)>> {
     Ok(sources)
 }
 
-/// A theme root's two halves. `style` is the contents of the `<head>`'s
-/// `<style>` elements: the head is fenced to `<style>`, and downstream only
-/// compiles those contents into the site's CSS. `body` is the chrome the
-/// binder loads as the `root` kind. Either may be absent. Both absent is
-/// unreachable, since a file with neither wrapper is the body.
+/// A theme root split into its halves. At least one is `Some`.
 pub struct Root {
+    /// The `<style>` bodies from `<head>`, newline-joined.
     pub style: Option<String>,
+    /// The body chrome, loaded as the `root` fragment. `None` means the theme
+    /// ships no chrome and the base's root is used.
     pub body: Option<String>,
 }
 
-/// Split `root.html` into head styles and body chrome.
-///
-/// Accepts a bare body fragment, or top-level `<head>`/`<body>`. Refuses
-/// `<html>` and a doctype, since the engine owns the skeleton: wrapping would
-/// hide head/body and ship theme metas inside `<body>`.
+/// Splits a theme `root.html` into head styles and body chrome. A file with
+/// no top-level `<head>` or `<body>` is all body. Errors on `<html>`, a
+/// doctype, a head element other than `<style>`, or anything else beside
+/// the two halves.
 pub fn split_root(src: &str, file: &str) -> Result<Root> {
     let nodes = Parser::new(src, file).parse_all()?;
-    // First, because the checks below cannot catch these: an `<html>` wrapper
-    // passes the `wrapped` test as a fragment, and a doctype passes it as
-    // verbatim text. One message for both, since they are one mistake.
     for n in &nodes {
         let (what, line) = match n {
             Node::Element(el) if el.tag == "html" => ("<html>", el.line),
@@ -382,14 +348,8 @@ pub fn split_root(src: &str, file: &str) -> Result<Root> {
     for n in &nodes {
         let el = match n {
             Node::Element(el) => el,
-            // Whitespace and comments between the halves are dropped.
-            // Authored words have nowhere to go, since a document's top level
-            // holds no text, so the error names them.
             Node::Text { text, line } => {
                 if !is_comment(text) && !text.trim().is_empty() {
-                    // A text run starts at the newline after `</head>`.
-                    // Report the line of the words, which is what the reader
-                    // is looking for.
                     let lead = text.len() - text.trim_start().len();
                     let at = line + text[..lead].bytes().filter(|&b| b == b'\n').count();
                     bail!(
@@ -406,16 +366,9 @@ pub fn split_root(src: &str, file: &str) -> Result<Root> {
         let (slot, take) = match el.tag.as_str() {
             "head" => {
                 check_head_fence(el, file)?;
-                // The head half leaves as CSS. The fence has just proved
-                // there is nothing else in it, so carrying the `<style>` tags
-                // on would only mean stripping them in
-                // `shells::css::css_pass`.
                 (&mut root.style, head_styles(el, src))
             }
             "body" => (&mut root.body, src[el.inner.clone()].to_string()),
-            // A stray `<style>` belongs in the head, which the fence exists
-            // to take (the CSS assembly compiles it into the theme's sheet).
-            // Pointing at `<body>` would land the theme's CSS in its chrome.
             _ => bail!(
                 "{file}:{}: <{}> beside a theme root's <head>/<body> — a \
                  document-shaped root holds those two and nothing else, and \
@@ -438,14 +391,6 @@ pub fn split_root(src: &str, file: &str) -> Result<Root> {
     Ok(root)
 }
 
-/// The CSS a theme root's `<head>` declares: every `<style>` element's
-/// contents, in source order, newline-joined. Everything else in the head is
-/// dropped, though `check_head_fence` has already rejected any element other
-/// than `<style>`.
-///
-/// The `style` test is repeated here rather than left to the fence: a
-/// function whose correctness depends on a check its caller made two frames
-/// up is one refactor from being wrong.
 fn head_styles(head: &Element, src: &str) -> String {
     let mut out = String::new();
     for n in &head.children {
@@ -465,14 +410,6 @@ fn head_styles(head: &Element, src: &str) -> String {
     out
 }
 
-/// The head fence: a theme root's `<head>` may hold `<style>` and nothing
-/// else. Every other element is a load error naming the file and the element.
-/// The engine computes the head, so the engine's `<title>` or canonical link
-/// would silently shadow a theme's on every page, and a second stylesheet
-/// `<link>` would break the one-artifact rule the CSS assembly is built on.
-///
-/// The allowlist is "presentational head elements", and it starts at one.
-/// `<meta name="theme-color">` is the first candidate to widen it.
 fn check_head_fence(head: &Element, file: &str) -> Result<()> {
     for n in &head.children {
         let Node::Element(el) = n else { continue };
@@ -542,9 +479,6 @@ impl Fragments {
                                 el.tag
                             );
                         }
-                        // A child with no theme fragment falls back to
-                        // canonical, but an explicit data-fragment must
-                        // resolve, and to the right kind.
                         if let Some(target) = el.fragment.as_deref() {
                             match self.map.get(target) {
                                 None => bail!(
@@ -601,9 +535,8 @@ impl Fragments {
         crate::util::join_or_none(&v)
     }
 
-    /// `(slot name, element tag)` for every content hole in a fragment. The
-    /// block-arity rule needs to know whether a slot element takes flow
-    /// content or only phrasing.
+    /// `(slot, tag)` for each content slot in the fragment named `kind`. The
+    /// tag tells the caller whether the slot takes only phrasing content.
     pub fn slot_tags(&self, kind: &str) -> Vec<(String, String)> {
         let mut out = Vec::new();
         if let Some(f) = self.map.get(kind) {
@@ -612,24 +545,20 @@ impl Fragments {
         out
     }
 
-    /// Render the map through its kind's fragment, or through the canonical
-    /// null rendering when the theme has no fragment for that kind. Themes
-    /// are partial: a theme with no fragments is the null theme and needs no
-    /// directory. Infallible once `load` has validated.
+    /// Renders `m` through its kind's fragment. If the theme has none,
+    /// `canonical` renders it.
     pub fn render(&self, m: &PartMap) -> String {
         self.render_with(m, None)
     }
 
-    /// Render a map as body content. Like `render`, but leaves the fragment
-    /// root unstamped: the engine's root HTML shell carries
-    /// `data-kind`/`data-subtheme` on `<html>` itself.
+    /// Like `render`, without the root stamps. `root_shell` writes
+    /// `<html data-kind="root">` itself.
     pub fn render_body(&self, m: &PartMap) -> String {
         self.render_frag(m, None, false)
     }
 
-    /// Render through a variant's fragment when the theme has one:
-    /// `{kind}--{variant}` -> the kind's base fragment -> canonical. The
-    /// view declares the variant; the theme opts in by shipping the file.
+    /// Renders through `{kind}--{variant}` when the theme has it. Otherwise the
+    /// kind's fragment, then `canonical`.
     pub fn render_with(&self, m: &PartMap, variant: Option<&str>) -> String {
         self.render_frag(m, variant, true)
     }
@@ -653,8 +582,6 @@ impl Fragments {
             match n {
                 Node::Text { text, .. } => out.push_str(text),
                 Node::Element(el) => {
-                    // The first element of a fragment is its root: stamp
-                    // data-kind and the map's true flags for theme CSS.
                     self.render_element(el, m, out, root);
                     root = false;
                 }
@@ -663,7 +590,6 @@ impl Fragments {
     }
 
     fn render_element(&self, el: &Element, m: &PartMap, out: &mut String, root: bool) {
-        // Rule 2: an empty part deletes its element.
         let part = match &el.slot {
             Some(slot) => match m.get(slot) {
                 None => return,
@@ -675,14 +601,11 @@ impl Fragments {
             None => None,
         };
 
-        // Rule 2b: a source-less media element deletes itself. An <img> (or
-        // <iframe>, <video>) whose `src` comes from an absent or empty part
-        // has nothing to show. Rule 3 leaves an <a> with no `href` in place,
-        // because its text still means something; `src` is the one attribute
-        // whose absence empties the element, so an imageless `hero` collapses
-        // instead of shipping a broken <img>.
         for a in &el.attrs {
             if let Attr::Slot(attr, pname) = a {
+                // An element whose `data-slot-src` part is absent or empty is dropped.
+                // An <img> with no src is broken markup, and the wrapper then collapses
+                // below. An <a> with no href keeps its text.
                 if attr == "src" && !matches!(m.get(pname), Some(Part::Text(s)) if !s.is_empty()) {
                     return;
                 }
@@ -700,7 +623,6 @@ impl Fragments {
                 Attr::Literal(name, Some(v)) => {
                     let _ = write!(out, " {name}=\"{v}\"");
                 }
-                // Rule 3: fill the attribute, or omit it wholesale.
                 Attr::Slot(attr, pname) => {
                     if let Some(Part::Text(v)) = m.get(pname) {
                         if !v.is_empty() {
@@ -731,14 +653,13 @@ impl Fragments {
         out.push('>');
         let body_start = out.len();
 
-        // Rule 1: the part fills a slotted element, replacing its children.
         match part {
             Some(Part::Text(s)) => out.push_str(&esc(s)),
             Some(Part::Html(s)) => out.push_str(s),
             Some(Part::Stream(v)) => {
                 for item in v {
-                    // The map's own face wins, then the hole's data-fragment,
-                    // then the child kind's base fragment, else canonical.
+                    // The item's face outranks the hole's data-fragment: chrome overrides
+                    // pick a face per page.
                     let name = item.face().or(el.fragment.as_deref()).unwrap_or(item.kind);
                     match self.map.get(name) {
                         Some(child) => self.render_nodes(&child.nodes, item, out, true),
@@ -753,17 +674,14 @@ impl Fragments {
                     None => out.push_str(&super::parts::canonical(sub)),
                 }
             }
+            // Holds after `validate_against`. `parse` alone does not check it.
             Some(Part::Flag(_)) => unreachable!("flags cannot fill content (validated)"),
             None => self.render_nodes(&el.children, m, out, false),
         }
 
-        // Rule 2c: an empty wrapper collapses. A non-slot element with
-        // element children held only holes, and they are all gone, so rewind
-        // past it: an empty box still paints a theme's border, margin or
-        // frame. That removes an imageless hero, a copyright-less footer or
-        // an empty section, and it propagates bottom-up through nesting.
-        // `data-no-collapse` keeps a frame a theme wants regardless, and the
-        // root element always carries the document, so it never collapses.
+        // Collapse: a wrapper with no slot whose element children all rendered
+        // empty is dropped, since an empty box still paints its border.
+        // `data-no-collapse` keeps it.
         if el.slot.is_none()
             && !root
             && !el.no_collapse
@@ -828,9 +746,8 @@ fn merge_slot_use(
     }
 }
 
-/// Elements whose content model is phrasing-only: a markdown fill landing in
-/// one of these must be exactly one block, which unwraps to its inline
-/// content.
+/// Returns true for tags whose HTML content model is phrasing content. A
+/// part filled into one must render as inline content.
 pub fn is_phrasing_only(tag: &str) -> bool {
     matches!(
         tag,
@@ -865,12 +782,16 @@ fn known_kinds(schemas: &crate::parts::Schemas) -> String {
     schemas.kind_names().join(", ")
 }
 
-/// The HTML void elements. `slots.rs` block counting uses this list too.
+/// The HTML void elements. `slots.rs` block counting reads it too.
 pub const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
     "track", "wbr",
 ];
 
+/// Parses the HTML subset that fragments use. Attribute values must be
+/// double-quoted. A literal `<` in text is allowed only inside `<script>`
+/// and `<style>`. Comments and `<!` declarations stay as text. A `/>`
+/// self-close makes any element void.
 struct Parser<'a> {
     s: &'a str,
     pos: usize,
@@ -911,7 +832,6 @@ impl<'a> Parser<'a> {
         Ok(nodes)
     }
 
-    /// Parse siblings until EOF or a close tag (left for the caller).
     fn parse_nodes(&mut self) -> Result<Vec<Node>> {
         let mut nodes = Vec::new();
         loop {
@@ -928,7 +848,6 @@ impl<'a> Parser<'a> {
                 nodes.push(Node::Text { text, line });
                 self.pos += end + 3;
             } else if self.rest().starts_with("<!") {
-                // doctype, verbatim
                 let end = self
                     .rest()
                     .find('>')
@@ -971,7 +890,7 @@ impl<'a> Parser<'a> {
                 if !el.void && !el.children.is_empty() {
                     unreachable!()
                 }
-                el.void = true; // self-closed: no children, no close tag
+                el.void = true;
                 return Ok(el);
             }
             if self.eat(">") {
@@ -1003,8 +922,6 @@ impl<'a> Parser<'a> {
                     el.fragment =
                         Some(value.ok_or_else(|| self.err("data-fragment needs a value"))?)
                 }
-                // A build directive, consumed like data-fragment and dropped.
-                // `<footer data-no-collapse>` renders even when empty.
                 "data-no-collapse" => el.no_collapse = true,
                 _ if name.starts_with("data-slot-") => {
                     let attr = name["data-slot-".len()..].to_string();
@@ -1018,7 +935,6 @@ impl<'a> Parser<'a> {
             return Ok(el);
         }
         el.inner.start = self.pos;
-        // Raw-text elements: the content is opaque up to the literal close tag.
         if el.tag == "script" || el.tag == "style" {
             let close = format!("</{}>", el.tag);
             let end = self
@@ -1120,7 +1036,6 @@ mod tests {
         m.set("content", Part::Html("x".into()));
         let out = f.render(&m);
         assert!(!out.contains("<time"), "{out}");
-        // And an empty stream deletes its container too.
         let f = frags(&[
             (
                 "row",
@@ -1152,8 +1067,6 @@ mod tests {
             Part::Stream(vec![crumb("Home", Some("/")), crumb("16", None)]),
         );
         let out = f.render(&m);
-        // The linked crumb gets an href; the tail is an `<a>` with no href,
-        // selectable as a:not([href]).
         assert_eq!(
             out,
             r#"<nav data-slot="crumbs" data-kind="row"><span data-kind="crumb"><a href="/" data-slot="label">Home</a></span><span data-kind="crumb"><a data-slot="label">16</a></span></nav>"#
@@ -1230,8 +1143,6 @@ mod tests {
         assert!(msg.contains("title") && msg.contains("url"), "{msg}");
     }
 
-    /// Themes are partial: a kind the theme has no fragment for renders
-    /// canonically.
     #[test]
     fn missing_child_fragment_falls_back_to_canonical() {
         let f = frags(&[("row", r#"<nav data-slot="crumbs"></nav>"#)]).unwrap();
@@ -1252,8 +1163,6 @@ mod tests {
         );
     }
 
-    /// A map whose kind has no fragment renders wholesale. A theme with no
-    /// fragments is the null theme.
     #[test]
     fn missing_root_fragment_is_the_null_theme() {
         let f = frags(&[]).unwrap();
@@ -1315,8 +1224,6 @@ mod tests {
         assert!(format!("{e}").contains("no layout kind `sidebar`"), "{e}");
     }
 
-    /// `row--card.html` binds the `row` schema; the view's variant picks it,
-    /// and an unknown variant falls back to the base fragment.
     #[test]
     fn variants_bind_their_base_kind_and_render_by_choice() {
         let f = frags(&[
@@ -1337,8 +1244,6 @@ mod tests {
         assert!(f.render_with(&m, Some("nope")).starts_with("<article"));
     }
 
-    /// data-fragment names a variant for a map/stream child. Being explicit,
-    /// it must resolve, and to the right kind.
     #[test]
     fn data_fragment_selects_a_variant_and_must_resolve() {
         let f = frags(&[
@@ -1481,8 +1386,6 @@ mod tests {
 
     #[test]
     fn unknown_slot_inside_inline_fails_against_child_kind() {
-        // Without extract, `titel` would be checked as a slot on `row`.
-        // After extract it must fail against the child kind `crumb`.
         let e = frags(&[(
             "row",
             r#"<nav data-slot="crumbs" data-fragment="crumb"><span data-slot="titel"></span></nav>"#,

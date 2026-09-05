@@ -1,8 +1,9 @@
-//! Part maps: typed holes a theme's fragments place.
+//! Part maps: the typed values one fragment kind renders from.
 //!
-//! Field schemas and theme fragments derive the part vocabulary. Schema order
-//! is first-seen fragment order, and `set` stores at that position whatever
-//! the call order. Producers never see `Site`, and URLs stay root-relative.
+//! A fragment (binder.rs) is HTML with holes named by `data-slot`. Each
+//! kind's schema is derived from the fragments themselves. A slot's first
+//! use fixes its type, and later uses of the same name are ignored. `set`
+//! stores parts in schema order, whatever the call order.
 
 use crate::model::Row;
 use anyhow::Context;
@@ -10,35 +11,33 @@ use std::path::Path;
 
 #[derive(Debug)]
 pub enum Part {
-    /// A scalar, escaped at fill time.
+    /// Escaped on output. A `Url` typed part is also carried here.
     Text(String),
-    /// A trusted, already-rendered HTML fragment (a row's body).
+    /// Inserted as is.
     Html(String),
-    /// Child maps; the arranger maps them over a fragment.
     Stream(Vec<PartMap>),
-    /// A single nested component (pagination on a listing).
     Map(PartMap),
-    /// A fact. Facts become `data-` attributes under the theme contract.
+    /// If true, the rendered root element gets a `data-{name}` attribute.
     Flag(bool),
 }
 
-/// Named parts in canonical order, tagged with the layout kind that filled it.
+/// The parts of a kind, in schema order.
 #[derive(Debug)]
 pub struct PartMap {
     pub kind: &'static str,
     parts: Vec<(&'static str, Part)>,
-    /// A specific fragment this map asks to render through, by full name.
-    /// The engine sets it when a positional `.slots/chrome.html` override
-    /// resolves for the page. It wins over the hole's `data-fragment`, and
-    /// falls through when absent.
+    /// The fragment a stream or map member renders through. The binder tries
+    /// this first, then the hole's `data-fragment`, then the kind's own
+    /// fragment, then `canonical`. theme.rs sets it for a `.slots/chrome.html`
+    /// override.
     face: Option<String>,
-    /// The row's scope chain (`"code code/legacy"`), stamped `data-scope` on
-    /// the rendered root so positional `.style.scss` rules reach it. Empty
-    /// for maps that are not rows, and for rows at the site root.
+    /// Source directory chain, emitted as `data-scope` on the rendered root.
+    /// See `scope_chain`.
     scope: String,
 }
 
 impl PartMap {
+    /// Panics in debug builds if `kind` is not in the engine schema.
     pub fn new(kind: &'static str) -> Self {
         debug_assert!(schema(kind).is_some(), "unknown part-map kind `{kind}`");
         PartMap {
@@ -65,6 +64,8 @@ impl PartMap {
         &self.scope
     }
 
+    /// Panics in debug builds if the engine schema lacks `name`, if the part
+    /// has another type, or if `name` was set before.
     pub fn set(&mut self, name: &'static str, part: Part) {
         let ty = part_type(self.kind, name);
         debug_assert!(
@@ -74,7 +75,7 @@ impl PartMap {
         );
         debug_assert!(
             match (&part, ty) {
-                (_, None) => true, // the name assert above already fired
+                (_, None) => true, // already reported by the name assert
                 (Part::Text(_), Some(PartType::Text | PartType::Url)) => true,
                 (Part::Html(_), Some(PartType::Html)) => true,
                 (Part::Stream(v), Some(PartType::Stream(k))) => v.iter().all(|m| m.kind == k),
@@ -91,14 +92,16 @@ impl PartMap {
             self.kind
         );
         self.parts.push((name, part));
-        // Sort into schema order, which is the null theme's reading order.
+        // Schema order is also the null theme's reading order. Parts from
+        // `set_declared` sort last.
         if let Some(sch) = schema(self.kind) {
             self.parts
                 .sort_by_key(|(n, _)| sch.iter().position(|(sn, _)| sn == n).unwrap_or(usize::MAX));
         }
     }
 
-    /// Site-declared kind (not in the engine schema).
+    /// Skips the engine schema check. The kind may come from the theme's
+    /// `Schemas`, which the engine schema lacks.
     fn new_declared(kind: &'static str) -> Self {
         PartMap {
             kind,
@@ -108,7 +111,8 @@ impl PartMap {
         }
     }
 
-    /// Part filled from a row field; name already checked against merged schema.
+    /// Skips the engine schema check and the sort. `name` comes from the
+    /// theme's `Schemas`.
     fn set_declared(&mut self, name: &'static str, part: Part) {
         debug_assert!(
             self.parts.iter().all(|(n, _)| *n != name),
@@ -122,8 +126,8 @@ impl PartMap {
         self.parts.is_empty()
     }
 
-    // The map's read API: the binder fills holes through `get`, `canonical`
-    // walks `iter`; the typed accessors below mostly serve tests.
+    // The binder reads through `get`. Only tests use the typed accessors
+    // below, hence the dead_code allows.
     pub fn get(&self, name: &str) -> Option<&Part> {
         self.parts.iter().find(|(n, _)| *n == name).map(|(_, p)| p)
     }
@@ -165,22 +169,20 @@ impl PartMap {
         matches!(self.get(name), Some(Part::Flag(true)))
     }
 
-    /// Parts in canonical order, what the null theme renders.
+    /// Parts in schema order.
     #[allow(dead_code)]
     pub fn iter(&self) -> impl Iterator<Item = (&'static str, &Part)> {
         self.parts.iter().map(|(n, p)| (*n, p))
     }
 }
 
-/// The declared type of a part: what the binder checks fragment holes
-/// against. `Stream`/`Map` carry the kind of their child maps, so a
-/// `data-fragment` reference is type-checked too.
+/// The type a schema declares for a part. `Stream` and `Map` carry the kind
+/// of the child maps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartType {
     Text,
-    /// A scalar that is a link target. Carried as `Part::Text`; the type
-    /// exists so the null theme can render real links and the binder can
-    /// insist attribute holes (`data-slot-href`) name something url-shaped.
+    /// Inferred from a `data-slot-href` or `data-slot-src` use. Carried as
+    /// `Part::Text`. `canonical` renders it as a link.
     Url,
     Html,
     Stream(&'static str),
@@ -189,7 +191,7 @@ pub enum PartType {
 }
 
 impl PartType {
-    /// For errors that quote a part type back.
+    /// The type name used in error messages.
     pub fn spelling(&self) -> String {
         match self {
             PartType::Text => "text".into(),
@@ -202,22 +204,27 @@ impl PartType {
     }
 }
 
-/// Derived part vocabulary for a build: each kind's name and its ordered parts.
+/// The engine schema: derived once from the base fragments, with no site
+/// fields. `PartMap::new` and `set` check against this one.
 type KindSchemas = Vec<(String, Vec<(String, PartType)>)>;
 static SCHEMAS: std::sync::OnceLock<KindSchemas> = std::sync::OnceLock::new();
 
+/// The part schema of one theme: base and theme fragments, the site's
+/// `[schema.decls]` fields, and the theme's `.schema.toml`.
 #[derive(Debug, Clone)]
 pub struct Schemas {
     kinds: Vec<(String, Vec<(&'static str, PartType)>)>,
 }
 
 impl Schemas {
-    /// Base fragments only, tests and the null theme before site fields land.
+    /// The engine schema alone. Used by tests.
     pub fn engine_only() -> Schemas {
         Schemas { kinds: engine() }
     }
 
-    /// Derive kinds/parts from parsed fragments, then overlay field schemas.
+    /// Derives kinds and parts from fragment slot uses, then adds the parts
+    /// the engine sets and the site's fields. The first use of a slot fixes
+    /// its type.
     pub fn derive(
         fragments: &crate::assemble::binder::Fragments,
         fields: &[(String, grackle_source::schema::FieldType)],
@@ -237,7 +244,6 @@ impl Schemas {
             kinds.push((kind, parts));
         }
 
-        // Kinds that exist as fragments but declare no slots yet.
         for k in fragments.kinds() {
             if !kinds.iter().any(|(n, _)| n == k) {
                 kinds.push((k.to_string(), Vec::new()));
@@ -249,8 +255,9 @@ impl Schemas {
         Schemas { kinds }
     }
 
-    /// Extend with a theme's `.schema.toml`: each field becomes
-    /// a part on `row`. May not remove or retype an existing part.
+    /// Adds parts to `row` from `theme_dir/.schema.toml`. Each entry is
+    /// shaped `name = { type = "string" }`. Errors if an entry retypes an
+    /// existing part. An entry with an unknown or missing type is skipped.
     pub fn extend_theme_dir(&self, theme_dir: &Path) -> anyhow::Result<Schemas> {
         let path = theme_dir.join(".schema.toml");
         if !path.is_file() {
@@ -283,6 +290,7 @@ impl Schemas {
         Ok(Schemas { kinds })
     }
 
+    /// The parts of `kind` in schema order. None for an unknown kind.
     pub fn get(&self, kind: &str) -> Option<&[(&'static str, PartType)]> {
         self.kinds
             .iter()
@@ -290,6 +298,7 @@ impl Schemas {
             .map(|(_, p)| p.as_slice())
     }
 
+    /// Every kind name.
     pub fn kind_names(&self) -> Vec<&str> {
         self.kinds.iter().map(|(k, _)| k.as_str()).collect()
     }
@@ -332,11 +341,14 @@ fn field_type_enum_as_part(ty: &grackle_source::schema::FieldType) -> PartType {
     }
 }
 
+// Nothing in a fragment marks a slot as carrying markup, or a `data-fragment`
+// hole as one map rather than a stream. These lists are the only source.
 const HTML_SLOTS: &[&str] = &["content", "intro", "nav", "copyright"];
 const MAP_SLOTS: &[&str] = &["pagination", "search", "scheme", "feed", "chrome"];
 
 fn infer_part_type(u: &crate::assemble::binder::SlotUse) -> PartType {
     if let Some(target) = u.fragment.as_deref() {
+        // `row--card` is a face of kind `row`.
         let child = target.split_once("--").map(|(k, _)| k).unwrap_or(target);
         let child: &'static str = Box::leak(child.to_string().into_boxed_str());
         if MAP_SLOTS.contains(&u.part.as_str()) {
@@ -353,11 +365,13 @@ fn infer_part_type(u: &crate::assemble::binder::SlotUse) -> PartType {
     PartType::Text
 }
 
+/// Parts the engine sets that no base fragment reads as a slot.
 fn seed_furniture(kinds: &mut Vec<(String, Vec<(&'static str, PartType)>)>) {
-    // Producer-only kinds with no base fragment.
+    // `item` is the child kind of list and records fields. `raw` is what
+    // `raw()` builds.
     ensure_kind(kinds, "item", &[("label", PartType::Text)]);
     ensure_kind(kinds, "raw", &[("content", PartType::Html)]);
-    // Presentation flags producers set; fragments never content-slot them.
+    // Rendered as `data-tree` and `data-truncated` on the root element.
     if let Some((_, parts)) = kinds.iter_mut().find(|(k, _)| k == "row") {
         for (name, ty) in [("tree", PartType::Flag), ("truncated", PartType::Flag)] {
             if !parts.iter().any(|(n, _)| *n == name) {
@@ -365,10 +379,9 @@ fn seed_furniture(kinds: &mut Vec<(String, Vec<(&'static str, PartType)>)>) {
             }
         }
     }
-    // Chrome parts are engine vocabulary on `root` and `chrome` whether or
-    // not a given root places them. The theme chooses placement, directly or
-    // through the cluster, and the fill code sets whichever level the
-    // resolved root reads.
+    // theme.rs places these on `root` directly or on the `chrome` cluster,
+    // whichever the theme's root declares. The base root declares them only
+    // inside `chrome`.
     let widgets: &[(&'static str, PartType)] = &[
         ("axes", PartType::Stream("axis")),
         ("search", PartType::Map("search_button")),
@@ -397,6 +410,8 @@ fn ensure_kind(
     kinds.push((kind.to_string(), parts.to_vec()));
 }
 
+/// `fields` come from `[schema.decls]` in grackle.toml. A fragment use of the
+/// same name keeps its inferred type.
 fn overlay_fields(
     kinds: &mut Vec<(String, Vec<(&'static str, PartType)>)>,
     fields: &[(String, grackle_source::schema::FieldType)],
@@ -408,7 +423,7 @@ fn overlay_fields(
         let part_ty = field_type_enum_as_part(ty);
         let leaked: &'static str = Box::leak(name.clone().into_boxed_str());
         if parts.iter().any(|(n, _)| *n == leaked) {
-            continue; // fragment-derived wins
+            continue;
         }
         parts.push((leaked, part_ty));
     }
@@ -435,8 +450,7 @@ fn schemas() -> &'static [(String, Vec<(String, PartType)>)] {
     })
 }
 
-/// The parts a kind declares, in canonical order. `None` for an unknown kind,
-/// which is what makes a fragment named after one a load error.
+/// The parts of `kind` in the engine schema. None for an unknown kind.
 pub fn schema(kind: &str) -> Option<&'static [(String, PartType)]> {
     schemas()
         .iter()
@@ -444,7 +458,7 @@ pub fn schema(kind: &str) -> Option<&'static [(String, PartType)]> {
         .map(|(_, parts)| parts.as_slice())
 }
 
-/// Look up one part's declared type.
+/// The engine schema type of one part.
 pub fn part_type(kind: &str, name: &str) -> Option<PartType> {
     schema(kind)?
         .iter()
@@ -452,10 +466,10 @@ pub fn part_type(kind: &str, name: &str) -> Option<PartType> {
         .map(|(_, t)| *t)
 }
 
-/// The scope chain of a source path: every ancestor directory of the file,
-/// outermost first, space-joined (`"code code/legacy"`), so
-/// `[data-scope~="dir"]` matches a row through any of its ancestors. Empty
-/// for a file at the site root.
+/// Every ancestor directory of `rel`, outermost first, space separated:
+/// `a/b/c.md` gives `a a/b`. A subtree's `.style.scss` compiles inside
+/// `[data-scope~="dir"]`, and `~=` matches one space separated token.
+/// Directory names are used as written, order prefix included.
 pub fn scope_chain(rel: &std::path::Path) -> String {
     let mut out = String::new();
     let mut prefix = String::new();
@@ -472,15 +486,18 @@ pub fn scope_chain(rel: &std::path::Path) -> String {
     out
 }
 
-/// Null theme: schema order, generic markup from part types.
+/// Generic markup for any kind: the binder's fallback when no fragment
+/// exists for a kind, and the null theme in tests. Text is escaped, a Url
+/// part becomes a link, Html is inserted as is, flags become `data-`
+/// attributes on the section.
 pub fn canonical(m: &PartMap) -> String {
     let mut out = String::new();
     canonical_into(m, &mut out);
     out
 }
 
-/// Completeness: every part's bytes survive. `exempt` skips (kind, part, _) pairs
-/// an arrangement may decline (theme gallery); empty for the null theme.
+/// The first part whose value is missing from `out`, as `kind.part`.
+/// `exempt` entries are `(kind, part, reason)`. Text is looked up escaped.
 #[cfg(test)]
 pub(crate) fn first_dropped(
     m: &PartMap,
@@ -522,7 +539,8 @@ fn complete(m: &PartMap, out: &str) -> bool {
     first_dropped(m, out, &[]).is_none()
 }
 
-/// Fill every part of a kind with a traceable value (schema-driven; for gallery tests).
+/// A map with a placeholder value in every part of `kind`, recursing `depth`
+/// levels into child kinds.
 #[cfg(test)]
 pub(crate) fn populate(schemas: &Schemas, kind: &str, depth: usize) -> PartMap {
     let name: &'static str = schemas
@@ -615,16 +633,13 @@ fn crumb(label: String, url: Option<String>) -> PartMap {
     c
 }
 
-/// Crumb trails arrive as `(label, url?)` pairs; a crumb with no url is the
-/// trail's inert tail. The caller derives them: post and listing trails are
-/// provenance walks over the view chain, which needs the config, and tree
-/// trails are the ancestor axis.
+/// Crumbs from `(label, url)` pairs. A crumb with no url is the trail's tail.
 pub fn crumb_stream(trail: Vec<(String, Option<String>)>) -> Part {
     Part::Stream(trail.into_iter().map(|(l, u)| crumb(l, u)).collect())
 }
 
-/// Linked pills for one list field: display name from `[records]`, URL from
-/// the field's archive view when one exists.
+/// One list field as name and url items: the name from `[records]`, the url
+/// from the field's archive view when one exists.
 fn pill_stream(
     cfg: &crate::config::Config,
     p: &Row,
@@ -654,7 +669,8 @@ fn pill_stream(
     Part::Stream(v)
 }
 
-/// `(Text, Url)` child shape, archive pills (`tag`: name + url).
+/// The (name, url) part names of a child kind shaped as exactly one Text and
+/// one Url part, like the base `tag`.
 fn pill_keys(shape: &[(&'static str, PartType)]) -> Option<(&'static str, &'static str)> {
     if shape.len() != 2 {
         return None;
@@ -668,8 +684,6 @@ fn pill_keys(shape: &[(&'static str, PartType)]) -> Option<(&'static str, &'stat
     }
 }
 
-/// One relation item: the full row projection; `row--neighbor` (or another
-/// face) chops what the fragment places.
 fn neighbor_from_row(
     cfg: &crate::config::Config,
     schemas: &Schemas,
@@ -686,10 +700,8 @@ fn neighbor_from_row(
     )
 }
 
-/// One relations group: a named, labelled list of neighbours. The name is the
-/// theme contract, since themes key CSS on `[data-relation="..."]`, and the
-/// `relation` fragment renders names it has never heard of. An empty list
-/// contributes no group (hole-algebra rule 2).
+/// Themes key CSS on the `data-relation` attribute the fragment writes from
+/// `relation`.
 fn relation_group(name: &str, label: &str, items: Vec<PartMap>) -> Option<PartMap> {
     if items.is_empty() {
         return None;
@@ -701,9 +713,8 @@ fn relation_group(name: &str, label: &str, items: Vec<PartMap>) -> Option<PartMa
     Some(g)
 }
 
-/// The engine's relation groups, already evaluated, as parts. Each
-/// carries its resolved label; empties are dropped upstream. Items are
-/// looked up as full rows and projected through [`neighbor_from_row`].
+/// Relation groups as parts. A member url that resolves to no row is
+/// skipped. A group with no items is dropped.
 pub fn relation_groups(
     cfg: &crate::config::Config,
     db: &crate::model::SiteDb,
@@ -727,11 +738,9 @@ pub fn relation_groups(
     Ok(out)
 }
 
-/// One axis group for the axis slot: a named, labelled set of members, each a
-/// link with the current one flagged. Fewer than two members is no switcher,
-/// so this returns `None` (hole-algebra rule 2). A locale switcher, a theme
-/// switcher and any declared axis are all this shape, for rows and for
-/// listing views.
+/// One axis as a switcher, from `(label, url, current)` members. Returns
+/// None for fewer than two members. The group's `current` is the current
+/// member's label, shown as the dropdown summary, and falls back to `label`.
 pub fn axis_group(
     name: &str,
     label: &str,
@@ -740,8 +749,6 @@ pub fn axis_group(
     if members.len() < 2 {
         return None;
     }
-    // The current member's label heads the dropdown as its summary, with the
-    // rest as the menu.
     let current_label = members
         .iter()
         .find(|(_, _, c)| *c)
@@ -753,6 +760,8 @@ pub fn axis_group(
             let mut m = PartMap::new("axis_member");
             m.set("label", Part::Text(label));
             m.set("url", Part::Text(url));
+            // Text, because the fragment writes `current` as an attribute and
+            // only a Text part fills an attribute hole.
             if current {
                 m.set("current", Part::Text("true".to_string()));
             }
@@ -768,9 +777,8 @@ pub fn axis_group(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// One row's part map. Callers differ in what they supply, such as crumbs and
-/// relations. [`fill_from_fields`] fills list-field pills (`tags`) and
-/// computed Str fields (`hero`) later.
+/// A `row` map from what the caller has. Parts from row fields come later
+/// through [`fill_from_fields`].
 pub fn row(
     title: String,
     url: String,
@@ -797,6 +805,7 @@ pub fn row(
     m
 }
 
+/// A `row` map for a content row, with its scope set.
 pub fn document(
     p: &Row,
     content: &str,
@@ -816,7 +825,7 @@ pub fn document(
     m
 }
 
-/// Home -> ancestors -> title (inert tail).
+/// Home, then the ancestors, then the title with no url.
 pub fn tree_trail(
     cfg: &crate::config::Config,
     locale: &str,
@@ -836,6 +845,7 @@ pub fn tree_trail(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A `row` map for a tree page. The scope is left unset.
 pub fn document_tree(
     cfg: &crate::config::Config,
     locale: &str,
@@ -858,21 +868,22 @@ pub fn document_tree(
     )
 }
 
-/// Presentation facts that are not plain row fields: thumb `hero`/dims,
-/// truncated body, and rare overrides (object stem title).
+/// Values the caller supplies ahead of the row's fields. A part set from
+/// here is left alone by [`fill_from_fields`], so these win.
 #[derive(Default)]
 pub struct Presentation {
     pub content: Option<String>,
     pub truncated: bool,
-    /// Picture URL for faces that bind `data-slot-src="hero"` (objects).
     pub hero: Option<String>,
     pub dims: Option<(u32, u32)>,
     pub title: Option<String>,
     pub url: Option<String>,
 }
 
-/// Options for [`fill_from_fields`]: which view's computed fields to eval,
-/// body blocks for `content`, and thumbs for Url dims.
+/// Options for [`fill_from_fields`]. `view` selects the computed fields: the
+/// view chain and then `[schema.fields]`, or the schema fields alone when
+/// None. `blocks` are the content blocks computed expressions read. `thumbs`
+/// supplies width and height for Url parts.
 #[derive(Default)]
 pub struct FillOpts<'a> {
     pub view: Option<&'a str>,
@@ -902,7 +913,7 @@ fn apply_presentation(m: &mut PartMap, p: Presentation) {
     }
 }
 
-/// A row shaped only by presentation (picture cards with no backing content row).
+/// A `row` map holding only the presentation values.
 pub fn present(p: Presentation) -> PartMap {
     let mut m = PartMap::new("row");
     apply_presentation(&mut m, p);
@@ -937,8 +948,8 @@ fn record_part_map(
     item
 }
 
-/// Full row projection for listings and relations. The face chops what
-/// it places; this fills everything the row can answer.
+/// A `row` map for a listing member or relation item: the presentation
+/// values, then every part the row's fields and computed fields can fill.
 pub fn from_row(
     cfg: &crate::config::Config,
     schemas: &Schemas,
@@ -953,11 +964,11 @@ pub fn from_row(
     Ok(m)
 }
 
-/// One presence-driven kind; faces select variants. Fills undeclared parts
-/// from the row when types line up: schema fields plus row columns (`title`,
-/// `url`), then computed Str fields (`hero`). `date_pretty` is the formatted
-/// twin of a date-typed `date` field. List fields whose child kind is
-/// `(Text, Url)` become archive pills.
+/// Fills each unset part of `m.kind` from the row's field of the same name,
+/// then from computed fields by return type. `date_pretty` is the base
+/// fragments' slot for the formatted `date`, so this fills it by name. A list
+/// field fills one of three child shapes: a name and url pair, records, or a
+/// single Text label. Errors if a field's type cannot fill its part.
 pub fn fill_from_fields(
     cfg: &crate::config::Config,
     m: &mut PartMap,
@@ -1060,6 +1071,7 @@ fn set_url_with_dims(
     thumbs: Option<&crate::thumbs::Renditions>,
 ) {
     m.set_declared(name, Part::Text(resolve_asset(path)));
+    // `dims` from Presentation win.
     if m.get("width").is_some() {
         return;
     }
@@ -1075,7 +1087,6 @@ fn set_url_with_dims(
     }
 }
 
-/// Eval computed Str fields (`fields.hero`) into empty Url/Text parts.
 fn fill_computed_str_fields(
     cfg: &crate::config::Config,
     m: &mut PartMap,
@@ -1112,8 +1123,6 @@ fn fill_computed_str_fields(
     }
 }
 
-/// Eval a computed Outline field (`fields.outline`) into an empty
-/// `outline_entry` stream; heading anchors resolve against the row's URL.
 fn fill_computed_outline_fields(
     cfg: &crate::config::Config,
     m: &mut PartMap,
@@ -1155,7 +1164,6 @@ fn db_outline_to_node(n: grackle_db::OutlineNode) -> crate::outline::Node {
     }
 }
 
-/// Eval computed Content fields (`fields.lede`) into empty Html parts.
 fn fill_computed_content_fields(
     cfg: &crate::config::Config,
     m: &mut PartMap,
@@ -1189,10 +1197,8 @@ fn fill_computed_content_fields(
     }
 }
 
-/// Computed field expressions of one return type: a view's `fields_for`
-/// (which already folds in `[schema.fields]`), or the bag alone for a
-/// document render. The type is inferred from each expression, so a
-/// field routes to the filler that wants its shape regardless of its name.
+/// The computed fields returning `ty`, from the view chain and
+/// `[schema.fields]`, or from `[schema.fields]` alone when `view` is None.
 fn computed_field_exprs<'a>(
     cfg: &'a crate::config::Config,
     view: Option<&str>,
@@ -1209,7 +1215,8 @@ fn computed_field_exprs<'a>(
     let schema = cfg.field_expr_schema();
     named
         .into_iter()
-        // `queryable` is a load-time predicate the engine consumes.
+        // `queryable` is validated as a Filter predicate, so the expect below
+        // has no backing for it.
         .filter(|(n, _)| *n != "queryable")
         .filter_map(|(n, f)| Some((n, f.as_expr()?)))
         .filter_map(|(n, src)| {
@@ -1220,8 +1227,8 @@ fn computed_field_exprs<'a>(
         .collect()
 }
 
-/// Wrapper `row` for an aggregate page: furniture around already-concatenated
-/// member HTML.
+/// A `row` map for a listing page. `content` is the members' HTML, already
+/// joined.
 pub fn page_row(
     title: &str,
     url: &str,
@@ -1244,9 +1251,8 @@ pub fn page_row(
     m
 }
 
-/// Face for a view's members: prefer `variant` when the theme ships it, else
-/// `layout`. A missing variant means a partial theme, so it falls through to
-/// `layout`. A missing layout face is an error.
+/// The face for a view's members: `variant` when the theme ships
+/// `row--{variant}`, else `layout`. Errors if `row--{layout}` is missing.
 pub fn member_face<'a>(
     fragments: &crate::assemble::binder::Fragments,
     layout: &'a str,
@@ -1260,8 +1266,8 @@ pub fn member_face<'a>(
     require_face(fragments, layout)
 }
 
-/// Returns `face` when the theme ships `row--{face}`, else an error listing
-/// the faces it has.
+/// `face` when the theme ships `row--{face}`, else an error listing the
+/// faces it has.
 pub fn require_face<'a>(
     fragments: &crate::assemble::binder::Fragments,
     face: &'a str,
@@ -1276,11 +1282,9 @@ pub fn require_face<'a>(
     )
 }
 
-/// Pagination as data: prev/next (absent at the ends) and the page range (a
-/// page with no `url` is the current one). Returns `None` for a single page.
-///
-/// `urls[i]` is page i+1's link target. Build renders those from the owning
-/// view's route templates, so this producer knows nothing about blogs.
+/// Pages 1 through `urls.len()`, with `current` 1-based. Returns None for a
+/// single page. `prev` and `next` are absent at the ends. The current page's
+/// link has no url and carries `current`, the literal `aria-current` value.
 pub fn pagination(current: usize, urls: &[String]) -> Option<PartMap> {
     let total = urls.len();
     if total <= 1 {
@@ -1310,8 +1314,7 @@ pub fn pagination(current: usize, urls: &[String]) -> Option<PartMap> {
     Some(m)
 }
 
-/// The row's content is the whole of `main`. The null theme wraps it; real
-/// themes pass it through.
+/// A `raw` map holding only `content`.
 pub fn raw(content: &str) -> PartMap {
     let mut m = PartMap::new("raw");
     m.set("content", Part::Html(content.to_string()));
@@ -1345,11 +1348,10 @@ mod tests {
         assert_eq!(m.text("next"), Some("/blog/page/3"));
         let pages = m.stream("pages");
         assert_eq!(pages[0].text("url"), Some("/blog/"));
-        assert_eq!(pages[1].text("url"), None); // current
+        assert_eq!(pages[1].text("url"), None);
         assert_eq!(pages[2].text("url"), Some("/blog/page/3"));
     }
 
-    // Schema conformance is a debug_assert; release builds compile it out.
     #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "not in the `crumb` schema")]
@@ -1408,8 +1410,7 @@ mod tests {
         );
     }
 
-    /// Every real row through the null theme, nothing the parts layer
-    /// carries may vanish (fragments cannot put a dropped part back).
+    /// Every part of every real row must appear in the null theme's output.
     #[test]
     fn null_theme_is_complete_over_every_real_row() {
         let cfg = crate::config::Config::load(
@@ -1555,7 +1556,7 @@ mod schema_asset_tests {
         assert!(row
             .iter()
             .any(|(n, t)| *n == "date" && *t == PartType::Text));
-        // description is a card-face slot; score arrives only via overlay
+        // `description` is a `row--card` slot. `score` comes only from the overlay.
         assert!(row.iter().any(|(n, _)| *n == "description"));
         assert!(row
             .iter()

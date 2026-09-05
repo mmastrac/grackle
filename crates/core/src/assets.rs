@@ -1,35 +1,30 @@
-//! Engine asset URL addressing.
+//! Stylesheet URLs under `[assets] addressing`.
 //!
-//! Turns an asset's bytes plus the site's `[assets] addressing` choice into the
-//! URL its referrer names. It applies to the one stylesheet every page links.
-//! `stable` keeps the human path (`/css/main.css`). `hashed` uses a content
-//! address under `/static` for immutable caching, at the cost of rewriting
-//! every page's `<link>` when the bytes move.
-//!
-//! A hashed URL is a function of the compiled bytes, so the sheets compile
-//! before the pages that link them. Their URLs land in [`CssUrls`], and every
-//! `<head>` reads the resolved URL there.
+//! `stable` links `/css/main.css` or `/css/{theme}.css`. `hashed` links
+//! `/static/{digest}.css` so a server can cache the file as immutable. A
+//! hashed URL changes with the bytes, and every page that links it changes
+//! with it.
 
 use anyhow::{bail, Result};
 use std::collections::HashMap;
 
-/// The site's addressing choice, parsed from `[assets] addressing`.
+/// The `[assets] addressing` mode. The config default is `stable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Addressing {
-    /// `/css/main.css`: human path, revalidating cache, no churn.
+    /// Links the `/css/{name}.css` path.
     Stable,
-    /// `/static/{hash}.css`: content address, immutable cache, churns every
-    /// page that links it.
+    /// Links the content address of the compiled bytes.
     Hashed,
 }
 
-/// Content-addressing variant tag for a compiled stylesheet: part of the hash
-/// key, so a rendition of the same bytes cannot collide with it.
+// Hashed with the bytes, so a raw file with the same bytes gets a different
+// address. Changing this string moves every hashed stylesheet URL the site
+// has published.
 const CSS_VARIANT: &str = "css-v1";
 
 impl Addressing {
-    /// Parses the raw config string. An unknown mode is a build error naming
-    /// the modes it accepts.
+    /// Parses the `[assets] addressing` string. Any value other than
+    /// `"stable"` or `"hashed"` is an error.
     pub fn parse(s: &str) -> Result<Self> {
         match s {
             "stable" => Ok(Addressing::Stable),
@@ -40,10 +35,9 @@ impl Addressing {
         }
     }
 
-    /// Returns the URL a compiled stylesheet is emitted at and linked by, from
-    /// the theme's stable convention URL and its compiled bytes. `stable` keeps
-    /// the convention untouched. `hashed` replaces it with the content address,
-    /// baseurl-prefixed like the convention.
+    /// Returns the URL a compiled stylesheet is written to and linked at.
+    /// `stable` must already carry `baseurl`. Only the hashed address gets
+    /// it prefixed here.
     pub fn css_url(self, baseurl: &str, stable: &str, bytes: &[u8]) -> String {
         match self {
             Addressing::Stable => stable.to_string(),
@@ -57,17 +51,16 @@ impl Addressing {
     }
 }
 
-/// The resolved stylesheet URL of each theme, built once after the sheets
-/// compile and read at render time, so every `<head>` links the exact URL the
-/// bytes were emitted at. Keyed by theme name, with the default theme
-/// canonicalized to `None`.
+/// Stylesheet URL per theme. `pipeline::postpass::stylesheets` fills it
+/// before any page renders, because a hashed URL is only known once the
+/// sheet has compiled. The render passes read it for every `<head>`.
 #[derive(Debug, Default)]
 pub struct CssUrls {
     map: HashMap<Option<String>, String>,
 }
 
-/// `Some("default")` and `None` are one theme. Collapse them so a lookup by
-/// either finds the same URL.
+// `Themes::get` treats `None` and `"default"` as the same theme. The map
+// does too.
 fn key(theme: Option<&str>) -> Option<String> {
     match theme {
         None | Some("default") => None,
@@ -76,12 +69,13 @@ fn key(theme: Option<&str>) -> Option<String> {
 }
 
 impl CssUrls {
+    /// Records the URL for a theme. `None` and `"default"` share one entry.
     pub fn insert(&mut self, theme: Option<&str>, url: String) {
         self.map.insert(key(theme), url);
     }
 
-    /// Returns the URL for a theme's sheet. A theme that never compiled one
-    /// falls back to the stable convention, so every lookup yields a URL.
+    /// Returns the URL for a theme. A theme with no entry gets its stable
+    /// `/css/` URL.
     pub fn of(&self, baseurl: &str, theme: Option<&str>) -> String {
         self.map
             .get(&key(theme))
@@ -110,7 +104,6 @@ mod tests {
             "{one}"
         );
         assert_ne!(one, a.css_url("", "/css/main.css", b"body{ }"));
-        // Same bytes, same URL, whatever convention URL they replace.
         assert_eq!(one, a.css_url("", "/css/other.css", b"body{}"));
     }
 

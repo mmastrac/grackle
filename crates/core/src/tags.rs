@@ -1,10 +1,7 @@
-//! Expansion of the liquid-shaped constructs that appear in post bodies and
-//! tree pages.
-//!
-//! A targeted expander rather than a liquid implementation. The scan is
-//! generic ([`crate::markup::scan`]) and this module holds the engine
-//! handlers: `{% image %}`, `{% view %}`, `{% include %}` and
-//! `{{ site.baseurl }}`.
+//! Expands the Liquid-shaped `{% tag %}` and `{{ var }}` constructs in a body.
+//! `crate::markup::scan` walks the text and this module holds the handlers:
+//! `{% image %}`, `{% view %}`, `{% include %}`, `{{ site.baseurl }}` and the
+//! `prepend: site.baseurl` filter form. Unknown constructs stay verbatim.
 
 use crate::markup::scan;
 use crate::model::SiteDb;
@@ -13,42 +10,45 @@ use anyhow::{bail, Context, Result};
 use grackle_model::{Ask, Rendition};
 use std::path::PathBuf;
 
+/// Everything the tag handlers read. `Ctx::new` sets every optional field to
+/// None, and each field's doc says what its tag does without it.
 #[derive(Clone)]
 pub struct Ctx<'a> {
+    /// The rows and routeless views `{% view %}` reads.
     pub db: &'a SiteDb,
+    /// What `{{ site.baseurl }}` expands to.
     pub baseurl: &'a str,
-    /// Source path, for error messages that name the file.
+    /// The file the body came from. It only prefixes error messages.
     pub source: String,
-    /// Where `{% include %}` resolves names. None disables the tag.
+    /// Directory `{% include %}` reads from. None makes the tag an error.
     pub includes: Option<PathBuf>,
     pub site: Option<&'a Site<'a>>,
-    /// Outputs the pre-pass materialized, keyed by the whole ask (a source
-    /// path plus the rendition it asked for), since two asks for one image are
-    /// two outputs. Each carries the published URL and the dimensions the tag
-    /// emits as `width`/`height` so a body image reserves its space. When
-    /// absent, `{% image %}` links the original at full size.
+    /// Renditions this build made, keyed by ask. None makes every
+    /// `{% image %}` link the full-size file.
     pub thumbs: Option<&'a crate::thumbs::Renditions>,
-    /// The theme, for embedded views ({% view %}) that render through
-    /// fragments. None disables embedding.
+    /// Theme whose fragments render `{% view %}` members. None makes the tag
+    /// an error.
     pub theme: Option<&'a crate::theme::Theme>,
-    /// Custom widgets by name. None disables them.
+    /// Widgets by name. None leaves every widget tag verbatim.
     pub widgets: Option<&'a std::collections::BTreeMap<String, crate::config::WidgetDef>>,
-    /// Site config, archive pills and `{% view %}` member fill need it.
+    /// None makes `{% view %}` and bare widget arguments errors.
     pub cfg: Option<&'a crate::config::Config>,
-    /// The row being expanded, against which a widget's expression arguments
-    /// evaluate. None disables expression arguments.
+    /// The row a bare widget argument evaluates against. None makes such an
+    /// argument an error.
     pub row: Option<&'a crate::model::Row>,
-    /// The address book, for the affordances this expander generates. `None`
-    /// leaves `{% image %}` with the source path it was given, which is what
-    /// a caller with no `LinkSpace` (the unit tests) wants.
+    /// Gives `{% image %}` the content address of an unrouted source. None
+    /// links `baseurl/src`.
     pub links: Option<&'a crate::links::LinkSpace>,
-    /// The landing's route-aware self-embed. When a claimed row places
-    /// `{% view <owner> %}`, this route's already-rendered slice substitutes
-    /// for a lookup, since a materialized view cannot be embedded.
+    /// (view name, html) for a landing page whose row places `{% view name %}`.
+    /// The html stands in for the lookup. The caller passes a sentinel so the
+    /// markdown parser sees only the sentinel, and swaps the real HTML in
+    /// afterwards.
     pub embed: Option<(&'a str, &'a str)>,
 }
 
 impl<'a> Ctx<'a> {
+    /// A context with the three required fields set and every optional field
+    /// None.
     pub fn new(db: &'a SiteDb, baseurl: &'a str, source: impl Into<String>) -> Self {
         Ctx {
             db,
@@ -67,15 +67,10 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// What one `{% image %}` demands, defined in [`grackle_model::ImageTag`].
 pub use grackle_model::ImageTag;
 
-/// Parse `{% image [left|right|inline] SRC [width=N] %}`.
-///
-/// `Err` carries the complaint without file context, because the two callers
-/// have different ones: `image` names the source file it is rendering, and the
-/// pre-pass has no message to give (the render pass will reach the same tag and
-/// say so properly).
+/// Parses `{% image [left|right|inline] SRC [width=N] %}`. The error carries
+/// no file name because `image_asks` drops it and `image` adds its own.
 fn image_tag(arg: &str) -> Result<ImageTag, String> {
     let mut parts = arg.split_whitespace();
     let first = parts.next().unwrap_or_default();
@@ -88,12 +83,10 @@ fn image_tag(arg: &str) -> Result<ImageTag, String> {
     if src.is_empty() {
         return Err("{% image %} with no source".into());
     }
-    // The ask. Absent, a citation gets the engine's default rendition.
     let mut rendition = Rendition::THUMB;
     for tok in parts {
-        // An ask is a parameter, so a bare trailing token is an error.
-        // Reading a misspelt parameter as "no ask" would publish a rendition
-        // the author did not write.
+        // A bare token is an error. Reading it as no parameter would publish
+        // the default rendition for a misspelt width.
         let Some((key, value)) = tok.split_once('=') else {
             return Err(format!(
                 "{{% image %}}: {tok:?} is not a parameter — the form is `width=N`"
@@ -123,12 +116,12 @@ fn image_tag(arg: &str) -> Result<ImageTag, String> {
     })
 }
 
-/// Every rendition one body demands, for the pre-pass (build.rs): the source
-/// and the parameters each `{% image %}` asked for.
+/// Returns the ask of every `{% image %}` tag in `body`.
 ///
-/// Mirrors `expand`'s tag scan so it sees the same tags rendering will.
-/// Unparseable tags are skipped here. `image` reaches the same tag with the
-/// file name in hand and bails there.
+/// The thumbs pass calls this on raw bodies before any `Ctx` exists, so it
+/// scans by hand. A malformed tag is dropped here and reported by `expand`
+/// with the file name. Only the body is scanned: an `{% image %}` inside an
+/// `_includes` file gets no rendition and links the full-size file.
 pub fn image_asks(body: &str) -> Vec<Ask> {
     let mut out = Vec::new();
     let mut rest = body;
@@ -149,26 +142,14 @@ pub fn image_asks(body: &str) -> Vec<Ask> {
     out
 }
 
-/// `{% image [left|right|inline] path [width=N] %}`
-///
-/// The anchor links the full-size original. The `<img>` shows the rendition
-/// the pre-pass materialized for this exact ask, else the original. The mode
-/// maps to a float class, which is the contract the theme styles against.
+/// Renders one `{% image %}`. The `<a>` links the full-size file and the
+/// `<img>` shows the rendition made for this exact ask, when this build made
+/// one.
 fn image(arg: &str, cx: &Ctx) -> Result<String> {
     let t = image_tag(arg).map_err(|e| anyhow::anyhow!("{}: {e}", cx.source))?;
     let (mode, src) = (t.mode, t.src.as_str());
-    // The lookup key is the whole ask, so a page asking 256 and a page asking
-    // 512 of one image reach two different outputs (an image's rendition set
-    // is the union of its consumers' asks).
     let thumb = cx.thumbs.and_then(|m| m.get(&t.ask()));
-    // The `<a>` is markup this expander generates rather than a link a human
-    // wrote, so it uses the strong address. A routed asset keeps its canonical
-    // address here byte for byte, and only a row no rule routed reaches for
-    // the hash.
     let full = match cx.links.and_then(|s| s.strong_of_source(src)) {
-        // No `baseurl` prefix: a strong address is a published address like
-        // `Row.url`, which carries none either. Agreeing lets the citation
-        // scan resolve this back to its input through `by_strong`.
         Some(strong) => strong.to_string(),
         None => format!("{}/{}", cx.baseurl, src),
     };
@@ -176,8 +157,7 @@ fn image(arg: &str, cx: &Ctx) -> Result<String> {
         Some(t) => t.url.clone(),
         None => full.clone(),
     };
-    // Dimensions on the element that ships, so the browser reserves the box
-    // before the bytes land. An unmeasured image gets no attributes.
+    // Width and height let the browser reserve the box before the bytes land.
     let dims = match thumb.and_then(|t| t.dims) {
         Some((w, h)) => format!(" width='{w}' height='{h}'"),
         None => String::new(),
@@ -187,18 +167,16 @@ fn image(arg: &str, cx: &Ctx) -> Result<String> {
     ))
 }
 
-/// `{% view latest %}` -> a routeless view, rendered by its declared layout.
-///
-/// Fences the spliced output in marker comments so the link graph can tell an
-/// arrangement's links from a human's citations.
+/// Renders `{% view NAME %}` wrapped in `<!--grackle:view-->` markers. The
+/// postpass blanks the wrapped region when it counts citations, so only
+/// authored links count, and strips the markers from the finished output.
 fn view(name: &str, cx: &Ctx) -> Result<String> {
     let html = view_inner(name, cx)?;
     Ok(format!("<!--grackle:view-->{html}<!--/grackle:view-->"))
 }
 
-/// The splice itself. The view owns the query and names a face (`layout`, or
-/// `variant` when set), and this looks the rows up and concatenates member
-/// faces. The host theme must ship `row--{face}`.
+/// The theme must ship a `row--{layout}` face (or `row--{variant}` when the
+/// view declares a variant) for every layout except `tree`.
 fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
     let mut name = name.trim();
     let mut layout_override: Option<&str> = None;
@@ -206,8 +184,6 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
         name = n.trim();
         layout_override = Some(lay.trim());
     }
-    // Inside a landing's claimed content, the owning view embeds as this
-    // route's slice: page 2 renders page 2's rows, /fr/ the French partition.
     if let Some((owner, html)) = cx.embed {
         if owner == name {
             return Ok(html.to_string());
@@ -243,13 +219,11 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
             .unwrap_or_else(|| crate::build::asset_url(cx.baseurl, src))
     };
     if layout == "tree" {
-        // The tree listing embedded: same walk, same stream. An embed marks
-        // no current entry.
         let rows: Vec<&crate::model::Row> =
             v.members.iter().filter_map(|k| cx.db.rows.get(k)).collect();
         let proto = cfg.views.get(name);
-        // No heading descent in an embed, since bodies are out of context
-        // here.
+        // The empty page URL marks no entry `aria-current`, and the empty
+        // outline keeps headings out of the embed.
         return crate::assemble::chain::tree_faces(
             crate::assemble::chain::TreeSpec {
                 view: name,
@@ -286,12 +260,6 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
         .with_context(|| format!("{}: view {name}", cx.source))
 }
 
-/// `{% include social.html %}`, parameterless only.
-///
-/// The layouts use the parameterised form (`{% include article.html
-/// margin_html=... %}`), and supporting that is the first step to writing a
-/// template engine. Arguments are a hard error rather than a quiet
-/// half-implementation.
 fn include(arg: &str, cx: &Ctx) -> Result<String> {
     let arg = arg.trim();
     if arg.contains('=') {
@@ -310,9 +278,6 @@ fn include(arg: &str, cx: &Ctx) -> Result<String> {
     let path = dir.join(arg);
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("{}: {{% include {arg} %}} -> {}", cx.source, path.display()))?;
-    // Includes are expanded in their own right, so a partial may use the same
-    // tags a page can. The filesystem bounds the depth: an include cycle
-    // would recurse forever.
     let inner = Ctx {
         source: path.display().to_string(),
         ..cx.clone()
@@ -320,11 +285,8 @@ fn include(arg: &str, cx: &Ctx) -> Result<String> {
     expand(&text, &inner)
 }
 
-/// `{{ '/blog' | prepend: site.baseurl }}` -> `/blog`.
-///
-/// The other half of `site.baseurl`: 12 uses across the corpus, all of this
-/// exact shape. Recognised as a whole rather than by implementing liquid's
-/// filter pipeline.
+/// Liquid's `{{ '/blog' | prepend: site.baseurl }}` form, matched as one
+/// fixed shape.
 fn prepend_baseurl(inner: &str, cx: &Ctx) -> Option<String> {
     let (lit, rest) = inner.split_once('|')?;
     let lit = lit.trim();
@@ -336,15 +298,19 @@ fn prepend_baseurl(inner: &str, cx: &Ctx) -> Option<String> {
     Some(format!("{}{lit}", cx.baseurl))
 }
 
+/// Expands `body` and discards the set of widgets used. See `expand_used`.
 pub fn expand(body: &str, cx: &Ctx) -> Result<String> {
     let mut used = std::collections::BTreeSet::new();
     expand_used(body, cx, &mut used)
 }
 
-/// Desugar `$$...$$` display math to `{% math %}...{% endmath %}` so the `math`
-/// widget renders it (and pulls in its head). `$$` inside a fenced code block
-/// is left alone. A `$$` outside code with no `math` widget defined is an
-/// error, since the author asked for math the site cannot render.
+/// Rewrites each `$$...$$` pair to `{% math %}...{% endmath %}` so the `math`
+/// widget renders it. Lines inside a fenced code block (three backticks or
+/// three tildes at line start) pass through. Errors when a pair was rewritten
+/// and `has_math_widget` is false.
+///
+/// Only line-start fences count, so a pair inside an inline code span is still
+/// rewritten. Both `$$` of a pair must sit on one line.
 pub fn desugar_math(body: &str, source: &str, has_math_widget: bool) -> Result<String> {
     if !body.contains("$$") {
         return Ok(body.to_string());
@@ -377,8 +343,6 @@ pub fn desugar_math(body: &str, source: &str, has_math_widget: bool) -> Result<S
     Ok(out)
 }
 
-/// Replace each `$$...$$` pair in one code-free span. An unpaired `$$` is left
-/// verbatim.
 fn replace_math(text: &str, out: &mut String, replaced: &mut bool) {
     let mut rest = text;
     while let Some(open) = rest.find("$$") {
@@ -396,8 +360,8 @@ fn replace_math(text: &str, out: &mut String, replaced: &mut bool) {
     out.push_str(rest);
 }
 
-/// Expand, recording into `used` which widgets fired so a caller can pull in
-/// their head fragments.
+/// Expands `body`, adding the name of every widget that fired to `used`. The
+/// body passes turn that set into the page's head fragments.
 pub fn expand_used(
     body: &str,
     cx: &Ctx,
@@ -425,7 +389,9 @@ pub fn expand_used(
     )
 }
 
-/// Evaluate a bare widget argument as a filter expression over the row.
+/// A bare widget argument is a filter-language expression over the row.
+/// `content` binds empty, so an expression reading it sees no blocks. Any
+/// other value type becomes the empty string.
 fn eval_arg(cx: &Ctx, expr: &str) -> Result<String> {
     use grackle_db::Value;
     let (Some(cfg), Some(row)) = (cx.cfg, cx.row) else {
@@ -487,7 +453,6 @@ mod tests {
         assert!(expand("{% image a/b.png %}", &c)
             .unwrap()
             .contains("class='image standard'"));
-        // With no thumbnail map, the img falls back to the full-size original.
         assert!(expand("{% image a/b.png %}", &c)
             .unwrap()
             .contains("src='/a/b.png'"));
@@ -506,14 +471,11 @@ mod tests {
             ..Ctx::new(&db, "", "t")
         };
         let out = expand("{% image right a/b.png %}", &c).unwrap();
-        // Thumbnail in the <img>, full-size original still in the <a href>.
         assert!(out.contains("<img src='/static/deadbeef.jpg'"), "{out}");
         assert!(out.contains("href='/a/b.png'"), "{out}");
-        // Measured dimensions land on the element that ships.
         assert!(out.contains("width='640' height='480'"), "{out}");
     }
 
-    /// A `Thumb` standing in for the rendition pass's output.
     fn thumb(url: &str, dims: Option<(u32, u32)>) -> crate::thumbs::Thumb {
         crate::thumbs::Thumb {
             cache_path: std::path::PathBuf::new(),
@@ -534,7 +496,6 @@ mod tests {
             ..Ctx::new(&db, "", "t")
         };
         let out = expand("{% image a/b.png %}", &c).unwrap();
-        // Unmeasured means no attributes.
         assert!(!out.contains("width="), "{out}");
         assert!(!out.contains("height="), "{out}");
     }
@@ -552,24 +513,17 @@ mod tests {
         );
     }
 
-    /// The ask is written where the citation is, so two pages asking
-    /// different widths of one image are two demands.
-    ///
-    /// The pre-pass and the renderer read the same parse, so they cannot
-    /// materialize one rendition and embed another.
     #[test]
     fn an_image_tag_carries_its_ask() {
         assert_eq!(
             image_asks("{% image right cover.png width=256 %}"),
             vec![Ask::new("cover.png", Rendition::width(256))]
         );
-        // Two asks of one source give two demands.
         assert_eq!(
             image_asks("{% image a.png width=256 %} {% image a.png width=512 %}").len(),
             2
         );
 
-        // The renderer reaches the output made for its own ask.
         let db = SiteDb::default();
         let mut map = HashMap::new();
         map.insert(
@@ -589,11 +543,6 @@ mod tests {
             .contains("src='/static/big.jpg'"));
     }
 
-    /// A misspelt ask is an error, since reading it as "no ask" would publish
-    /// and embed a rendition the author did not write.
-    ///
-    /// Mutation check: return `Ok` from the `split_once('=')` arm, and every
-    /// case renders a default thumbnail without complaint.
     #[test]
     fn an_unparseable_ask_is_an_error_naming_the_file() {
         let db = SiteDb::default();

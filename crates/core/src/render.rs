@@ -1,12 +1,10 @@
-//! Presentation: head facts and the light-tier wrapper.
+//! The computed `<head>` and the outer document shell.
 //!
-//! schema -> head facts
-//! layout -> part maps
-//! theme -> fragments and css
-//!
-//! Fold serializations (atom, sitemap, search) live in [`crate::shells`].
-//! What remains here has no theme: the computed `<head>` facts and the `light`
-//! tier's minimal wrapper.
+//! `compile_metas` and `compile_attrs` parse `[html.head.*]` and
+//! `[html.html|body.attribute]` once per build. The `eval_*` functions run
+//! them per page into a [`Head`] and attribute lists. `head_html`,
+//! `light_head` and `root_shell` serialize the result. Fold serializations
+//! (atom, sitemap, search) are in [`crate::shells`].
 
 use anyhow::{Context, Result};
 
@@ -16,6 +14,10 @@ use std::fmt::Write as _;
 
 pub use grackle_model::{Alternate, Tag};
 
+/// Escapes `&`, `<`, `>` and `"` for HTML text and double-quoted attributes.
+///
+/// `'` passes through unchanged. Only put the result in double-quoted
+/// attributes.
 pub fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
@@ -30,33 +32,25 @@ pub fn esc(s: &str) -> String {
     o
 }
 
-/// Typed facts derived from a row's schema. A theme renders the subset it
-/// wants, and no code branches on the row's kind.
+/// One page's evaluated `<head>`. `head_for` fills `meta` and `jsonld`. The
+/// caller fills `alternates` and `injected`.
 #[derive(Debug, Default)]
 pub struct Head {
     pub title: String,
-    /// Declared head tags, already evaluated. Empty values are dropped before
-    /// they get here, so emitting is a loop with no decision in it. The engine
-    /// does not read the keys.
+    /// Evaluated tags. Empty values were dropped at evaluation.
     pub meta: Vec<MetaItem>,
+    /// The JSON-LD object as one line of JSON.
     pub jsonld: Option<String>,
-    /// Axis members: alternative forms of this row, each an absolute URL with
-    /// an optional `hreflang` (the locale axis) or an optional media `type` (a
-    /// different-format form, the md twin say). A same-format restyle carries
-    /// neither, since it is the same representation at another URL and
-    /// `rel="canonical"` already names the one that counts.
-    ///
-    /// Locale hreflang comes from a declared expand (`[html.head.link]
-    /// alternate = { from = "axis.locale", ... }`). Other axis forms land here
-    /// from the engine until they get their own expands.
+    /// Other forms of this page: locale twins from the axis expands, and the
+    /// row's other axis members.
     pub alternates: Vec<Alternate>,
-    /// Head fragments pulled in by the widgets the body used (script/style/link),
-    /// deduped, emitted verbatim.
+    /// Head fragments of the widgets the body used, written verbatim.
     pub injected: Vec<String>,
 }
 
-/// One evaluated `[html.head.*]` tag. `value` is the `content` or `href`, and
-/// `attrs` carries any extras from a table-form entry (`sizes`, `type`).
+/// One evaluated head tag. `key` is the `name`, `property` or `rel` by `tag`.
+/// `value` is `content`, or `href` for a link. `attrs` are the extra
+/// attributes of a table entry.
 #[derive(Debug, Clone)]
 pub struct MetaItem {
     pub tag: Tag,
@@ -76,43 +70,43 @@ impl MetaItem {
     }
 }
 
+/// The site-wide values head expressions read as `site.*`.
 #[derive(Clone, Copy)]
 pub struct Site<'a> {
-    /// The origin (`[site] url`), scheme + authority, no path.
+    /// `[site] url`.
     pub url: &'a str,
-    /// The path prefix (`[site] baseurl`), `""` or `/prefix`, with a leading
-    /// slash and no trailing slash. Route URLs omit it. Published asset URLs
-    /// (site.icon, thumbnails) already carry it.
+    /// `[site] baseurl`. Must be empty or start with `/`, since `base` joins
+    /// it with no separator.
     pub baseurl: &'a str,
+    /// The display title, already resolved for the page's pairing member.
     pub title: &'a str,
+    /// `[site] author`.
     pub author: &'a str,
+    /// `[site] email`. Only the Atom feed reads it.
     pub email: Option<&'a str>,
-    /// The site icon's published URL, or empty when the tree has none.
-    /// Resolved from the route set rather than from a filename, so pinning an
-    /// icon that lives elsewhere is an ordinary named object route. Empty is
-    /// the ordinary case, and every consumer drops its tag.
+    /// The favicon URL with `baseurl`, or empty when the site has none. An
+    /// empty value drops every tag that reads it.
     pub icon: &'a str,
 }
 
 impl<'a> Site<'a> {
-    /// Same site facts with a locale-resolved display title.
+    /// This site with `title` replaced.
     pub fn with_title(self, title: &'a str) -> Self {
         Self { title, ..self }
     }
 
-    /// Origin + baseurl, no trailing slash: the prefix every published
-    /// absolute URL starts with. This is the one place the two config
-    /// keys combine.
+    /// `url` without its trailing slash, then `baseurl`. The prefix `absolute`
+    /// puts before a route path.
     pub fn base(&self) -> String {
         format!("{}{}", self.url.trim_end_matches('/'), self.baseurl)
     }
 
-    /// The absolute form of a route URL: origin + baseurl + path, exactly
-    /// one slash at the seam. Input that already carries a scheme passes
-    /// through untouched, so applying this twice cannot double a prefix.
+    /// The absolute URL of a route path: `base()` and `path` joined by a single
+    /// slash.
     ///
-    /// For a route path only. Published asset URLs (site.icon, thumbnails)
-    /// already carry baseurl and take the bare origin.
+    /// A `path` that already carries a scheme is returned unchanged, so a
+    /// second application cannot double the prefix. Pass route paths only.
+    /// Asset URLs (`site.icon`, thumbnails) already carry `baseurl`.
     pub fn absolute(&self, path: &str) -> String {
         if path.contains("://") {
             return path.to_string();
@@ -122,20 +116,16 @@ impl<'a> Site<'a> {
     }
 }
 
-/// The declared head, compiled once.
-///
-/// One set for every surface. The environment is the head's vocabulary:
-/// `title` and `url` are what the head is being built for, `site.*` is config,
-/// and the rest is the row. A listing has no `description`, so that name reads
-/// Null there, the expression yields empty, and no tag is emitted.
+/// The compiled `[html.head.*]` tables.
 #[derive(Debug, Default)]
 pub struct Metas {
+    /// In table order meta, property, link, and key order within a table.
     pub tags: Vec<Decl>,
-    /// Compiled `[html.head.jsonld]` tree. An empty map emits no script.
+    /// Compiled `[html.head.jsonld]`. Empty emits no script.
     pub jsonld: std::collections::BTreeMap<String, JsonLdNode>,
 }
 
-/// One node of a compiled JSON-LD tree.
+/// One node of the compiled JSON-LD tree.
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)] // `Text` is the CEL payload. Boxing costs a hop on every node.
 pub enum JsonLdNode {
@@ -143,53 +133,58 @@ pub enum JsonLdNode {
     Object(std::collections::BTreeMap<String, JsonLdNode>),
 }
 
-/// Declared `[html.html.attribute]` / `[html.body.attribute]` expressions,
-/// compiled once.
+/// Compiled `[html.html.attribute]` and `[html.body.attribute]`.
 #[derive(Debug, Default)]
 pub struct HtmlAttrs {
     pub html: Vec<(String, crate::filter::Text)>,
     pub body: Vec<(String, crate::filter::Text)>,
 }
 
-/// One declared head tag: a single expression, a multi-attr table, or an
-/// expand over a pool.
+/// One declared head tag.
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)] // `Text` is the CEL payload. Boxing costs a hop on every tag.
 pub enum Decl {
-    /// One tag whose value is a CEL text expression (`content` / `href`).
+    /// `key = 'expr'`.
     Single {
         tag: Tag,
         key: String,
         expr: crate::filter::Text,
     },
-    /// One tag with several CEL attributes (`href`, `sizes` and so on).
+    /// `key = { href = 'expr', sizes = 'expr' }`.
     Attrs {
         tag: Tag,
         key: String,
         attrs: Vec<(String, crate::filter::Text)>,
     },
-    /// One tag per member of the pool; attributes are CEL text expressions.
+    /// `key = { from | where, attr = 'expr' }`: one tag per pool member.
+    /// `eval_metas` skips these. Axis pools go through `eval_expands`, `where`
+    /// pools through `eval_fold_expands`.
     Expand {
         tag: Tag,
         key: String,
         pool: ExpandPool,
-        /// The pool's source must exist once routes materialize.
+        /// If true, an axis pool must name a declared axis at compile, and a
+        /// `where` pool must match a route once routes exist (checked in
+        /// prepass).
         require: bool,
         attrs: Vec<(String, crate::filter::Text)>,
     },
 }
 
-/// An expand's pool. `from = "axis.<name>"` is relational to the page.
-/// `where = "<predicate>"` is the materialized routes matching, in route
-/// order.
+/// Where an expand draws its members from.
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)] // `Filter` is the compiled payload. Boxing costs a hop per expand.
 pub enum ExpandPool {
+    /// `from = "axis.<name>"`, the name without the prefix. An undeclared axis
+    /// is an empty pool, so the base config's hreflang entry inherits into a
+    /// site with no locale axis.
     Axis(String),
+    /// `where = "<predicate>"` over the route schema. Members are the matching
+    /// routes in route order.
     Where(crate::filter::Filter),
 }
 
-/// The table a declared tag was spelled in, for error messages.
+/// The TOML heading of a tag's table, for error messages.
 pub fn table_name(tag: Tag) -> &'static str {
     match tag {
         Tag::Meta => "[html.head.meta]",
@@ -198,7 +193,6 @@ pub fn table_name(tag: Tag) -> &'static str {
     }
 }
 
-/// The primary attribute a table-form entry must carry, by element.
 fn primary_attr(tag: Tag) -> &'static str {
     match tag {
         Tag::Link => "href",
@@ -206,25 +200,15 @@ fn primary_attr(tag: Tag) -> &'static str {
     }
 }
 
-/// The row a head expression reads: the row itself, plus `site.*`.
+/// The row a head expression evaluates against: the row's own fields plus
+/// `site.*`, `title` and `url`.
 ///
-/// A head says things about the site as often as about the row: the author,
-/// the absolute URL a canonical link is built from. Rather than teach the
-/// evaluator about config, the environment grows three names and the row
-/// answers them.
-///
-/// `url` here is the page's published URL, absolute, since canonical, og:url,
-/// hreflang and feed href all require absolute. `relative(url)` recovers the
-/// path. Filters and fields keep the route path, so a `where` clause stays
-/// independent of the domain the site deploys to. `site.url` binds origin plus
-/// baseurl, so `site.url + "/"` is the site root on a subpath deployment
-/// too.
+/// `url` is absolute, since canonical, og:url and hreflang need it. The row's
+/// own `url` field is site-relative, and `relative(url)` recovers it. `title`
+/// and `url` come from the caller because a listing has no title column.
 struct HeadRow<'a, R: crate::filter::Row + ?Sized> {
     row: &'a R,
     site: &'a Site<'a>,
-    /// The two the head knows for itself. A listing's title is computed
-    /// rather than a route column, so without these `og:title` would work on
-    /// posts and vanish on listings.
     title: &'a str,
     url: &'a str,
 }
@@ -244,9 +228,10 @@ impl<R: crate::filter::Row + ?Sized> crate::filter::Row for HeadRow<'_, R> {
     }
 }
 
-/// Attribute expressions share the head vocabulary, plus pairing-axis
-/// fallback so an unstamped canonical member still resolves. `url` and
-/// `site.url` bind absolute, exactly as [`HeadRow`] binds them.
+/// [`HeadRow`]'s bindings for `[html.*.attribute]`, plus one fill: if the
+/// row's pairing-axis field is empty, it reads as `cfg.pairing_member(row)`.
+/// The base config's `lang = 'locale'` then names the canonical member on a
+/// row that never stamped one.
 struct AttrRow<'a, R: crate::filter::Row + ?Sized> {
     row: &'a R,
     cfg: &'a Config,
@@ -288,8 +273,7 @@ impl<R: crate::filter::Row + ?Sized> crate::filter::Row for AttrRow<'_, R> {
     }
 }
 
-/// The `site.*` names, added to whichever schema a head expression is
-/// checked against.
+/// The `site.*` names, so head expressions type-check.
 fn with_site(mut s: crate::filter::Schema) -> crate::filter::Schema {
     for n in ["site.url", "site.title", "site.author", "site.icon"] {
         s.insert(n, crate::filter::Type::Str);
@@ -297,6 +281,12 @@ fn with_site(mut s: crate::filter::Schema) -> crate::filter::Schema {
     s
 }
 
+/// Parses `[html.head.meta|property|link|jsonld]` against the row schema,
+/// `declared` and `site.*`. Errors name the table and key.
+///
+/// An expand needs an `href` expression and exactly one of `from` or `where`.
+/// A table entry needs its primary attribute. `where` predicates are typed
+/// against the route schema, since the pool is routes.
 pub fn compile_metas(cfg: &Config, declared: &crate::filter::Schema) -> Result<Metas> {
     use crate::config::HeadEntry;
     let mut env = grackle_model::row_schema();
@@ -353,9 +343,8 @@ pub fn compile_metas(cfg: &Config, declared: &crate::filter::Schema) -> Result<M
                                      (e.g. `shell == 'atom'`)."
                                 );
                             };
-                            // An undeclared axis is an empty pool, so the
-                            // base hreflang entry inherits into axis-less
-                            // sites. `require` upgrades absence to a refusal.
+                            // An undeclared axis is an empty pool at eval. `require` makes
+                            // it a refusal here.
                             anyhow::ensure!(
                                 !exp.require || cfg.axes.contains_key(axis),
                                 "{whose} {key}: require = true but no [axes.{axis}] \
@@ -439,7 +428,8 @@ fn compile_jsonld_value(
     }
 }
 
-/// Compile `[html.html.attribute]` / `[html.body.attribute]`.
+/// Parses `[html.html.attribute]` and `[html.body.attribute]` against the
+/// same schema as `compile_metas`.
 pub fn compile_attrs(cfg: &Config, declared: &crate::filter::Schema) -> Result<HtmlAttrs> {
     let mut env = grackle_model::row_schema();
     for (k, t) in declared {
@@ -462,10 +452,8 @@ pub fn compile_attrs(cfg: &Config, declared: &crate::filter::Schema) -> Result<H
     })
 }
 
-/// Evaluate a compiled attribute table, dropping empties. The pairing-axis
-/// field (or the aspirational `[i18n] axis` name when that axis is not yet
-/// declared) resolves through [`Config::pairing_member`] so a canonical /
-/// monolingual page still yields `lang="en"` for `lang = 'locale'`.
+/// Evaluates `attrs` for one page. An attribute whose expression is empty is
+/// omitted.
 pub fn eval_attrs(
     attrs: &[(String, crate::filter::Text)],
     cfg: &Config,
@@ -490,8 +478,8 @@ pub fn eval_attrs(
         .collect()
 }
 
-/// Evaluate the single-expression and table-form metas. An empty primary
-/// value emits no tag.
+/// Evaluates the single and table entries for one page. An empty value, or an
+/// empty primary attribute, omits the tag. Expand entries are skipped here.
 pub fn eval_metas(
     metas: &Metas,
     row: &impl crate::filter::Row,
@@ -540,9 +528,11 @@ pub fn eval_metas(
         .collect()
 }
 
-/// Evaluate `[html.head.jsonld]` into a JSON document. Requires a non-empty
-/// `@type` after eval; empty leaves (and objects that collapse to nothing)
-/// are omitted.
+/// Evaluates `[html.head.jsonld]` for one page into one line of JSON.
+///
+/// If the top-level `@type` evaluates empty, this returns `None`, which is how
+/// the base config switches the block off for undated rows. Empty leaves and
+/// objects left empty are omitted.
 pub fn eval_jsonld(
     metas: &Metas,
     row: &impl crate::filter::Row,
@@ -590,10 +580,12 @@ fn eval_jsonld_node(node: &JsonLdNode, env: &impl crate::filter::Row) -> Option<
     }
 }
 
-/// Evaluate expand declarations: `from = "axis.<name>"` resolves a member pool
-/// per expand via `pool_for`. Attributes become an [`Alternate`]: `href`
-/// required, `hreflang` / `type` optional. A pool of fewer than two members
-/// emits nothing, the monolingual case.
+/// Evaluates the axis-pool expands into one [`Alternate`] per member.
+/// `pool_for` receives the axis name.
+///
+/// Only `href`, `hreflang` and `type` are read, since [`Alternate`] has no
+/// other fields. A pool of fewer than two members yields nothing, because the
+/// one member is the page itself. An undeclared axis yields nothing.
 pub fn eval_expands<'a>(
     metas: &Metas,
     site: &Site,
@@ -657,14 +649,12 @@ pub fn eval_expands<'a>(
     out
 }
 
-/// Evaluate `where` expands: one tag per materialized route the predicate
-/// selects, every member in route order (discoverability lists all feeds,
-/// where the chrome part links only the first).
+/// Evaluates the `where`-pool expands into one [`MetaItem`] per route
+/// `pool_for` returns.
 ///
-/// On a link entry an explicit `rel` attribute is the emitted rel, freeing
-/// the key to be a name. Without one the key is the rel, like every other link
-/// entry. An explicit rel that evaluates empty deletes the tag, and so does an
-/// empty primary attribute (href).
+/// On a link entry a `rel` expression replaces the declared key. A `rel` that
+/// evaluates empty drops the tag, unlike other empty attributes, which are
+/// omitted. `require` is checked in prepass once routes exist.
 pub fn eval_fold_expands<'a>(
     metas: &Metas,
     site: &Site,
@@ -728,17 +718,17 @@ pub fn eval_fold_expands<'a>(
     out
 }
 
-/// One member of an expand pool.
+/// One axis pool member: its row, the URL to link, and the member value.
 pub struct ExpandMember<'a> {
     pub row: &'a dyn crate::filter::Row,
     pub url: &'a str,
-    /// Axis member code. Route fields omit the default, so the pool carries
-    /// it explicitly for expressions like `hreflang = 'locale'`.
+    /// The axis member value. The row's field may be empty on the canonical
+    /// member, so the pool carries it.
     pub member: String,
 }
 
-/// Injects the expand axis field over an inner row so expressions see it even
-/// when the underlying Route left the default unstamped.
+/// `inner` with the axis field answering `member`, so `hreflang = 'locale'`
+/// reads the member value on a row that left the field empty.
 struct MemberRow<'a> {
     inner: &'a dyn crate::filter::Row,
     field: &'a str,
@@ -755,7 +745,6 @@ impl crate::filter::Row for MemberRow<'_> {
 }
 
 impl Head {
-    /// A head with nothing but a title, the base a filter builds over.
     fn empty(title: String) -> Head {
         Head {
             title,
@@ -767,13 +756,13 @@ impl Head {
     }
 }
 
-/// A head with nothing computed. Everything but the title, the hreflang list
-/// and JSON-LD is declared, so a listing's head is its title.
+/// A head holding only `title`.
 pub fn head_simple(title: &str, _url: &str, _site: &Site) -> Head {
     Head::empty(title.to_string())
 }
 
-/// Title + evaluated metas (and JSON-LD) for a listing/landing/page.
+/// A head with `meta` and `jsonld` evaluated for `row`. `alternates` and
+/// `injected` are left for the caller.
 pub fn head_for(
     title: &str,
     url: &str,
@@ -787,7 +776,8 @@ pub fn head_for(
     head
 }
 
-/// Post head: same declared tables as every other surface.
+/// [`head_for`] with the post's own title and URL. A post without a title
+/// gets an empty one.
 pub fn head_for_post(p: &Row, site: &Site, metas: &Metas) -> Head {
     head_for(
         p.title.as_deref().unwrap_or_default(),
@@ -798,19 +788,17 @@ pub fn head_for_post(p: &Row, site: &Site, metas: &Metas) -> Head {
     )
 }
 
+/// The document shell a route renders through. `Light` is
+/// `shell = "light_html"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Theme {
     Default,
     Light,
 }
 
-/// The engine-owned root HTML shell every theme inherits: doctype, `<html>`
-/// stamped with the root kind and any subtheme tokens, `<head>` from the
-/// computed facts, `<body>` from the theme's body chrome.
-///
-/// A theme may ship a document-shaped `root.html`, but what it ships is chrome
-/// and `<style>`. The skeleton is the engine's, so a fragmentless theme still
-/// produces a valid document.
+/// The outer document: doctype, `<html data-kind="root">` with its
+/// attributes, `head`, and `body` inside `<body>`. Themes supply chrome inside
+/// the body. The skeleton is the engine's.
 pub fn root_shell(
     head: &str,
     html_attrs: &[(String, String)],
@@ -826,8 +814,11 @@ pub fn root_shell(
     let prof = profile
         .map(|p| format!(" data-profile=\"{}\"", esc(p)))
         .unwrap_or_default();
-    // Axis members stamped as data-axis-* (select) and --axis-* custom props
-    // (inherit), with one style= holding every property.
+    // Each axis member becomes a `data-axis-<name>` attribute, for selectors,
+    // and a `--axis-<name>` custom property, which inherits. The property
+    // value is a CSS string, written with `&quot;` because it sits inside a
+    // double-quoted `style` attribute. The engine and the bundled themes read
+    // neither.
     let ax = {
         let mut attrs = String::new();
         let mut styles = String::new();
@@ -848,8 +839,6 @@ pub fn root_shell(
             format!("{attrs} style=\"{styles}\"")
         }
     };
-    // Declared attributes: `[html.html.attribute]` / `[html.body.attribute]`.
-    // Engine stamps (`data-kind`, subtheme, profile, axis) stay beside them.
     let declared = |attrs: &[(String, String)]| -> String {
         attrs
             .iter()
@@ -864,13 +853,10 @@ pub fn root_shell(
     )
 }
 
-/// The `light` head: the title plus the `[html.head.meta]` tags, wrapped by
-/// the same root shell as everything else.
+/// The head for `light_html` routes: the title, the `Tag::Meta` items, and
+/// the charset. Property and link items, JSON-LD, alternates, widget heads,
+/// `[html.head.include]` and the stylesheet are all absent.
 pub fn light_head(head: &Head) -> String {
-    // The `light` tier keeps the `[html.head.meta]` declarations and drops the
-    // rest. The element draws the line: a `<meta name=...>` is a fact about
-    // the document, while Open Graph and a canonical link describe it to other
-    // systems, which minimal chrome does not need.
     let kept = Head {
         meta: head
             .meta
@@ -887,7 +873,6 @@ pub fn light_head(head: &Head) -> String {
     )
 }
 
-/// The declared metas, in declaration order.
 fn meta_tags(head: &Head) -> String {
     let mut out = String::new();
     for m in &head.meta {
@@ -920,22 +905,16 @@ fn meta_tags(head: &Head) -> String {
     out
 }
 
-/// The computed head facts as the shell's `head` part, filling
-/// `<head data-slot="head">` in the theme's shell fragment. `css` is the
-/// rendering theme's stylesheet URL, which varies per row as the theme does.
+/// Serializes `head` in this order: title, meta tags, `include`
+/// (`[html.head.include]`), alternates, JSON-LD, `injected`, charset, the
+/// `css` stylesheet link. Fragments and `css` are written as given.
 pub fn head_html(head: &Head, css: &str, include: &[String]) -> String {
     let mut h = String::with_capacity(2048);
     let _ = write!(h, "\n\t<title>{}</title>", esc(&head.title));
     h.push_str(&meta_tags(head));
-    // `[html.head] include`: verbatim site fragments, high in the head where
-    // an analytics tag wants to be. Emitted as written.
     for frag in include {
         let _ = write!(h, "\n\t{frag}");
     }
-    // The axes in the head, each an alternate form of this row. Locale
-    // hreflang comes from a declared expand, and other axis forms land here
-    // from the engine. The list length varies, so this is not a single
-    // declared tag.
     for a in &head.alternates {
         h.push_str("\n\t<link rel=\"alternate\"");
         if let Some(lang) = &a.hreflang {
@@ -964,7 +943,8 @@ pub fn head_html(head: &Head, css: &str, include: &[String]) -> String {
     h
 }
 
-/// A date as Atom/sitemap `date_to_xmlschema`: `2026-06-25T00:00:00+00:00`.
+/// `d` at midnight UTC in the form Atom and sitemap timestamps take:
+/// `2026-06-25T00:00:00+00:00`.
 pub fn xmlschema(d: chrono::NaiveDate) -> String {
     format!("{}T00:00:00+00:00", d.format("%Y-%m-%d"))
 }
@@ -1020,9 +1000,6 @@ mod meta_tests {
             .collect()
     }
 
-    /// The one join: origin + baseurl + path, one slash at each seam, and
-    /// already-absolute input passes through so no caller can double a
-    /// prefix by applying it twice.
     #[test]
     fn absolute_joins_once_and_passes_absolutes_through() {
         let s = Site {
@@ -1050,14 +1027,9 @@ mod meta_tests {
                 "noindex,follow".to_string()
             )]
         );
-        // The empty branch emits nothing.
         assert!(eval(&m, &row(false)).is_empty());
     }
 
-    /// `title` and `url` are what the head is being built for, so they answer
-    /// on a listing too. Without them `og:title` would work on posts and
-    /// vanish on listings. `url` binds absolute, and `relative(url)` recovers
-    /// the path.
     #[test]
     fn the_environment_carries_the_head_and_the_site() {
         let c = Config::from_toml(
@@ -1086,10 +1058,6 @@ mod meta_tests {
         assert!(got.contains(&("author".into(), "Ada".into())), "{got:?}");
     }
 
-    /// A subpath deployment: `baseurl` rides every absolute URL exactly once.
-    /// `url` and `site.url` both carry it, so `canonical = 'url'` and
-    /// `site.url + "/"` are right on a prefixed site without either expression
-    /// naming the prefix.
     #[test]
     fn baseurl_rides_absolute_urls_exactly_once() {
         let c = Config::from_toml(
@@ -1117,7 +1085,6 @@ mod meta_tests {
         );
     }
 
-    /// A missing description reads Null, yields empty, and emits no tag.
     #[test]
     fn a_name_the_row_cannot_answer_emits_nothing() {
         let c = Config::from_toml(
@@ -1195,8 +1162,6 @@ mod meta_tests {
         .is_empty());
     }
 
-    /// A fold pool emits one link per feed, and the explicit `rel` is the
-    /// emitted rel, freeing the key to be a name.
     #[test]
     fn a_fold_expand_emits_per_route_and_rel_frees_the_key() {
         let c = Config::from_toml(
@@ -1220,7 +1185,6 @@ mod meta_tests {
             attrs.get("type").map(String::as_str),
             Some("application/atom+xml")
         );
-        // Two feeds, two links: discoverability lists them all.
         let both = eval_fold_expands(&m, &site(), "Hello", |_| {
             vec![
                 (&r as &dyn crate::filter::Row, "/atom.xml"),
@@ -1228,13 +1192,9 @@ mod meta_tests {
             ]
         });
         assert_eq!(both.len(), 2, "{both:?}");
-        // No feed route: the pool is empty and the entry stands down.
         assert!(eval_fold_expands(&m, &site(), "Hello", |_| vec![]).is_empty());
     }
 
-    /// `from` names the one relational pool (`axis.*`), and everything else
-    /// is a `where` predicate. A `shell.*` spelling refuses with the predicate
-    /// form named, and declaring both or neither refuses too.
     #[test]
     fn an_expand_pool_is_axis_or_where() {
         for (entry, expect) in [
@@ -1244,7 +1204,6 @@ mod meta_tests {
                 "a named pool is spelled `axis.<name>`",
             ),
             ("from = \"axis.locale\", where = \"!noindex\", ", "not both"),
-            // A from/where-less table is a plain multi-attr entry.
         ] {
             let c = Config::from_toml(&format!(
                 "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
@@ -1258,8 +1217,6 @@ mod meta_tests {
         }
     }
 
-    /// `require = true` upgrades an absent pool source to a refusal. The axis
-    /// half refuses at load when the axis is undeclared.
     #[test]
     fn require_on_an_undeclared_axis_refuses_at_load() {
         let head = "[html.head.link]\n\
@@ -1272,8 +1229,6 @@ mod meta_tests {
         assert!(e.contains("require = true"), "{e}");
         assert!(e.contains("[axes.locale]"), "{e}");
 
-        // Without require, the same undeclared axis is an empty pool, so the
-        // base hreflang entry inherits into axis-less sites.
         let head = "[html.head.link]\n\
              alternate = { from = \"axis.locale\", href = 'url' }\n";
         let c = Config::from_toml(&format!(
@@ -1304,8 +1259,6 @@ mod meta_tests {
         ];
         let out = meta_tags(&head);
         assert!(out.contains("<meta name=\"a\" content=\"one\">"), "{out}");
-        // Open Graph uses `property=` where meta uses `name=`, which is why
-        // it gets its own table.
         assert!(out.contains("<meta property=\"b\""), "{out}");
         assert!(out.contains("<link rel=\"canonical\" href="), "{out}");
         assert!(out.find("name=\"a\"") < out.find("property=\"b\""));
@@ -1358,9 +1311,7 @@ mod meta_tests {
         let frag = "<script async src=\"https://x/g.js?id=G-1\"></script>";
         let with = head_html(&head, "/c.css", std::slice::from_ref(&frag.to_string()));
         assert!(with.contains(frag), "{with}");
-        // Trusted and verbatim: the `<` stays unescaped.
         assert!(!with.contains("&lt;script"), "{with}");
-        // Absent include changes nothing.
         let without = head_html(&head, "/c.css", &[]);
         assert_eq!(without, with.replace(&format!("\n\t{frag}"), ""));
     }

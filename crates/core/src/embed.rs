@@ -1,13 +1,11 @@
-//! Embeddings to related posts.
+//! Embedding vectors for rows, cached on disk.
 //!
-//! Each post embeds as the site's embedding field: the `[schema.fields]` entry
-//! whose expression is `embed(...)`, evaluated over the row with `content`
-//! bound to the raw body. Vectors cache by content hash, and
-//! stale-while-revalidate keeps serving until the background pass re-embeds.
-//! Similarity is brute-force cosine.
+//! The cache is `<hash>.vec` (DIM little-endian f32 values, unit length) and
+//! `index.json` (root-relative path to the hash of the text last embedded for
+//! that row). Superseded `.vec` files stay on disk.
 //!
-//! [`RankPolicy`] is for `grackle query similar` only. Site ranking is the
-//! relation engine's `embedding_similarity` score function.
+//! `rank` and `RankPolicy` serve the `grackle query similar` command. Site
+//! relations score in `relate` over the same vectors.
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,18 +13,24 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::model::SiteDb;
 
+// AllMiniLML6V2, the model `load_model` names, emits 384 values. `read_vec`
+// rejects any other length, so a model change re-embeds every row.
 const DIM: usize = 384;
 
+/// One row's embedding: DIM values, unit length, so a dot product is the cosine.
 pub type Vector = Vec<f32>;
 
-/// How `grackle query similar` ranks: a candidate limit and optional recency
-/// shaping. The CLI is the only caller and builds this directly rather than
-/// reading it from config.
+/// Ranking knobs for `grackle query similar`, the only caller. The CLI sets
+/// `limit` and leaves the rest at their defaults.
 #[derive(Debug, Clone, Copy)]
 pub struct RankPolicy {
+    /// Neighbours kept per row.
     pub limit: usize,
+    /// Candidates scoring below this, after the year penalty, are dropped.
     pub min_score: Option<f32>,
+    /// Subtracted from the cosine per year of `date` gap.
     pub year_penalty: Option<f32>,
+    /// Candidates with a larger `date` gap in years are dropped.
     pub max_years: Option<i32>,
 }
 
@@ -41,37 +45,44 @@ impl Default for RankPolicy {
     }
 }
 
-/// The cache identity of a row: its source path, root-relative. `rel` is
-/// unique across collections, which is what makes it usable as a key.
+/// The `index.json` key for a row: its root-relative path, the same string
+/// as its `Key`.
 pub fn cache_key(p: &crate::model::Row) -> String {
     p.rel.to_string_lossy().to_string()
 }
 
-/// The text a post embeds as: the embedding field's declared text.
+/// The text a row embeds as: the site's embedding field evaluated with
+/// `content` bound to `body`. Empty when the site declares no embedding field.
 pub fn text_of(cfg: &Config, p: &crate::model::Row, body: &str) -> Result<String> {
     cfg.embedding_text(p, body)
 }
 
-/// A post whose embedding is out of date (or absent): what the background
-/// pass needs to bring the cache current.
+/// A row whose current text has no vector in the cache.
 pub struct Pending {
+    /// `cache_key` of the row.
     pub name: String,
+    /// blake3 hex of `text`. Names the `.vec` file.
     pub hash: String,
     pub text: String,
 }
 
-/// Cache-only load: every post's best-available vector. `vectors[i]` is the
-/// fresh embedding when the cache has one for the current text, else the stale
-/// one the index remembers, else `None` for a post seen for the first time.
-/// This never loads the model. `pending` lists what a background pass should
-/// embed.
+/// The cache read for every body-held row. `keys[i]` pairs with `vectors[i]`.
 pub struct Loaded {
-    /// Row keys parallel to `vectors` (body-held rows, load order).
+    /// In `db.rows` order.
     pub keys: Vec<crate::model::Key>,
+    /// The vector for the row's current text, else the vector of its last
+    /// embedded text, else `None`.
     pub vectors: Vec<Option<Vector>>,
+    /// Rows whose current text needs embedding.
     pub pending: Vec<Pending>,
 }
 
+/// Reads the cache without loading the model. A row with an empty embedding
+/// text gets `None` and is never pending. Every call reads each held row's
+/// body from disk and evaluates the embedding field.
+///
+/// Stale vectors let `serve` render at once and embed `pending` on a
+/// background thread. `build` embeds `pending` before rendering.
 pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     std::fs::create_dir_all(cache_dir)?;
     let index = read_index(cache_dir);
@@ -97,7 +108,6 @@ pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
         let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
         let fresh = read_vec(&vec_path(cache_dir, &hash));
         if fresh.is_none() {
-            // Stale fallback: the vector this post's earlier text produced.
             let stale = index
                 .get(&cache_key(p))
                 .and_then(|old| read_vec(&vec_path(cache_dir, old)));
@@ -118,10 +128,9 @@ pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     })
 }
 
-/// The blocking model pass: embeds everything pending, writes the vectors, and
-/// points the index at them. Callers choose when. `build` runs it before
-/// rendering, so published output is always fresh. `serve` runs it on a
-/// background thread and re-renders on completion.
+/// Embeds `pending` in one model call, writes the vectors and updates
+/// `index.json`. Blocks. The model downloads on first use, so this needs the
+/// network once.
 pub fn embed_pending(cache_dir: &Path, pending: &[Pending]) -> Result<()> {
     if pending.is_empty() {
         return Ok(());
@@ -142,8 +151,7 @@ pub fn embed_pending(cache_dir: &Path, pending: &[Pending]) -> Result<()> {
     Ok(())
 }
 
-/// Loads, embeds whatever is pending (blocking), and reloads. For callers that
-/// need current vectors in hand: AOT builds and CLI queries.
+/// `load`, then `embed_pending`, then `load` again. Blocks on the model.
 pub fn fresh(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     let l = load(db, cfg, cache_dir)?;
     if l.pending.is_empty() {
@@ -153,12 +161,16 @@ pub fn fresh(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     load(db, cfg, cache_dir)
 }
 
-/// Related-posts table: row key to top-N (key, adjusted score), best first,
-/// under the given policy.
+/// Each ranked row to its neighbours, best first, with the penalized score.
 pub struct Related {
     pub by_post: HashMap<crate::model::Key, Vec<(crate::model::Key, f32)>>,
 }
 
+/// Ranks every row with a vector against every other. `keys[i]` pairs with
+/// `vectors[i]`. Cost is one dot product per ordered pair.
+///
+/// Rows sharing a non-empty `logical` are file-axis twins (a translation, for
+/// example). Twins never rank each other.
 pub fn rank(
     db: &SiteDb,
     keys: &[crate::model::Key],
@@ -171,18 +183,10 @@ pub fn rank(
     let mut by_post = HashMap::new();
     for (i, vi) in vectors.iter().enumerate() {
         let Some(vi) = vi else { continue };
-        // A post must not match itself: its own vector is cosine 1.0 and would
-        // top every list.
         let mut scored: Vec<(usize, f32)> = vectors
             .iter()
             .enumerate()
             .filter(|(j, vj)| *j != i && vj.is_some())
-            // Similarity does not cross an axis. Twins of this row (a
-            // translation, another file-axis form) share a non-empty `logical`
-            // and nearly identical text, so they would otherwise top the list.
-            // Route-only axes such as theme are the same row, which `j != i`
-            // already excludes. An empty `logical` means no pairing (a fixture
-            // or a monolingual site).
             .filter(|(j, _)| match (row(i), row(*j)) {
                 (Some(a), Some(b)) => {
                     a.logical.is_empty() || b.logical.is_empty() || a.logical != b.logical
@@ -223,6 +227,8 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+// Model files go beside the vector cache: `_cache/models` for the
+// `_cache/embeddings` every caller passes.
 fn load_model(cache_dir: &Path) -> Result<fastembed::TextEmbedding> {
     use fastembed::{EmbeddingModel, InitOptions, TextEmbedding};
     let models = cache_dir.parent().unwrap_or(cache_dir).join("models");
@@ -266,7 +272,7 @@ fn write_index(cache_dir: &Path, index: &HashMap<String, String>) -> Result<()> 
 fn read_vec(path: &Path) -> Option<Vector> {
     let bytes = std::fs::read(path).ok()?;
     if bytes.len() != DIM * 4 {
-        return None; // stale/foreign cache entry: re-embed
+        return None;
     }
     Some(
         bytes
@@ -293,7 +299,6 @@ mod tests {
     fn post(title: &str, year: i32, v: Option<Vec<f32>>) -> (Row, Option<Vector>) {
         let mut p = Row {
             title: Some(title.into()),
-            // A row's key is its path, so each row needs a distinct one.
             rel: std::path::PathBuf::from(format!("{title}.md")),
             ..Row::default()
         };
@@ -312,7 +317,6 @@ mod tests {
         db.rows.iter().map(|r| r.key.clone()).collect()
     }
 
-    /// A seeded post's key, which `seed` derives from its `rel`.
     fn key(title: &str) -> crate::model::Key {
         crate::model::Key::new(format!("{title}.md"))
     }
@@ -348,12 +352,9 @@ mod tests {
 
     #[test]
     fn year_penalty_reorders_and_min_score_drops() {
-        // Anchor (2020) against a near-identical 2004 post and a slightly less
-        // similar 2019 post. Raw cosine prefers 2004, the penalty flips it, and
-        // min_score can drop the old one entirely.
         let a = vec![1.0, 0.0];
-        let near = vec![0.999, 0.045]; // ~0.999 cosine, year 2004
-        let close = vec![0.97, 0.24]; // ~0.97 cosine, year 2019
+        let near = vec![0.999, 0.045];
+        let close = vec![0.97, 0.24];
         let (p0, v0) = post("anchor", 2020, Some(a));
         let (p1, v1) = post("old", 2004, Some(near));
         let (p2, v2) = post("recent", 2019, Some(close));
@@ -403,8 +404,6 @@ mod tests {
 
     #[test]
     fn a_post_never_matches_itself() {
-        // Identical vectors, so without the exclusion self ranks first at
-        // cosine 1.0.
         let v = vec![1.0, 0.0];
         let (p0, v0) = post("a", 2020, Some(v.clone()));
         let (p1, v1) = post("b", 2020, Some(v));
@@ -418,8 +417,6 @@ mod tests {
 
     #[test]
     fn axis_twins_do_not_rank_each_other() {
-        // Same logical identity and identical vectors, so without the axis
-        // gate the translation ranks first at cosine 1.0.
         let v = vec![1.0, 0.0];
         let (mut en, v0) = post("a", 2020, Some(v.clone()));
         en.logical = "a.md".into();
@@ -456,8 +453,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        // A post whose earlier text was embedded and indexed. The body lives on
-        // disk rather than in the row, so the fixture writes a real file.
         let src = dir.join("a.md");
         std::fs::write(&src, "---\ntitle: x\n---\nbody").unwrap();
         let mut p = Row {
@@ -475,7 +470,6 @@ mod tests {
         write_vec(&vec_path(&dir, &old_hash), &v).unwrap();
         write_index(&dir, &HashMap::from([(cache_key(&p), old_hash)])).unwrap();
 
-        // Then edited: load serves the stale vector and queues a re-embed.
         p.title = Some("new title".into());
         let db = mkdb(vec![p]);
         let loaded = load(&db, &embed_cfg(), &dir).unwrap();

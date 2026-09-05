@@ -1,8 +1,8 @@
 //! The site engine, as a library (`grackle-core`).
 //!
-//! The CLI lives in the `grackle` package (`crates/cli`) and calls the same
-//! entry points the fixture harness uses. Modules are `pub` so tests can reach
-//! them. None of it is a stability promise.
+//! The CLI (`crates/cli`) and the fixture tests call the same entry points.
+//! Modules are `pub` so tests can reach them. None of it is a stability
+//! promise.
 //!
 //! Crate-root aliases: `crate::model` is the domain SiteDb/Row/Route layer
 //! (`grackle-model`) and `crate::filter` is the generic mini-DB (`grackle-db`).

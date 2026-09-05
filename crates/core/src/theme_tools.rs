@@ -18,6 +18,10 @@ pub struct ThemeCtx {
 
 impl ThemeCtx {
     /// Reads the site config when one exists.
+    ///
+    /// If `config_path` does not exist, the site root is the current
+    /// directory with no declared fields and no site theme. `new` needs this
+    /// to scaffold a theme before any config exists.
     pub fn load(config_path: &Path, profile: Option<&str>) -> Result<ThemeCtx> {
         if config_path.exists() {
             let cfg = Config::load_profile(config_path, profile)?;
@@ -47,7 +51,7 @@ impl ThemeCtx {
     }
 }
 
-/// Prints every theme, its chain and subthemes.
+/// Prints every theme, its parents nearest first, and its subthemes.
 pub fn list(ctx: &ThemeCtx) -> Result<()> {
     let themes = ctx.themes()?;
     let names: Vec<&str> = themes.names().collect();
@@ -57,6 +61,8 @@ pub fn list(ctx: &ThemeCtx) -> Result<()> {
     }
     for name in names {
         let t = themes.get(Some(name))?;
+        // css_members runs from the outermost parent to the theme itself and
+        // never holds the base.
         let chain: Vec<&str> = t
             .css_members()
             .iter()
@@ -84,7 +90,10 @@ pub fn list(ctx: &ThemeCtx) -> Result<()> {
     Ok(())
 }
 
-/// Scaffolds a derived theme: `theme.toml` plus `_tokens.scss`.
+/// Scaffolds a theme directory: `theme.toml` plus `_tokens.scss`.
+///
+/// With no `theme.scss` the theme is tokens-only and builds as is. A
+/// `theme.scss` added later must `@import "tokens"` or the css pass warns.
 pub fn new(ctx: &ThemeCtx, name: &str, extends: Option<&str>) -> Result<()> {
     let dir = ctx.root.join("themes").join(name);
     if dir.exists() {
@@ -107,6 +116,7 @@ pub fn new(ctx: &ThemeCtx, name: &str, extends: Option<&str>) -> Result<()> {
             .to_string(),
     };
     std::fs::write(dir.join("theme.toml"), manifest)?;
+    // The base tokens partial is embedded, so the scaffold lists every token.
     let mut tokens = String::from("// The token contract. Uncomment to override.\n:root {\n");
     for name in css_defines(crate::base::partial("tokens").unwrap_or_default()) {
         tokens.push_str(&format!("//  {name}: ;\n"));
@@ -117,11 +127,13 @@ pub fn new(ctx: &ThemeCtx, name: &str, extends: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Validates themes and lints resolved chains.
+/// Loads one theme or all of them and reports chain problems.
 ///
-/// Load and CSS errors fail. Lints warn: a split `kind`/`kind--variant`
-/// pair, an identity slot a child root dropped, a token no chain member or
-/// the base defines.
+/// A theme load error or an scss compile error returns Err after printing
+/// it. Warnings print and the call still returns Ok: a `kind` and
+/// `kind--variant` pair split across chain members, a root slot a child
+/// dropped, and a custom property read that neither the base nor the chain
+/// defines.
 pub fn check(ctx: &ThemeCtx, name: Option<&str>) -> Result<()> {
     let themes = ctx.themes().context("loading themes")?;
     let targets: Vec<&str> = match name {
@@ -149,6 +161,8 @@ pub fn check(ctx: &ThemeCtx, name: Option<&str>) -> Result<()> {
             })
             .collect();
         let mut stats = crate::pipeline::types::Stats::default();
+        // No site overlay, so a .style.scss cannot hide a property the theme
+        // leaves undefined.
         let css = crate::shells::css::css_pass(&members, None, &mut stats)?;
         for e in stats.css_errors {
             errors.push(format!("{name}: {e}"));
@@ -157,7 +171,7 @@ pub fn check(ctx: &ThemeCtx, name: Option<&str>) -> Result<()> {
             warnings.push(format!("{name}: {w}"));
         }
         let chain = t.css_members();
-        // Later members shadow: last provider wins.
+        // The chain is root-first, so the nearest provider wins.
         let mut provider: std::collections::BTreeMap<&str, &str> = Default::default();
         for m in chain {
             for f in &m.fragment_names {
@@ -182,6 +196,8 @@ pub fn check(ctx: &ThemeCtx, name: Option<&str>) -> Result<()> {
         for pair in roots.windows(2) {
             let (parent, child) = (pair[0], pair[1]);
             for slot in &parent.root_slots {
+                // The engine fills `content` with the page body. No .slots/ file
+                // can fill it, so dropping it is outside this check.
                 if slot != "content" && !child.root_slots.contains(slot) {
                     warnings.push(format!(
                         "{name}: {}'s root drops slot {slot:?} that {}'s \
@@ -222,7 +238,8 @@ pub fn check(ctx: &ThemeCtx, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Custom properties the text defines.
+// Neither scanner recognizes comments or strings. check passes compiled CSS.
+// new passes the base scss partial, where a commented out `// --x: ;` counts.
 fn css_defines(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut rest = text;
@@ -242,7 +259,6 @@ fn css_defines(text: &str) -> BTreeSet<String> {
     out
 }
 
-/// Custom properties the text reads.
 fn css_reads(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut rest = text;

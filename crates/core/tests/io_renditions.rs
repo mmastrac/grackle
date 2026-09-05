@@ -1,29 +1,8 @@
-//! Renditions as demand-driven outputs.
+//! Rendition routes: one output per distinct ask against one image.
 //!
-//! An image is an input row, and a rendition of it (a resize, a re-encode) is
-//! another output of that input, the way a listing or a feed is an output of
-//! the rows it arranges. A rendition carries a transform, and the transform's
-//! parameters come from demand.
-//!
-//! The claims:
-//!
-//! 1. a rendition is an output with a content edge from its input, carrying
-//!    the parameters it was made with, so `inputs` plus `rendition` is the
-//!    reproduction recipe;
-//! 2. the citing edge carries the ask: `{% image ... width=N %}` is where the
-//!    parameters are written, so two pages asking differently of one image get
-//!    two outputs;
-//! 3. the address is a function of the input bytes and the parameters, so it
-//!    is nameable at planning and a page can embed it before the transform
-//!    runs;
-//! 4. the edge runs input to output, because the transform reads the input's
-//!    bytes;
-//! 5. an affordance showing a rendition and linking nothing else still puts
-//!    the image in the citing output's `inputs`, or an edit to that image
-//!    would ship a stale page.
-//!
-//! These build sites throughout, because a rendition exists only because a
-//! citation asked for it, and citations live in finished bytes.
+//! Every test renders the site. The prepass reads asks out of `{% image %}`
+//! tags and the postpass reads citations out of finished output bytes, so
+//! a load alone makes no rendition route.
 
 use grackle_core::model::graph::{Demand, Graph, Node};
 use grackle_core::model::{Key, Rendition, SiteDb};
@@ -31,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 mod support;
 
-/// A PNG of noise, big enough that a resize is visible and a re-encode changes
-/// the bytes.
+/// `salt` keeps the fixture images from sharing bytes. Two images with one
+/// byte string and one ask share one rendition route.
 fn png_bytes(w: u32, h: u32, salt: u8) -> Vec<u8> {
     let mut img = image::RgbImage::new(w, h);
     for (i, px) in img.pixels_mut().enumerate() {
@@ -49,16 +28,11 @@ fn png_bytes(w: u32, h: u32, salt: u8) -> Vec<u8> {
     buf
 }
 
-/// One site with every rendition shape beside each other:
+/// `wide.png` is cited at widths 256 and 512, `cover.png` only through the
+/// featured card's hero, and `lonely.png` by nothing.
 ///
-/// - `wide.png`, cited by two posts at two different widths;
-/// - `cover.png`, an image-typed schema field, which a listing shows as a
-///   thumbnail and links nothing else, so its rendition address is the
-///   listing's only reference to it;
-/// - `lonely.png`, which nothing cites.
-///
-/// `extends = "none"` because one test builds the site twice and diffs the
-/// bytes, which a wall-clock feed would break.
+/// `extends = "none"` keeps the base config's `/atom.xml` out. With no dated
+/// entry its `<updated>` is the build clock, and one test diffs two builds.
 const SITE: &str = r#"
 extends = "none"
 [site]
@@ -148,8 +122,6 @@ fn inp(rel: &str) -> Node {
     Node::Input(Key::new(rel))
 }
 
-/// Every rendition output in a built database: the URL, the inputs it stands
-/// on, and the parameters it was made with.
 fn renditions(db: &SiteDb) -> Vec<(String, Vec<String>, Rendition)> {
     let mut v: Vec<(String, Vec<String>, Rendition)> = db
         .routes
@@ -168,37 +140,14 @@ fn renditions(db: &SiteDb) -> Vec<(String, Vec<String>, Rendition)> {
     v
 }
 
-// ---------------------------------------------------------------------------
-
-/// A rendition is an output of its input carrying its parameters, and the two
-/// together reproduce it.
-///
-/// The parameters live on the output rather than on the edge, and
-/// `rendition.rs`'s module doc carries the argument: a rendition's address
-/// hashes the inputs plus the parameters, so every edge arriving at one
-/// rendition output carries the same ones, and a slot on the edge would be N
-/// copies of one value with nothing keeping them equal.
-///
-/// The reproduction is run rather than described: read the input's bytes, run
-/// the transform with the output's own parameters, and get the published bytes
-/// back.
-///
-/// Mutations, each red and each restored:
-///
-/// - drop `rendition: Some(*rendition)` from the route `join_renditions` mints
-///   and nothing says what the output is a transform of, so the reproduction
-///   below has no parameters and the `expect` fires;
-/// - drop `inputs: inputs.clone()` and the rendition stands on nothing, so
-///   there are no bytes to reproduce it from and `fanout` loses it;
-/// - drop the `join_renditions` call in `render_site` and the artifacts
-///   publish with no output row.
 #[test]
 fn a_rendition_is_an_output_of_its_input_with_the_parameters_it_was_made_with() {
     let dir = site("recipe");
     let (out_map, db) = built(&dir, None);
 
     let made = renditions(&db);
-    // Three demands: two widths of wide.png, and the hero's default.
+    // wide.png at 256 and at 512, and cover.png at Rendition::THUMB for the
+    // featured card's hero.
     assert_eq!(made.len(), 3, "{made:#?}");
 
     for (url, inputs, params) in &made {
@@ -213,13 +162,10 @@ fn a_rendition_is_an_output_of_its_input_with_the_parameters_it_was_made_with() 
             .expect("the transform runs from the graph alone");
         assert_eq!(&rebuilt, published, "{url} is reproducible from its edges");
 
-        // The address it landed at is the one the recipe names.
         let planned = grackle_source::strong::digest(&bytes, &params.variant());
         assert_eq!(*url, grackle_source::strong::at(&planned, &ext), "{url}");
     }
 
-    // The edge is a content edge, because the transform reads the input's
-    // bytes, so the input's content stage has to exist first.
     let g = Graph::of(&db);
     let (url, inputs, _) = &made[0];
     let edges: Vec<(Demand, String)> = g
@@ -229,18 +175,6 @@ fn a_rendition_is_an_output_of_its_input_with_the_parameters_it_was_made_with() 
     assert_eq!(edges, vec![(Demand::Content, inputs[0].clone())]);
 }
 
-/// An image's rendition set is the union of its consumers' asks. Two pages,
-/// two asks, one image: two outputs from one input, with no config saying so.
-/// The ask is written at the citation and nowhere else.
-///
-/// Mutations, each red and each restored:
-///
-/// - key the rendition map by `src` alone instead of by the whole ask (drop
-///   `t.rendition` from `Ask`) and one image is one output whatever anyone
-///   asked, so the two widths collapse;
-/// - ignore the parsed ask in `tags::image_tag` (always `Rendition::THUMB`)
-///   and two demands become one, so `{% image %}` publishes a size nobody
-///   wrote.
 #[test]
 fn two_pages_asking_different_widths_are_two_outputs_of_one_input() {
     let (out_map, db) = built(&site("union"), None);
@@ -266,12 +200,9 @@ fn two_pages_asking_different_widths_are_two_outputs_of_one_input() {
         "the asks the citations wrote: {of_wide:#?}"
     );
 
-    // The parameters are in the address, so one rendition never lands on
-    // another.
     assert_ne!(of_wide[0].0, of_wide[1].0);
     assert_ne!(out_map.get(&of_wide[0].0), out_map.get(&of_wide[1].0));
 
-    // Each page embeds the rendition it asked for.
     let small = std::str::from_utf8(&out_map["/small/"]).expect("html");
     let large = std::str::from_utf8(&out_map["/large/"]).expect("html");
     let url_of = |p: Rendition| {
@@ -290,7 +221,6 @@ fn two_pages_asking_different_widths_are_two_outputs_of_one_input() {
         "{large}"
     );
 
-    // Nothing cited `lonely.png`, so no transform ran and no output exists.
     assert!(
         !renditions(&db)
             .iter()
@@ -299,18 +229,8 @@ fn two_pages_asking_different_widths_are_two_outputs_of_one_input() {
     );
 }
 
-/// A content-hashed URL hashes the inputs plus the transform parameters, so
-/// the address is computable at planning, before the transform runs. An output
-/// embedding a rendition therefore depends on the rendition's facts rather
-/// than its content, which is what keeps the content subgraph bipartite.
-///
-/// The extension is the exception: which of original, PNG or JPEG wins is a
-/// size contest, so the extension is a fact about the output. The digest is
-/// not.
-///
-/// Mutation, red and restored: hash `out_bytes` instead of the source bytes in
-/// `thumbs::one` and the planned digest below stops matching the published
-/// address, from a fixture that never runs the transform.
+/// `thumbs::render` picks the extension by output size, so the digest is the
+/// only part of the address known before the transform runs.
 #[test]
 fn a_rendition_address_is_computable_before_the_transform_runs() {
     let dir = site("planning");
@@ -318,8 +238,6 @@ fn a_rendition_address_is_computable_before_the_transform_runs() {
 
     for (url, inputs, params) in renditions(&db) {
         let bytes = std::fs::read(dir.join(&inputs[0])).expect("the input is a file");
-        // Planning: bytes in, parameters in, address out. No decode, resize
-        // or encode runs here.
         let planned = grackle_source::strong::at(
             &grackle_source::strong::digest(&bytes, &params.variant()),
             "",
@@ -335,25 +253,6 @@ fn a_rendition_address_is_computable_before_the_transform_runs() {
     }
 }
 
-/// The edge direction renditions introduce, measured. A rendition's transform
-/// reads the input's bytes, so its content edge runs input to output like
-/// every other one. The citing page reads the rendition's URL, which the
-/// hashing rule makes knowable at planning, so that edge is `Demand::Facts`
-/// and a page can render before its thumbnails exist.
-///
-/// The content subgraph therefore stays bipartite and `check_acyclic`'s fast
-/// path returns on one linear scan. No site fixture can build a cycle, because
-/// nothing in the engine consumes an output's bytes to make another output, so
-/// `graph.rs`'s unit tests are the only place the detector can be seen to
-/// fire.
-///
-/// Mutations, each red and each restored:
-///
-/// - push the citing edge into `inputs` instead of `route_members` in
-///   `join_renditions`' second half and the demand becomes a content edge, so
-///   the `Facts` assertion fails and the bipartite scan below finds the edge;
-/// - drop the `route_members` half and the citing page names no rendition, so
-///   the demand is invisible in the graph.
 #[test]
 fn the_citing_edge_demands_facts_and_the_content_subgraph_stays_bipartite() {
     let (_, db) = built(&site("direction"), None);
@@ -364,25 +263,24 @@ fn the_citing_edge_demands_facts_and_the_content_subgraph_stays_bipartite() {
         .find(|(_, ins, p)| ins == &["pics/wide.png".to_string()] && *p == Rendition::width(256))
         .expect("the 256 ask has an output");
 
-    // The page that wrote the ask demands facts of the rendition: its address,
-    // which planning knew.
+    // The page embeds the rendition's address, which `strong::digest` fixes
+    // from the input bytes and the ask, so the page needs no rendition bytes.
     let demand = g
         .needs(&out("/small/"))
         .find(|e| e.from == out(&rendition))
         .map(|e| e.demand);
     assert_eq!(demand, Some(Demand::Facts), "the citing edge");
 
-    // The page's own content edges still reach the image, because its bytes
-    // hold a string that is a function of that image's bytes.
+    // `{% image %}` also links the full image beside the rendition, so this
+    // edge exists with or without `join_renditions`. The card test below is
+    // the one that proves `join_renditions` adds it.
     assert!(
         g.needs(&out("/small/"))
             .any(|e| e.demand == Demand::Content && e.from == inp("pics/wide.png")),
         "the citing output stands on the input behind the rendition"
     );
 
-    // No content edge leaves an output. This is the predicate
-    // `check_acyclic`'s fast path tests, asserted from outside it over every
-    // output the built site has, renditions included.
+    // The predicate `check_acyclic` returns early on.
     for r in db.routes.iter() {
         for e in g.needed_by(&out(&r.url)) {
             assert_ne!(
@@ -398,22 +296,13 @@ fn the_citing_edge_demands_facts_and_the_content_subgraph_stays_bipartite() {
     assert!(g.check_acyclic().is_ok());
 }
 
-/// A listing showing each post's hero as a thumbnail links the post, so the
-/// rendition address is its only reference to that image. `/static/{hash}`
-/// once resolved to nothing in either address index, so the listing's `inputs`
-/// lost the image: editing the image moved the listing's bytes (a new address
-/// in the `<img src>`) while the graph said it could not have, which an
-/// incremental rebuild would ship as a stale page.
+/// A rendition address is neither a row url nor a strong url, so a citation
+/// of it once resolved to nothing. A card that shows an image only through
+/// its rendition then lost the image from `inputs`, and an edit to the image
+/// moved the card's bytes outside the fanout.
 ///
-/// Asserted by editing one input, rebuilding, and requiring every output whose
-/// bytes moved to lie inside that input's fanout.
-///
-/// Mutation, red and restored: drop `r.inputs.extend(content)` from
-/// `join_renditions`' second half and `/list/` moves while staying outside the
-/// fanout. The post's own page stays green on that mutation, because
-/// `{% image %}` links the original beside its thumbnail, so `join_citations`
-/// re-derives the same edge from the anchor. The listing has no anchor to fall
-/// back on.
+/// The card is the probe because a post's `{% image %}` also links the full
+/// image, which puts the image in `inputs` on its own.
 #[test]
 fn an_output_that_only_shows_a_rendition_still_depends_on_the_image() {
     let dir = site("fanout");
@@ -444,9 +333,8 @@ fn an_output_that_only_shows_a_rendition_still_depends_on_the_image() {
         .collect();
     assert!(!moved.is_empty(), "the edit moved something");
     for u in &moved {
-        // A rendition's own address moves with its input, so the new artifact
-        // lands at a new URL. The fanout has to hold every existing output
-        // that moved.
+        // The edit moves the rendition's address, so `after` holds a URL the
+        // first graph never had and `fan` cannot name.
         if before.contains_key(*u) {
             assert!(
                 fan.contains(u),
@@ -457,15 +345,10 @@ fn an_output_that_only_shows_a_rendition_still_depends_on_the_image() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Every seam that mints an output applies the profile's forced fields, and
-/// renditions are the third such seam.
-///
-/// A rendition is a byte publish with no head, so nothing here moves bytes
-/// today. It is asserted so the next seam finds the rule already applied.
-///
-/// Mutation, red and restored: delete the `forced` loop in `join_renditions`
-/// and the rendition carries nothing while every other route on the same build
-/// carries `draft`.
+/// Rendition routes are made in `join_renditions` after load, so the
+/// loader's per-row force does not reach them and `join_renditions` applies
+/// `db.forced_fields` itself. io_graph.rs checks the same for routes made by
+/// `materialize_referenced`.
 #[test]
 fn a_rendition_minted_at_build_sees_rung_zero() {
     let (_, db) = built(&site("rung0"), Some("hide"));
@@ -480,7 +363,6 @@ fn a_rendition_minted_at_build_sees_rung_zero() {
         "the profile forces `draft` on every route, renditions included"
     );
 
-    // The control: the value comes from the profile rather than a default.
     let (_, plain) = built(&site("rung0-plain"), None);
     let (url, _, _) = renditions(&plain).into_iter().next().expect("a rendition");
     assert_eq!(

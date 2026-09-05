@@ -1,16 +1,14 @@
-//! Schema-field defaults.
-//!
-//! A declared default fills a row's field only where front matter, markers and
-//! rules all left it unset. Asserted through the loader and into the rendered
-//! `<head>`, because a unit test on `apply_schema_defaults` cannot catch a
-//! `walk.rs` that never calls it.
+//! A `[schema]` `default =` checked through a full load and render.
+//! `apply_schema_defaults` has unit tests of its own. Only a load shows that
+//! `walk_site` calls it.
 
 use std::path::{Path, PathBuf};
 
 mod support;
 
-// `description` has a default and reaches the head, so the rendered bytes show
-// which value won. `shell` is declared because a rule defaults it.
+// `description` feeds `[html.head.meta]`, and `eval_metas` drops a tag whose
+// value is empty, so the rendered head shows which value won. `shell` is
+// declared because a rule defaults it.
 const HEAD: &str = "extends = \"none\"\n\
      [site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
      [schema]\n\

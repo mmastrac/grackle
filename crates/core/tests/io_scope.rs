@@ -1,17 +1,24 @@
-//! Scope membership on the output pool: `collection` on the route.
+//! `collection` as a route filter field.
 //!
-//! grack.com's search route and the drafts-profile restatement select on which
-//! collection admitted the row, which needs `collection` to be queryable where
-//! fold filters run. These pin that column at fixture scale.
+//! grack.com's search view selects on `collection == "posts"`, so a view with
+//! no `from` needs the field on the routes its `where` runs over.
 
 use std::path::PathBuf;
 
 mod support;
 
-/// One corpus with every route shape beside the others: two posts, a
-/// front-mattered page, a byte-copy `.txt`, a routed `.png` in an objects
-/// scope, a paginated listing, a grouped archive, and two pool folds, one
-/// unfiltered and one selecting the posts collection.
+// The config extends the base, which is why these lines exist:
+// - `archives = { tags = "tags" }`: base `tag_index` also groups by `tags`.
+//   A second view grouping by one list field is a config error until a
+//   collection names the owner.
+// - `objects`: base `images` matches `**/*.png` with `embed = true` and no
+//   route. Of the collections with no `source`, one with site rules is tried
+//   first, so `objects` claims the file and gives it a route.
+// - `entries`: collections merge by `source`, so this is base `pages`
+//   renamed, with the `notes.txt` rule prepended. Base rules only match
+//   `*.{html,md}`.
+// - `everything`: base `/sitemap.xml` keeps only `media_type == "text/html"`,
+//   which drops `/notes.txt` and `/assets/kite.png` from its pool.
 fn site(who: &str) -> PathBuf {
     let files: [(&str, &[u8]); 6] = [
         (
@@ -41,7 +48,6 @@ fn site(who: &str) -> PathBuf {
         ),
         ("about.md", b"---\ntitle: About\n---\n\nProse.\n"),
         ("notes.txt", b"Bytes, verbatim.\n"),
-        // A 2x3 PNG, the shape the objects tests use.
         (
             "assets/kite.png",
             &[
@@ -56,11 +62,7 @@ fn site(who: &str) -> PathBuf {
     support::site("io-scope", who, &files)
 }
 
-/// Every route in the load table is row-backed or view-minted, the split every
-/// render pass dispatches on. A view route missing its `view` column falls
-/// silently out of every pass that selects on it, and a row route that gained
-/// one would render as a listing. Both sides are witnessed, because a
-/// biconditional over an empty set is true and says nothing.
+/// A route with neither field is dropped from the output with no error.
 #[test]
 fn every_route_is_row_backed_xor_view_minted() {
     let dir = site("split");
@@ -79,10 +81,9 @@ fn every_route_is_row_backed_xor_view_minted() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The blog corpus fold selects posts-collection outputs and nothing else.
-///
-/// Mutation: delete `s.insert("collection", Str)` from `route_schema` and the
-/// site stops loading on an unknown field.
+/// View routes built from posts (`/blog/`, `/journal/`) carry no
+/// `collection`, so the filter excludes them. The filter parses only because
+/// `route_schema` lists `collection`. An unknown field is a load error.
 #[test]
 fn collection_on_the_route_selects_the_blog_corpus() {
     let dir = site("column");
@@ -100,7 +101,6 @@ fn collection_on_the_route_selects_the_blog_corpus() {
         ["/blog/2020/01/01/hello/", "/blog/2020/01/02/again/"],
         "scope membership, and nothing else"
     );
-    // The pool the unfiltered fold reads: every output.
     let all = locs("/everything.xml");
     for u in ["/about/", "/notes.txt", "/assets/kite.png", "/blog/"] {
         assert!(all.contains(&u.to_string()), "the pool holds {u}: {all:?}");

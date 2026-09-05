@@ -1,6 +1,7 @@
-//! Per-subtree schema: `.schema.toml` declares typed fields, nearest wins.
-//! Undeclared or mistyped front matter is a load error. The declarations also
-//! feed view `order_by`.
+//! Declared field types for front matter, from three sources: a
+//! `.schema.toml` in any directory (it covers that directory and everything
+//! under it), `[collections.<name>.schema]`, and the site `[schema]`.
+//! `resolve` picks the nearest declaration of each name.
 
 use anyhow::{bail, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,19 +15,20 @@ pub enum FieldType {
     Int,
     Bool,
     List,
-    /// Root-relative image path.
+    /// A site-root-relative path to a row, or an absolute URL.
     Image,
-    /// `YYYY-MM-DD`, or bare `YYYY-MM` for the first of the month. ISO so
-    /// filters order.
+    /// Stored as zero-padded `YYYY-MM-DD`, so string order is date order.
+    /// `YYYY-MM` means the first of that month.
     Date,
-    /// List of maps. Nested `fields` are scalars, and `group_by` takes one key.
+    /// A list of maps. Item fields are string, int or bool only.
     Records {
         fields: BTreeMap<String, FieldType>,
     },
 }
 
 impl FieldType {
-    /// Scalar type name. Records go through [`parse_fields`].
+    /// Parses a scalar type name. `"records"` returns `None`, since that
+    /// declaration also needs its `fields` table.
     pub fn parse(s: &str) -> Option<FieldType> {
         Some(match s {
             "string" => FieldType::Str,
@@ -51,7 +53,8 @@ impl FieldType {
         }
     }
 
-    /// Filter view: image/date as Str, records as List.
+    /// Returns the type a filter reads this field as. Image and date values
+    /// are strings. Records is a list of maps.
     pub fn filter_type(&self) -> filter::Type {
         match self {
             FieldType::Str | FieldType::Image | FieldType::Date => filter::Type::Str,
@@ -62,10 +65,9 @@ impl FieldType {
     }
 }
 
-/// Engine-read fields by name: theme, shell, slot. Declared in
-/// `base.toml` `[schema]` so markers/rules take the typed path.
-/// Restating at another type is a load error. Public so `debug::row_fields`
-/// can avoid printing cascade keys twice.
+/// Fields the engine reads off `row.fields` by name. `base.toml` declares
+/// them as strings, and a site may redeclare them only at that type. Public
+/// so `debug` can skip them when it lists a row's fields.
 pub const CASCADE: &[(&str, FieldType)] = &[
     ("theme", FieldType::Str),
     ("shell", FieldType::Str),
@@ -79,8 +81,8 @@ pub(crate) fn cascade_type(name: &str) -> Option<FieldType> {
         .map(|(_, t)| t.clone())
 }
 
-/// One rung's writer (for collision messages), its typed fields, and the
-/// `default =` value each declaration carried, keyed the same as fields.
+/// The label errors use for this declaration (a file path or a config
+/// table name), the field types, and `default =` values keyed by field.
 type Declared = (
     String,
     BTreeMap<String, FieldType>,
@@ -89,19 +91,18 @@ type Declared = (
 
 #[derive(Debug)]
 pub struct Schemas {
+    /// Keyed by directory relative to the site root. The root is `""`.
     by_dir: BTreeMap<PathBuf, Declared>,
-    /// `[collections.<name>.schema]`: one collection, possibly several sources.
     by_collection: BTreeMap<String, Declared>,
-    /// `[schema]`: site-wide fields.
     site: BTreeMap<String, FieldType>,
-    /// `default =` values from the site `[schema]` rung, keyed like `site`.
     site_defaults: BTreeMap<String, toml::Value>,
-    /// Names `Row::field` owns first, so declaring one goes unread. No
-    /// `Default`: an empty reserved set would accept shadows in silence.
+    /// Built-in row field names. `Row::field` answers these before it reads
+    /// `fields`, so a declaration of one would go unread. No `Default`
+    /// derive: an empty set would let such declarations through.
     reserved: Schema,
 }
 
-/// Two writers of a colliding name, ordered so the message is walk-order stable.
+// Sorted by label so the message reads the same whichever side loaded second.
 fn conflict(a: &str, a_ty: FieldType, b: &str, b_ty: FieldType) -> String {
     let mut both = [(a, a_ty), (b, b_ty)];
     both.sort_by(|x, y| x.0.cmp(y.0));
@@ -114,15 +115,18 @@ fn conflict(a: &str, a_ty: FieldType, b: &str, b_ty: FieldType) -> String {
     )
 }
 
-/// Validated extras plus image-typed paths for the thumb pass.
+/// Typed field values for one row.
 #[derive(Debug, Default)]
 pub struct Fields {
     pub values: BTreeMap<String, Value>,
+    /// Image-typed fields by name. Copied to `Row.images` for the thumbs
+    /// pass and `resolve_image_fields`.
     pub images: BTreeMap<String, String>,
 }
 
 impl Schemas {
-    /// `reserved`: row schema a declaration may not shadow (`row_schema()`).
+    /// Creates an empty set. `reserved` holds the built-in row field names a
+    /// declaration may not shadow, normally `row_schema()`.
     pub fn new(reserved: Schema) -> Schemas {
         Schemas {
             by_dir: BTreeMap::new(),
@@ -133,6 +137,11 @@ impl Schemas {
         }
     }
 
+    /// Adds one `.schema.toml`. `dir` is its directory relative to the site
+    /// root, or its logical directory when file patterns are configured.
+    /// `file` only labels errors. A type disagreement with a directory that
+    /// is neither ancestor nor descendant is an error. Disagreement with a
+    /// collection or site declaration is left to `resolve`.
     pub fn add(&mut self, dir: &Path, text: &str, file: &Path) -> Result<()> {
         let table: toml::Table = text
             .parse()
@@ -145,8 +154,6 @@ impl Schemas {
         Ok(())
     }
 
-    /// Same-rung type disagreement across unrelated dirs is an error.
-    /// Nearness orders ancestor and descendant, and nothing else.
     fn check_positional_collision(
         &self,
         dir: &Path,
@@ -174,7 +181,7 @@ impl Schemas {
         Ok(())
     }
 
-    /// `[schema]` in `grackle.toml`: site-wide fields.
+    /// Sets the site-wide `[schema]` declarations.
     pub fn set_site(&mut self, table: toml::Table, whose: &str) -> Result<()> {
         let (fields, defaults) = parse_fields(table, whose, &self.reserved)?;
         self.site = fields;
@@ -182,11 +189,10 @@ impl Schemas {
         Ok(())
     }
 
-    /// `[collections.<name>.schema]`: one collection across several sources.
+    /// Adds a collection's `[collections.<name>.schema]` declarations. A type
+    /// disagreement with another collection is an error.
     pub fn add_collection(&mut self, name: &str, table: toml::Table, whose: &str) -> Result<()> {
         let (fields, defaults) = parse_fields(table, whose, &self.reserved)?;
-        // Sibling collections have no nearness, so a disagreement would
-        // resolve alphabetically.
         for (other_name, (other_whose, other_fields, _)) in &self.by_collection {
             if other_name == name {
                 continue;
@@ -212,8 +218,10 @@ impl Schemas {
         Ok(())
     }
 
-    /// Governing schema: `.schema.toml` chain + collection + site. Nearest
-    /// wins (positional > collection > site). Empty map is still governing.
+    /// Returns the fields that apply to rows in `dir` of `collection`. The
+    /// nearest directory wins, then each ancestor up to the root, then the
+    /// collection, then the site. An empty result still applies: `validate`
+    /// rejects every front matter field under it.
     pub fn resolve(&self, collection: &str, dir: &Path) -> BTreeMap<&str, FieldType> {
         let mut out: BTreeMap<&str, FieldType> = BTreeMap::new();
         let mut cur = Some(dir);
@@ -240,10 +248,9 @@ impl Schemas {
         out
     }
 
-    /// Declared defaults, resolved by the same nearest-wins walk as
-    /// [`resolve`]: the nearest rung that declares a name owns its default,
-    /// and a nearer redeclaration carrying no `default` shadows a farther one
-    /// that did. `apply_schema_defaults` spends the result.
+    /// Returns `default =` values in the same order as `resolve`. The nearest
+    /// declaration of a field owns its default, so a nearer redeclaration
+    /// with no `default` hides a farther one.
     pub fn schema_defaults(&self, collection: &str, dir: &Path) -> BTreeMap<&str, &toml::Value> {
         let mut claimed: BTreeSet<&str> = BTreeSet::new();
         let mut out: BTreeMap<&str, &toml::Value> = BTreeMap::new();
@@ -264,7 +271,10 @@ impl Schemas {
         out
     }
 
-    /// Site-wide declared vocabulary for view `where`/`order_by`.
+    /// Returns one type per declared name across every source, for the
+    /// filter vocabulary. When a directory and its descendant disagree, the
+    /// ancestor wins: `BTreeMap<PathBuf>` orders a directory before its
+    /// descendants.
     pub fn declared(&self) -> BTreeMap<&str, FieldType> {
         let mut out = BTreeMap::new();
         for fields in self
@@ -281,7 +291,8 @@ impl Schemas {
         out
     }
 
-    /// Declared fields as a filter schema for routes, with no row built-ins.
+    /// Returns the declared fields as a filter schema, without the built-in
+    /// row fields.
     pub fn declared_schema(&self) -> Schema {
         let mut s = Schema::new();
         for (name, ty) in self.declared() {
@@ -290,22 +301,17 @@ impl Schemas {
         s
     }
 
-    /// Built-ins plus every declared field: one env for `where`, `order_by`,
-    /// `group_by`, and relation `rank`.
+    /// Returns the built-in row fields plus every declared field: the env
+    /// for `where`, `order_by`, `group_by` and relation `rank`.
     pub fn row_filter_schema(&self) -> Schema {
         let mut s = grackle_model::row_schema();
         for (name, ty) in self.declared() {
-            // A declaration never shadows a built-in. Interned for `serve`
-            // reload.
             insert_declared(&mut s, name, ty);
         }
         s
     }
 }
 
-/// One rung's contribution to [`Schemas::schema_defaults`]: the first (nearest)
-/// rung to name a field claims it, so its `default`, or its silence, shadows
-/// any farther rung's default for the same name.
 fn claim_defaults<'a>(
     fields: &'a BTreeMap<String, FieldType>,
     defs: &'a BTreeMap<String, toml::Value>,
@@ -324,6 +330,8 @@ fn claim_defaults<'a>(
 fn insert_declared(s: &mut Schema, name: &str, ty: FieldType) {
     let key = grackle_model::intern(name.to_string());
     s.insert(key, ty.filter_type());
+    // `Row::field` in grackle_model splits `{name}.year` and friends on the
+    // dot and answers them for any date-typed field.
     if matches!(ty, FieldType::Date) {
         for part in ["year", "month", "day"] {
             s.insert(
@@ -334,7 +342,6 @@ fn insert_declared(s: &mut Schema, name: &str, ty: FieldType) {
     }
 }
 
-/// The error a `[schema.fields]` entry raises when it lacks a valid `type =`.
 fn needs_type_error(whose: &str, name: &str) -> anyhow::Error {
     anyhow::anyhow!(
         "{whose}: field {name:?} needs type = \"string\" | \"int\" | \
@@ -342,8 +349,6 @@ fn needs_type_error(whose: &str, name: &str) -> anyhow::Error {
     )
 }
 
-/// Parse a declaration table into typed names. Free fn so `Config` can
-/// type-check profile `force` before a [`Schemas`] exists.
 fn parse_fields(
     table: toml::Table,
     whose: &str,
@@ -366,7 +371,6 @@ fn parse_fields(
             };
             ty
         };
-        // Restating a cascade key is fine at the same type.
         if let Some(engine) = cascade_type(&name) {
             if ty != engine {
                 bail!(
@@ -383,9 +387,6 @@ fn parse_fields(
                  one. Rename the declaration."
             );
         }
-        // Records take no `default`: a map literal adds nothing over a
-        // front-matter block, and checking it would drag whole-array
-        // coercion in.
         let allowed = match &ty {
             FieldType::Records { .. } => ["type", "fields"].as_slice(),
             _ => ["type", "default"].as_slice(),
@@ -404,8 +405,8 @@ fn parse_fields(
             );
         }
         if let Some(def) = t.get("default") {
-            // Type-check now so a mismatch names this declaration. The raw
-            // value re-coerces through `write_typed` at fill time.
+            // Checked here so a mismatch names the declaration. The raw value
+            // is kept, and `write_typed` coerces it again at fill time.
             typed(&ty, &name, def, whose)?;
             defaults.insert(name.clone(), def.clone());
         }
@@ -455,14 +456,15 @@ fn parse_records_fields(table: &toml::Table, name: &str, whose: &str) -> Result<
     Ok(FieldType::Records { fields })
 }
 
-/// Site `[schema]` alone: what `Config` knows before the tree walk. Profile
-/// `force` may name this rung alone.
+/// Parses the site `[schema]` alone and drops its defaults, for callers with
+/// no `Schemas`: profile checks in config validation, and view route fields.
 pub(crate) fn site_fields(table: &toml::Table, whose: &str) -> Result<BTreeMap<String, FieldType>> {
     Ok(parse_fields(table.clone(), whose, &grackle_model::row_schema())?.0)
 }
 
-/// Fold marker and rule defaults into declared fields. Front matter has
-/// already won its keys, and an undeclared default is a load error.
+/// Writes marker and rule defaults into `fields`. A name front matter or a
+/// file pattern already wrote keeps its value. A default naming an
+/// undeclared field is an error.
 pub fn apply_defaults(
     schema: &BTreeMap<&str, FieldType>,
     defaults: &BTreeMap<&str, &toml::Value>,
@@ -479,18 +481,17 @@ pub fn apply_defaults(
             );
         };
         if fields.values.contains_key(*name) {
-            continue; // front matter is nearer
+            continue;
         }
         write_typed(ty.clone(), name, v, fields, &whose)?;
     }
     Ok(())
 }
 
-/// The floor of the value ladder: fill a declared default only where every
-/// nearer writer (front matter, filename captures, markers, rules) left the
-/// key unset. Runs below `force`, which still overwrites. Types were checked
-/// when the default parsed, so the `schema` lookup only supplies the coercion
-/// type.
+/// Writes schema `default =` values where no earlier writer (front matter,
+/// file pattern, marker, rule) set the key. `force` runs after this and
+/// overwrites. The defaults came from the same schemas as `schema`, so the
+/// lookup only fetches the type.
 pub fn apply_schema_defaults(
     schema: &BTreeMap<&str, FieldType>,
     defaults: &BTreeMap<&str, &toml::Value>,
@@ -500,7 +501,7 @@ pub fn apply_schema_defaults(
     let whose = format!("{}: a schema default", path.display());
     for (name, v) in defaults {
         if fields.values.contains_key(*name) {
-            continue; // a nearer writer already spoke
+            continue;
         }
         let Some(ty) = schema.get(name) else { continue };
         write_typed(ty.clone(), name, v, fields, &whose)?;
@@ -508,8 +509,8 @@ pub fn apply_schema_defaults(
     Ok(())
 }
 
-/// Profile `[profiles.NAME.force]` overwrites the whole ladder and runs last.
-/// The type comes from the row's own governing schema, because a nearer
+/// Writes the profile's forced fields over whatever the row already has.
+/// The type comes from the row's own resolved schema, since a nearer
 /// `.schema.toml` may retype a site-wide name.
 pub fn force(
     forced: &BTreeMap<String, toml::Value>,
@@ -538,8 +539,8 @@ pub(crate) fn knowns(schema: &BTreeMap<&str, FieldType>) -> String {
     known.join(", ")
 }
 
-/// Coerce one TOML value at its declared type into `fields` (shared by
-/// markers, rules, and profile `force`).
+/// Coerces one TOML value at `ty` into `fields`. An image value also lands
+/// in `fields.images`.
 pub(crate) fn write_typed(
     ty: FieldType,
     name: &str,
@@ -557,12 +558,12 @@ pub(crate) fn write_typed(
     Ok(())
 }
 
-/// Whitespace-separated list items (YAML front matter and TOML defaults).
 pub(crate) fn list_from_words(s: &str) -> Vec<String> {
     s.split_whitespace().map(String::from).collect()
 }
 
-/// One TOML value at its declared type (also used by profile `force` checks).
+/// Coerces one TOML value to its declared type. A list accepts an array of
+/// strings or one whitespace-separated string.
 pub(crate) fn typed(ty: &FieldType, name: &str, v: &toml::Value, whose: &str) -> Result<Value> {
     Ok(match (ty, v) {
         (FieldType::Str | FieldType::Image, toml::Value::String(s)) => Value::Str(s.clone()),
@@ -651,8 +652,8 @@ fn record_item_yaml(
                 Value::Int(n.as_i64().unwrap())
             }
             (FieldType::Bool, Y::Bool(b)) => Value::Bool(*b),
-            // YAML reads a bare number as an int, so stringify to make
-            // `amount: 2` work.
+            // YAML parses a bare number as a number, so `amount: 2` under a
+            // string field is stringified.
             (FieldType::Str, Y::Number(n)) => Value::Str(n.to_string()),
             (fty, other) => bail!(
                 "{}: {name:?}[{i}].{key} is declared {}, got {other:?}",
@@ -672,6 +673,8 @@ fn date_str(raw: &str, name: &str, whose: &str) -> Result<String> {
     Ok(d.format("%Y-%m-%d").to_string())
 }
 
+/// Types YAML front matter against `schema`. A field the schema does not
+/// declare is an error. A list or records key with no value is empty.
 pub fn validate(
     schema: &BTreeMap<&str, FieldType>,
     extra: &BTreeMap<String, serde_yaml_ng::Value>,
@@ -713,7 +716,7 @@ pub fn validate(
                     .collect::<Result<Vec<_>>>()?,
             ),
             (FieldType::List, Y::String(s)) => Value::str_list(list_from_words(s)),
-            // `tags:` with no value.
+            // A bare `tags:` with no value.
             (FieldType::List, Y::Null) => Value::str_list(Vec::<String>::new()),
             (FieldType::Records { fields: shape }, Y::Sequence(seq)) => Value::List(
                 seq.iter()
@@ -733,8 +736,9 @@ pub fn validate(
     Ok(out)
 }
 
-/// Seed `CASCADE` keys from named `FrontMatter` fields before defaults, so
-/// front matter stays nearest. Undeclared names are a load error.
+/// Copies theme, shell and slot from their typed `FrontMatter` fields into
+/// `fields`. `validate` never sees them, so the declared-or-error rule is
+/// applied here. Runs before defaults so front matter stays nearest.
 pub(crate) fn cascade_front(
     schema: &BTreeMap<&str, FieldType>,
     front: &crate::store::FrontMatter,
@@ -831,7 +835,6 @@ mod tests {
         assert_eq!(other["archived"], FieldType::Bool, "site-wide reaches all");
     }
 
-    /// A marker/rule may set any declared field.
     #[test]
     fn markers_and_rules_fill_declared_fields() {
         let mut s = schemas();
@@ -861,7 +864,6 @@ mod tests {
         );
     }
 
-    /// Undeclared marker key is a load error.
     #[test]
     fn a_default_naming_nothing_is_a_load_error() {
         let s = schemas();
@@ -880,7 +882,6 @@ mod tests {
         assert!(e.contains("author"), "it names the knowns: {e}");
     }
 
-    /// Cascade keys are declared fields, and a wrong type is an error.
     #[test]
     fn a_cascade_key_is_typed_like_any_other() {
         let mut s = schemas();
@@ -931,7 +932,6 @@ mod tests {
         assert!(e.contains("declared bool"), "{e}");
     }
 
-    /// `default =`: a declared default fills only where nothing nearer did.
     #[test]
     fn a_schema_default_is_the_floor_of_the_ladder() {
         let mut s = schemas();
@@ -947,7 +947,6 @@ mod tests {
         let defaults = s.schema_defaults("notes", Path::new("books"));
         assert_eq!(defaults.len(), 2, "both defaults resolve: {defaults:?}");
 
-        // Front matter is nearer, so the floor leaves it alone.
         let mut fields = Fields::default();
         fields.values.insert("show_hero".into(), Value::Bool(false));
         apply_schema_defaults(&schema, &defaults, &mut fields, Path::new("x.md")).unwrap();
@@ -963,7 +962,6 @@ mod tests {
         );
     }
 
-    /// A `default` is type-checked where it is declared.
     #[test]
     fn a_mistyped_default_names_its_declaration() {
         let mut s = Schemas::new(grackle_model::row_schema());
@@ -979,8 +977,6 @@ mod tests {
         assert!(e.contains("declared bool"), "{e}");
     }
 
-    /// Whole-entry shadowing: a nearer redeclaration carrying no
-    /// `default` silences a farther one that did.
     #[test]
     fn a_nearer_redeclaration_shadows_a_farther_default() {
         let mut s = Schemas::new(grackle_model::row_schema());
@@ -1008,7 +1004,6 @@ mod tests {
         );
     }
 
-    /// `records` fields take no `default`. The key is rejected by name.
     #[test]
     fn a_records_field_declines_a_default() {
         let mut s = Schemas::new(grackle_model::row_schema());
@@ -1179,7 +1174,6 @@ mod tests {
         assert!(e.contains("unknown key \"qty\""), "{e}");
     }
 
-    /// Built-in names are closed: `Row::field` would answer first.
     #[test]
     fn declaring_a_built_in_field_is_a_load_error() {
         let mut s = Schemas::new(grackle_model::row_schema());
@@ -1194,7 +1188,6 @@ mod tests {
         assert!(e.contains("built-in row field"), "{e}");
         assert!(e.contains("books/.schema.toml"), "{e}");
 
-        // Reserved across both tables (one file can govern posts and pages).
         assert!(s
             .add(
                 Path::new("books"),
@@ -1207,7 +1200,6 @@ mod tests {
             .unwrap();
     }
 
-    /// Declaration table is closed (unknown keys are a load error).
     #[test]
     fn an_unknown_key_in_a_declaration_is_a_load_error() {
         let mut s = Schemas::new(grackle_model::row_schema());
@@ -1224,7 +1216,6 @@ mod tests {
         assert!(e.contains("takes: type, default"), "{e}");
     }
 
-    /// Unrelated same-rung type disagreement is an error.
     #[test]
     fn a_same_rung_type_disagreement_is_a_load_error() {
         let mut s = Schemas::new(grackle_model::row_schema());
@@ -1246,7 +1237,6 @@ mod tests {
         assert!(e.contains("recipes/.schema.toml says string"), "{e}");
         assert!(e.contains("\"series\""), "it names the field: {e}");
 
-        // Message order is stable regardless of walk order.
         let mut s = Schemas::new(grackle_model::row_schema());
         s.add(
             Path::new("books"),
@@ -1265,7 +1255,6 @@ mod tests {
         assert_eq!(e, flipped);
     }
 
-    /// Agreement and nested nearest-wins redeclaration stay legal.
     #[test]
     fn agreeing_and_nested_redeclarations_stay_legal() {
         let mut s = Schemas::new(grackle_model::row_schema());
@@ -1291,7 +1280,6 @@ mod tests {
         );
     }
 
-    /// Sibling collections: same-rung disagreement is an error.
     #[test]
     fn two_collections_may_not_disagree_about_a_field() {
         let mut s = Schemas::new(grackle_model::row_schema());

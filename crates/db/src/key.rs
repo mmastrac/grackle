@@ -1,41 +1,39 @@
-//! A stable identity for a row.
-//!
-//! A position is only meaningful inside one load: sort the table and every
-//! one is wrong. A key is cheap to clone (one `Arc` bump), cheap to compare,
-//! and the same value after a rebuild, so a set resolved against one load
-//! still names the same rows in the next.
+//! Identity for rows and routes. A position in a `Table` changes on sort or
+//! retain, so lookups go through keys.
 
 use std::fmt;
 use std::sync::Arc;
 
-/// A short, stable, caller-chosen string that identifies a row.
+/// The value a `Table` indexes a row by: a row's source path, or a route's url.
 ///
-/// The caller picks the vocabulary (a row's source path, a route's URL) and
-/// must guarantee it is unique within its table and stable across loads.
-/// `Arc<str>` rather than `String` because keys are cloned into every index
-/// that mentions the row, and rather than `Arc<String>` because that would be
-/// two pointer hops to reach the bytes.
-///
-/// Compared and hashed by value. Interning would make both O(1), but a key
-/// from a previous load would then only match while the intern table outlived
-/// it, and surviving a rebuild is the one property this type exists to have.
+/// Equality and hash are by value, so a key built in one load matches the
+/// same key built in the next. The embed cache matches rows across builds by
+/// this string. Clone shares the allocation, since every index that mentions
+/// a row holds a copy of its key.
+// `Row` derives `Default` and holds a `Key`. The default key is the empty
+// string.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Key(Arc<str>);
 
 impl Key {
+    /// Copies `s` into a new allocation.
     pub fn new(s: impl AsRef<str>) -> Key {
         Key(Arc::from(s.as_ref()))
     }
 
+    /// The key's text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
+    /// True when the text is empty.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
 
+// Prints the quoted string alone. The derive would print `Key("...")` in
+// every row dump.
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:?}", &*self.0)
@@ -60,13 +58,18 @@ impl From<String> for Key {
     }
 }
 
+/// Serializes as the bare string, so a row's `key` is a JSON string in
+/// template data.
 impl serde::Serialize for Key {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&self.0)
     }
 }
 
-/// A row that knows its own identity.
+/// A row type a `Table` can index.
+///
+/// Keys must be unique within one `Table`. A duplicate hides the earlier row
+/// from `get`.
 pub trait Keyed {
     fn key(&self) -> &Key;
 }
@@ -76,8 +79,6 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    /// The property the type exists for: a key built in one load equals one
-    /// built in the next, so an index survives a rebuild.
     #[test]
     fn equal_by_value_across_separate_constructions() {
         let first = Key::new("_posts/2026-07-17-espresso.md");
@@ -100,7 +101,6 @@ mod tests {
     #[test]
     fn distinct_paths_are_distinct_keys() {
         assert_ne!(Key::new("a/index.md"), Key::new("b/index.md"));
-        // A translation is its own file and its own row.
         assert_ne!(Key::new("index.md"), Key::new("index.fr.md"));
     }
 

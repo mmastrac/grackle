@@ -1,5 +1,3 @@
-//! One content file in the site database.
-
 use crate::{Key, RowAxis};
 use chrono::NaiveDate;
 use grackle_db::{filter, Keyed};
@@ -7,83 +5,98 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+/// One content file in the site database.
 #[derive(Debug, Default, Serialize)]
 pub struct Row {
-    /// Stable identity: the source path.
+    /// `rel` as a string. `SiteDb::insert_rows` sets it.
     pub key: Key,
-    /// Collection whose source claimed this file.
     pub collection: String,
-    /// `match` glob of the rule that claimed this file.
+    /// The `match` glob of the rule that claimed the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
-    /// Absolute path on disk.
+    /// Path on disk.
     pub path: PathBuf,
-    /// Path relative to the site root.
+    /// Path relative to the site root. The filter field `path` reads this.
     pub rel: PathBuf,
+    /// File mtime xor the rotated length. Equal means unchanged. Nothing
+    /// orders two versions.
     #[serde(serialize_with = "hex")]
     pub version: u64,
+    /// The `{slug}` capture of the file pattern, else `stem`.
     pub slug: String,
-    /// Filename without extension.
+    /// File stem of the logical path.
     pub stem: String,
-    /// Absent on a titleless page. Posts always have one.
+    /// Front matter `title`. A rendered row with none gets a title implied
+    /// from `slug`.
     pub title: Option<String>,
-    /// Theme that renders this row.
     pub theme: Option<String>,
-    /// Serialization shell (`html`, `raw`, ...).
     pub shell: Option<String>,
-    /// Declared schema fields (lists, flags, strings, ...).
+    /// Schema-checked front matter, plus axis fields stamped from the file
+    /// pattern and the pairing axis, plus `queryable = false` when the
+    /// schema predicate fails.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, filter::Value>,
-    /// Provider overlay, keyed by qualified name (`git.commit`). Filled at load
-    /// when `metadata` enables a provider, read by `field` under its namespace.
+    /// `git.*` values. Present only when the site config sets
+    /// `metadata = ["git"]`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub metadata: BTreeMap<String, filter::Value>,
-    /// Image-typed fields: name -> resolved source (site row or absolute URL).
+    /// Image-typed fields by name. A value is the root-relative path of a
+    /// loaded row, or a URL with a scheme or a `//` prefix.
     #[serde(skip)]
     pub images: BTreeMap<String, String>,
-    /// Author-declared sort position when a view asks for it.
+    /// Front matter `order`, else the `{order}` capture. An `index` row
+    /// with neither takes its directory's capture.
     pub order: Option<i64>,
-    /// Shared identity for file-axis twins: root-relative, axis token removed,
-    /// extension kept. A view's declared `content` path is matched against this,
-    /// so the extension has to survive.
+    /// Root-relative path with the file-axis stem removed and the
+    /// extension kept, so `post.en.md` and `post.fr.md` share `post.md`.
+    /// A view's `content` path is matched against it.
     #[serde(skip)]
     pub logical: String,
-    /// Canonical published URL, empty when unrouted.
+    /// Canonical URL. Empty when `strong_url` is set.
     pub url: String,
-    /// Hash address (`/static/{hash}.{ext}`) when the embed policy published one.
+    /// `/static/{digest}.{ext}` for a row the embed policy addresses and
+    /// that declares no permalink.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strong_url: Option<String>,
-    /// Body size in bytes (body itself is not kept).
+    /// Byte length after the front matter block. Zero when identity comes
+    /// from a sidecar.
     pub body_bytes: usize,
-    /// Parsed through the document pipeline (vs copied as bytes).
+    /// True when the file has a front-matter block or a document shell.
     pub rendered: bool,
-    /// File carried front matter (block or sidecar).
+    /// True when the file has a front-matter block or a sidecar.
     pub front_mattered: bool,
-    /// Identity came from a sidecar `.toml` beside the file.
+    /// Identity came from a `.toml` sidecar beside the file.
     pub sidecar: bool,
-    /// Publishes only when something references it.
+    /// The rule deferred the route. A route appears when another output
+    /// references the row.
     pub on_demand: bool,
-    /// Canonical output route, if any.
+    /// The route whose axis members are all canonical. The route join
+    /// sets it. An on-demand or embed-addressed row gets one when a
+    /// reference materializes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<Key>,
-    /// Non-canonical outputs (`rel="alternate"`), by URL.
+    /// The other axis routes in sorted order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub alternates: Vec<Key>,
-    /// Listing / archive / feed routes that include this row.
+    /// Routes listing this row as a member, sorted and deduped.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub viewed_by: Vec<Key>,
+    /// File length on disk.
     pub size: u64,
-    /// Pixel width when this is an image.
+    /// Pixel width. `None` off images.
     pub width: Option<u32>,
-    /// Pixel height when this is an image.
+    /// Pixel height. `None` off images.
     pub height: Option<u32>,
-    /// A landing view owns this row, so it gets no standalone route.
+    /// A view's `content` names this row. The landing route at that URL
+    /// owns it and the row gets no output of its own.
     #[serde(skip)]
     pub claimed: bool,
-    /// Axes the route rule spends.
+    /// Axes the route templates consume. An axis the file pattern fixes is
+    /// left out. Read only when `rendered`.
     #[serde(skip)]
     pub axis: Vec<RowAxis>,
-    /// Route templates with path tokens filled and axis tokens left.
+    /// The permalink alone, or the rule's templates with every token but
+    /// the axis tokens filled. Empty when `strong_url` is set.
     #[serde(skip)]
     pub route_templates: Vec<String>,
 }
@@ -95,17 +108,18 @@ impl Keyed for Row {
 }
 
 impl Row {
-    /// Parsed value of a declared `date`-typed field (`YYYY-MM-DD`).
+    /// Parses the string field `name` with `parse_date_str`. Returns
+    /// `None` when the field is absent or holds no date string.
     pub fn as_date(&self, name: &str) -> Option<NaiveDate> {
         parse_date_str(self.string(name)?)
     }
 
-    /// Declared bool field. False when absent.
+    /// Returns true only when the field `name` is `Bool(true)`.
     pub fn flag(&self, name: &str) -> bool {
         matches!(self.fields.get(name), Some(filter::Value::Bool(true)))
     }
 
-    /// Declared string field, if present.
+    /// Returns the field `name` when it is a string.
     pub fn string(&self, name: &str) -> Option<&str> {
         match self.fields.get(name) {
             Some(filter::Value::Str(s)) => Some(s.as_str()),
@@ -113,17 +127,22 @@ impl Row {
         }
     }
 
-    /// Declared list field values, or empty.
+    /// Returns the string items of the list field `name`. This reads
+    /// through `filter::Row::field`, so built-in names such as
+    /// `alternates` answer too. `string` and `flag` read `fields` alone.
     pub fn list(&self, name: &str) -> Vec<String> {
         filter::Row::field(self, name).as_str_list()
     }
 }
 
+// `grackle explain` prints `version` as 16 hex digits, and the export
+// matches it.
 fn hex<S: serde::Serializer>(v: &u64, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(&format!("{v:016x}"))
 }
 
-/// `YYYY-MM-DD`, or bare `YYYY-MM` as the first of that month.
+/// Parses `YYYY-MM-DD`, or `YYYY-MM` as the first of that month.
+/// Surrounding whitespace is ignored.
 pub fn parse_date_str(raw: &str) -> Option<NaiveDate> {
     let s = raw.trim();
     NaiveDate::parse_from_str(s, "%Y-%m-%d")
@@ -132,6 +151,8 @@ pub fn parse_date_str(raw: &str) -> Option<NaiveDate> {
 }
 
 impl filter::Row for Row {
+    // The built-in names are reserved at schema load, so no declared field
+    // reaches the `metadata` and `fields` fallback under one of them.
     fn field(&self, name: &str) -> filter::Value {
         use chrono::Datelike;
         use filter::Value as V;
@@ -170,11 +191,10 @@ impl filter::Row for Row {
                 V::Str(s.to_string_lossy().to_lowercase())
             }),
             other => match other.split_once('.') {
-                // Metadata namespaces: `.file.*` is filesystem, `.image.*` the
-                // decoded header (`Null` off images).
                 Some(("file", "size")) => V::Int(self.size as i64),
                 Some(("image", "width")) => self.width.map_or(V::Null, |w| V::Int(w as i64)),
                 Some(("image", "height")) => self.height.map_or(V::Null, |h| V::Int(h as i64)),
+                // Any field `as_date` can read, declared date-typed or not.
                 Some((field, "year")) => self
                     .as_date(field)
                     .map_or(V::Null, |d| V::Int(d.year() as i64)),
@@ -184,8 +204,6 @@ impl filter::Row for Row {
                 Some((field, "day")) => self
                     .as_date(field)
                     .map_or(V::Null, |d| V::Int(d.day() as i64)),
-                // Provider namespaces like `git.commit` live in the overlay,
-                // and declared fields fall through to it.
                 _ => self
                     .metadata
                     .get(other)

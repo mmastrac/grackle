@@ -1,7 +1,6 @@
-//! Site data model: rows, routes, indexes, and the fields filters may name.
-//!
-//! Domain types live here. Filter machinery is `grackle-db` and loading is
-//! `grackle-source`. Structs get one file each, enums stay in this module.
+//! Types shared by every grackle crate: rows, routes, the dependency graph,
+//! relations, and the filter schemas built over them. Enums are in this file.
+//! Each struct has its own module.
 
 use grackle_db::filter;
 
@@ -42,27 +41,29 @@ pub use view_rows::ViewRows;
 use chrono::NaiveDate;
 use std::collections::BTreeMap;
 
-/// How a citation points at a resource.
+/// The attribute a citation came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cite {
-    /// Bookmarkable address (`[text](...)`, `<a href>`).
+    /// An `href`: a markdown link or an `<a>`. The `[links]` policy applies
+    /// to links only.
     Link,
-    /// Inlined bytes (`![...](...)`, `<img>`, `<iframe>`).
+    /// A `src`: a markdown image, or an `<img>`, `<iframe>`, `<video>`,
+    /// `<audio>` or `<source>`. An embed resolves to a content address.
     Embed,
 }
 
-/// HTML head element kind for a declared meta binding.
+/// The head element a `[html.head.*]` table entry writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tag {
-    /// `<meta name=... content=...>`
+    /// `[html.head.meta]`: `<meta name= content=>`.
     Meta,
-    /// `<meta property=... content=...>`
+    /// `[html.head.property]`: `<meta property= content=>`.
     Property,
-    /// `<link rel=... href=...>`
+    /// `[html.head.link]`: `<link rel= href=>`.
     Link,
 }
 
-/// A graph node: an input row or an output route.
+/// A dependency graph node. `Input` holds a row key and `Output` a route key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Node {
     Input(Key),
@@ -70,13 +71,14 @@ pub enum Node {
 }
 
 impl Node {
+    /// The row or route key.
     pub fn key(&self) -> &Key {
         match self {
             Node::Input(k) | Node::Output(k) => k,
         }
     }
 
-    /// Key with its side, for diagnostics.
+    /// The key with its side, for cycle errors and `grackle graph` output.
     pub fn label(&self) -> String {
         match self {
             Node::Input(k) => format!("input {k}"),
@@ -85,39 +87,49 @@ impl Node {
     }
 }
 
-/// What a dependent needs from a dependency.
+/// What an edge's dependent needs from its source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Demand {
-    /// Needs the dependency's bytes (orders work, can form cycles).
+    /// The source's bytes. Content edges order the build, carry `fanout`,
+    /// and are the only edges `check_acyclic` reads.
     Content,
-    /// Needs planning facts only (url, shell, fields). Does not order work.
+    /// Facts known at planning: the address and fields. `pull` collects the
+    /// source without expanding it. A fold that lists its own route is a
+    /// facts loop, which is legal.
     Facts,
 }
 
-/// Where a relation draws candidates from.
+/// Where a relation draws its candidates from. Resolved from the relation's
+/// `from` name.
 #[derive(Debug, Clone)]
 pub enum Pool {
-    /// A named set or route (`published`).
+    /// The members of the named view, in view order.
     Set(String),
-    /// A collection's rows.
+    /// Every row in the named collection. The default when `from` is absent.
     Collection(String),
-    /// A built-in name (`linked_from`, `ancestors`, ...), computed per row.
+    /// One of `DERIVED_RELATIONS`, computed for each row.
     Derived(String),
 }
 
-/// Heading for a relation group, resolved at render for the row's pairing member.
+/// The heading over a relation's list, resolved per pairing axis member.
 #[derive(Debug, Clone)]
 pub enum RelLabel {
-    /// Key into `[i18n.strings]`, falling back to the relation name.
+    /// A key into `[i18n.strings]`. An absent config label makes the
+    /// relation name the key.
     Key(String),
-    /// A single literal string.
+    /// A literal.
     Text(String),
-    /// Literal per pairing-axis member.
+    /// A literal per pairing axis member. Falls back to the canonical
+    /// member's literal, then to the relation name.
     PerMember(BTreeMap<String, String>),
 }
 
-/// Declared date-typed fields: names that also have a `{name}.year` companion
-/// in the filter schema (see [`crate::source::schema`] date expansion).
+/// The declared date fields, sorted by name.
+///
+/// A `type = "date"` declaration adds `Int` companions `{name}.year`,
+/// `.month` and `.day` to the schema, which keeps no other trace of the
+/// declaration. Callers take the first as the primary date field, which is
+/// the alphabetically first.
 pub fn date_fields(declared: &filter::Schema) -> Vec<&'static str> {
     let years: std::collections::HashSet<&str> = declared
         .keys()
@@ -133,12 +145,14 @@ pub fn date_fields(declared: &filter::Schema) -> Vec<&'static str> {
     out
 }
 
-/// Machine-readable date (`2022-03-16`).
+/// Formats a date as `YYYY-MM-DD`, the key form of `SiteDb.by_date_keys`.
 pub fn iso_date(d: NaiveDate) -> String {
     d.format("%Y-%m-%d").to_string()
 }
 
-/// Previous and next keys around `of` in an ordered sequence.
+/// The keys before and after `of` in `seq`. A missing `of` gives
+/// `(None, None)`. Collection adjacency runs newest first, so the tuple reads
+/// as (newer, older) there.
 pub fn neighbors_in(seq: &[Key], of: &Key) -> (Option<Key>, Option<Key>) {
     let Some(pos) = seq.iter().position(|k| k == of) else {
         return (None, None);
@@ -149,15 +163,18 @@ pub fn neighbors_in(seq: &[Key], of: &Key) -> (Option<Key>, Option<Key>) {
     )
 }
 
-/// True unless the `queryable` column holds false. Rows and routes alike.
+/// Whether a row or route takes part in view pools, relation candidates and
+/// backlinks. Only an explicit `queryable = false` field excludes it. The
+/// value comes from front matter or from the `[schema.fields] queryable`
+/// predicate, stamped at load.
 pub fn queryable(fields: &std::collections::BTreeMap<String, filter::Value>) -> bool {
     fields.get("queryable") != Some(&filter::Value::Bool(false))
 }
 
-/// Filter fields available on a route.
+/// The filter schema for routes: the built-in route fields plus `declared`.
 ///
-/// Omits `noindex` and `inputs`: those cannot be filled correctly when fold
-/// filters run.
+/// `shell` and `media_type` are read from `Route.fields`. `inputs` has no
+/// field because pool folds select their members before inputs are joined.
 pub fn route_schema(declared: &filter::Schema) -> filter::Schema {
     use filter::Type::*;
     let mut s = filter::Schema::new();
@@ -167,10 +184,10 @@ pub fn route_schema(declared: &filter::Schema) -> filter::Schema {
     s.insert("url", Str);
     s.insert("ext", Str);
     s.insert("dir", Bool);
-    // The engine stamps `shell` at mint, so every route has one.
     s.insert("shell", Str);
-    // Derived from the URL through [media_types]. Directories are HTML.
     s.insert("media_type", Str);
+    // Insert order decides the type of a shared name. A declared field
+    // overrides the names above. The names below override a declared field.
     for (k, t) in declared {
         s.insert(k, *t);
     }
@@ -181,7 +198,8 @@ pub fn route_schema(declared: &filter::Schema) -> filter::Schema {
     s
 }
 
-/// Built-in relation names available without a config declaration.
+/// Relation names the engine computes per row from links and URL nesting.
+/// A relation's `from` may name one.
 pub const DERIVED_RELATIONS: &[&str] = &[
     "links_to",
     "linked_from",
@@ -192,14 +210,10 @@ pub const DERIVED_RELATIONS: &[&str] = &[
     "descendants",
 ];
 
-/// Adjacency and tree edges over an ordered view, resolved against the view
-/// the relation's `from` names, so a relation that reads one must set
-/// `from = "<set>"`.
-///
-/// In a flat view every member is a root and `next`/`prev` are list
-/// adjacency. A nested view walks depth-first in view order. Each name is a
-/// 0..1 list, so `candidate in next` is the idiom. These names are reserved
-/// for derived relations, so a site relation cannot declare one.
+/// Adjacency in the `from` view's order, each a list of zero or one URL.
+/// `next` and `prev` follow the depth-first sequence and the sibling and
+/// child names follow the tree. The engine rejects a site relation with one
+/// of these names, and a derived pool has no order to walk.
 pub const WALK_RELATIONS: &[&str] = &[
     "next",
     "prev",
@@ -209,13 +223,11 @@ pub const WALK_RELATIONS: &[&str] = &[
     "last_child",
 ];
 
-/// Schema for a tree view's protocol expressions (`first_child` /
-/// `next_sibling`): the member row's own fields, `self` as its URL, and
-/// the walk-scoped lists.
-///
-/// `siblings` includes self here, because position arithmetic
-/// (`siblings[index_of(siblings, self) + 1]`) needs the row's own place in
-/// the chain. The relation environment excludes self.
+/// The schema for a tree view's `first_child` and `next_sibling`
+/// expressions: `base` plus `self` (the row's URL) and the URL lists
+/// `children`, `siblings` and `parent`. `siblings` includes the row itself,
+/// so an expression can index from its own position. `parent` holds zero or
+/// one URL.
 pub fn walk_env_schema(base: &filter::Schema) -> filter::Schema {
     let mut s = filter::Schema::new();
     for (name, ty) in base {
@@ -228,8 +240,11 @@ pub fn walk_env_schema(base: &filter::Schema) -> filter::Schema {
     s
 }
 
-/// Schema for a relation `where` / `rank`: base fields under `self.` /
-/// `candidate.`, plus bare URLs and relation names as lists.
+/// The schema for a relation's `where` and `rank`: each `base` field under
+/// `self.` and `candidate.`, `self` and `candidate` as URLs, and every
+/// derived, walk and declared relation name as a URL list. A declared name
+/// reads the finished list of a relation compiled earlier in dependency
+/// order.
 pub fn two_row_schema(base: &filter::Schema, relation_names: &[String]) -> filter::Schema {
     let mut s = filter::Schema::new();
     for (name, ty) in base {
@@ -250,7 +265,10 @@ pub fn two_row_schema(base: &filter::Schema, relation_names: &[String]) -> filte
     s
 }
 
-/// Intern a computed schema key (`self.date`, ...) so reloads stay bounded.
+/// Returns a `&'static str` equal to `s`. Schema keys are `&'static str`,
+/// and generated names such as `self.title` have no static home. Each
+/// distinct string leaks once for the life of the process, so a repeated
+/// reload interns nothing new.
 pub fn intern(s: String) -> &'static str {
     use std::collections::HashSet;
     use std::sync::{Mutex, OnceLock};
@@ -265,7 +283,12 @@ pub fn intern(s: String) -> &'static str {
     leaked
 }
 
-/// Filter fields available on a row.
+/// The filter schema for the built-in row fields. A schema declaration with
+/// one of these names is a load error.
+///
+/// `path` is the row's path relative to the site root and `dir` its parent
+/// directory as a string. `output` is whether the row has an output route and
+/// `output.url` that route's URL.
 pub fn row_schema() -> filter::Schema {
     use filter::Type::*;
     let mut s = filter::Schema::new();
@@ -285,9 +308,8 @@ pub fn row_schema() -> filter::Schema {
     s.insert("collection", Str);
     s.insert("name", Str);
     s.insert("ext", Str);
-    // Metadata namespaces: `.file.*` (filesystem), `.image.*` (decoded image
-    // header, `Null` off images), `.git.*` (last commit, `Null` unless
-    // `metadata = ["git"]`).
+    // `image.*` is `Null` off images. `git.*` holds values when the
+    // collection sets `metadata = ["git"]`.
     s.insert("file.size", Int);
     s.insert("image.width", Int);
     s.insert("image.height", Int);
@@ -336,6 +358,8 @@ mod route_stem_tests {
             source: Some(PathBuf::from("recipes/carbonara.md")),
             ..Route::new("/recipes/carbonara/".into())
         };
+        // A route with no source has a `Null` stem, and `Null` compares
+        // unequal to every value.
         let view_route = Route::new("/blog/".into());
         assert!(!f.eval(&index_page));
         assert!(f.eval(&content_page));

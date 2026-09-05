@@ -1,21 +1,18 @@
-//! A fold with no `from` reads every output.
+//! Views whose `shell` is a fold, and the rule that a fold with no `from`
+//! reads every output.
 //!
-//! These build a site rather than calling the loader, because the mechanisms
-//! between a missing config line and a `<loc>` are five files apart
-//! (`Config::check` admits it, `build_views` skips it, `build_pool_folds`
-//! mints its route, `force_route_fields` fills the pool, `resolve_pool_folds`
-//! filters it).
+//! These build a whole site because the pieces sit in different functions:
+//! `Config::validate` admits the missing `from`, `build_views` skips the view,
+//! `build_pool_folds` adds its route, and `resolve_pool_folds` fills its
+//! members from the final route list.
 
 use std::path::PathBuf;
 
 mod support;
 use support::render;
 
-/// One corpus with a document, a byte copy, and the base's own feed.
-///
-/// `all` is a fold shell with no `from` and no `where`, so its `<loc>` list is
-/// every route the site publishes. `documents` is the same shape with a
-/// predicate.
+/// The `notes.txt` rule gives the site an output with shell `raw`. The base
+/// config routes only `.html` and `.md` files.
 fn site(who: &str) -> PathBuf {
     let files = [
         (
@@ -50,19 +47,8 @@ fn locs(out: &grackle_core::build::SiteOutput, route: &str) -> Vec<String> {
     support::sitemap_locs(&text(out, route))
 }
 
-/// A fold shell with no `from` lists every output, its own artifact and its
-/// neighbour's included.
-///
-/// `/all.xml` names the `.txt` byte copy, the feed, and both fold artifacts,
-/// none of which a row query can reach. `/documents.xml` is the same pool
-/// narrowed by a predicate.
-///
-/// Mutations, each restored:
-///
-/// - make `View::reads_all_outputs` return `false`: `build_pool_folds` mints
-///   nothing and `/all.xml` does not exist;
-/// - make it return `true` unconditionally: the base's `[views.blog_index]`
-///   becomes a listing with no pool and the load fails on it.
+/// `/blog/` matches `shell == "html"` because a view route that declares no
+/// shell takes the view default, `html`.
 #[test]
 fn a_fold_with_no_from_reads_every_output() {
     let out = render(&site("all"));
@@ -90,11 +76,9 @@ fn a_fold_with_no_from_reads_every_output() {
     }
 }
 
-/// A `from` naming a set selects that set's rows, so `[views.feed]
-/// from = "published"` reads the query's members.
-///
-/// The route pool's sourceless artifacts (the sitemap, the feed itself) can
-/// never appear in the feed, because a row query cannot reach them.
+/// `/atom.xml` is the base config's `[views.feed]`, which declares
+/// `from = "posts"`. A `from` selects rows. The sitemaps and the feed itself
+/// are view routes with no row behind them, so they stay out of the feed.
 #[test]
 fn a_fold_over_a_set_still_reads_that_set() {
     let out = render(&site("feed"));
@@ -106,13 +90,9 @@ fn a_fold_over_a_set_still_reads_that_set() {
     }
 }
 
-/// A script shell with no `from` once loaded clean and published `"rows":[]`
-/// at the URL its author asked a query for. The engine's folds read the route
-/// pool themselves (`resolve_pool_folds` fills `route_members`), while
-/// `build.rs`'s script pass reads `r.members`, which a pool fold never fills.
-///
-/// Mutation: delete the `registered` arm in `shell::check_absent_from` and
-/// this site loads, publishing `/probe.json` with an empty `rows`.
+/// A script shell with no `from` once loaded and published `"rows":[]`. The
+/// script pass reads `Route::members`, and a fold with no `from` fills
+/// `route_members` instead.
 #[test]
 fn a_script_shell_with_no_from_is_a_load_error() {
     let dir = site("script-orphan");
@@ -137,12 +117,8 @@ fn a_script_shell_with_no_from_is_a_load_error() {
     assert!(e.contains("atom, sitemap, search"), "{e}");
 }
 
-/// The control for the guard above: a script shell with a `from` still reads
-/// its rows, and the engine's own folds are still legal without one.
-///
-/// `examples/field-notes` is the live user (`[shells.llms]` with
-/// `[views.llms] from = "published"`). `cat` is the identity shell, so the
-/// payload the engine wrote is the artifact it published.
+/// `command = "cat"` publishes the JSON payload the engine piped to the
+/// script, so the assertions read that payload.
 #[test]
 fn a_script_shell_with_a_from_still_eats_its_rows() {
     let dir = site("script-fed");
@@ -165,15 +141,8 @@ fn a_script_shell_with_a_from_still_eats_its_rows() {
     assert!(locs(&out, "/all.xml").contains(&"/probe.json".to_string()));
 }
 
-/// Absent `from` is legal only under a fold. Any other view is a listing, and
-/// a listing has to say what it lists.
-///
-/// Without the check the entry succeeds as a fold, because `reads_all_outputs`
-/// is one field: `build_views` skips it, `build_pool_folds` mints its route,
-/// and the author gets an empty listing where they asked for a query.
-///
-/// Mutation: delete the `check_absent_from` call in `Config::check` and the
-/// site loads, publishing `/orphan/` with no members at all.
+/// Without the check, `reads_all_outputs` is true for `orphan` and the site
+/// publishes `/orphan/` as an empty listing.
 #[test]
 fn absent_from_without_a_fold_is_a_load_error() {
     let dir = site("orphan");
@@ -194,15 +163,8 @@ fn absent_from_without_a_fold_is_a_load_error() {
     assert!(e.contains("atom, sitemap, search"), "{e}");
 }
 
-/// `from = "*"` is a value rather than a key, so `deny_unknown_fields` never
-/// sees it. It is a name that names nothing, and it lands in `check_base` with
-/// every other typo.
-///
-/// The generic arm's sentence sends the reader looking for a collection called
-/// `*` when the fix is to delete a line, so the literal gets its own sentence.
-///
-/// Mutation: delete the `From::One("*")` arm in `Config::check_base` and the
-/// load still fails, by the generic sentence.
+/// `Config::load` accepts the line. The check is `Config::check_base`, which
+/// runs from `Config::query` during site load.
 #[test]
 fn the_star_spelling_is_gone() {
     let dir = site("star");

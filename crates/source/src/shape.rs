@@ -1,45 +1,58 @@
-//! Merge depth read off config types via [`Shape`].
+//! A `Shape` describes a config type's TOML tree. The base-over-site merge
+//! in `config::types` reads a `Law` per key from it.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// How one config key merges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Law {
+    /// The site value replaces the base value whole.
     Atom,
+    /// Tables merge key by key through this many levels. Below that, the
+    /// site value replaces the base value whole.
     Descend(usize),
-    /// `[[collections]]` pair by source, then merge under `Collection`'s shape.
+    /// Base and site entries pair by `source`, else by `name`, and merge
+    /// under `Collection`'s shape. Unpaired site entries are appended.
     Collections,
-    /// Site list first, then first writer wins per key.
+    /// The site array comes first, then the base array.
     Prepend,
 }
 
-/// Config value structure in TOML name space (serde renames applied).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Shape {
     Atom,
-    /// Table-spelled atom (`LocalizedStr`). Same law as [`Shape::Atom`]. The
-    /// variant exists for descent checks.
+    /// A value spelled as a TOML table but merged whole, such as
+    /// `LocalizedStr`. Hazard: in a struct beside a deeper field, the
+    /// struct's `Descend(n)` has levels left when it reaches this table
+    /// and merges into it. `config::tests` checks that no config type
+    /// does that.
     TableAtom,
     Struct(Vec<(&'static str, Shape)>),
     Map(Box<Shape>),
-    /// Explicit law attached to the field it applies to.
+    /// The law replaces the inner shape's law. The inner shape still
+    /// supplies the depth, so a parent struct's depth stays correct.
     Annotated(Law, Box<Shape>),
 }
 
 impl Shape {
-    /// Definition atom under a user-chosen name. Its fields stay undescribed.
+    /// A type under a user-chosen key, such as a view. The merge replaces
+    /// it whole under that key, so the field list stays empty. Under an
+    /// engine-named struct field it would get `Descend(1)` and merge key
+    /// by key. `config::tests` checks that no config type does that.
     pub(crate) fn definition() -> Shape {
         Shape::Struct(Vec::new())
     }
 
-    /// Level at which the first atom sits. 0 means this value is the atom.
+    /// The number of table levels the merge descends into this value.
+    /// A struct descends to its deepest field, so every engine-named key
+    /// under it merges to one depth.
     pub(crate) fn depth(&self) -> usize {
         match self {
             Shape::Atom | Shape::TableAtom => 0,
             Shape::Struct(fields) => 1 + fields.iter().map(|(_, s)| s.depth()).max().unwrap_or(0),
-            // A map value descends further only when it is itself a map. A
-            // struct or enum under a user name is a definition, so an atom.
+            // A user-named entry replaces whole, whatever its own shape.
+            // A map of maps has a user-chosen key at both levels
+            // (`records.<field>.<id>`), so it descends twice.
             Shape::Map(value) => match &**value {
                 Shape::Map(_) => 1 + value.depth(),
                 _ => 1,
@@ -79,7 +92,9 @@ pub(crate) trait Shaped {
     fn shape() -> Shape;
 }
 
-/// Field shape read off the field's own type. `name` is the TOML spelling.
+/// `name` is the TOML key, which can differ from the Rust field name.
+/// `_select` is never called. It makes the compiler check that `S` has a
+/// field of type `T`, so a renamed or retyped field fails the build here.
 pub(crate) fn field<S, T: Shaped>(
     name: &'static str,
     _select: fn(&S) -> &T,
@@ -103,6 +118,8 @@ macro_rules! atoms {
 
 atoms![String, bool, PathBuf, toml::Value];
 
+/// An array has no key to pair entries by, so it replaces whole. A field
+/// that wants `Collections` or `Prepend` says so through `annotated`.
 impl<T> Shaped for Vec<T> {
     fn shape() -> Shape {
         Shape::Atom
@@ -131,14 +148,10 @@ impl Shaped for toml::Table {
 mod tests {
     use super::*;
 
-    /// The four depths the config surface uses, stated as pure shapes so the
-    /// law is legible without a config in the way.
     #[test]
     fn depth_is_where_the_first_atom_sits() {
         let map = |v: Shape| Shape::Map(Box::new(v));
         assert_eq!(Shape::Atom.depth(), 0);
-        // A bag of scalars, and a registry of definitions: one law, read at
-        // one depth. `[site]` and `[sets]`.
         assert_eq!(
             Shape::Struct(vec![("title", Shape::Atom)]).depth(),
             1,
@@ -149,9 +162,9 @@ mod tests {
             1,
             "a definition under a user-chosen name is the atom"
         );
-        // A map of maps descends twice: `[records.<field>.<id>]`.
+        // `[records.<field>.<id>]`
         assert_eq!(map(map(Shape::definition())).depth(), 2);
-        // And a struct of a struct of a map three times: `[html.head.*]`.
+        // `[html.head.meta.<name>]`
         assert_eq!(
             Shape::Struct(vec![(
                 "head",
@@ -162,14 +175,9 @@ mod tests {
         );
     }
 
-    /// The law is the shape, read at the depth the shape has. The two
-    /// annotated keys are the exception.
     #[test]
     fn the_law_falls_out_of_the_shape_unless_it_is_annotated() {
         assert_eq!(Shape::Atom.law(), Law::Atom);
-        // A table-spelled atom is an atom: same depth, same law. The variant
-        // only records what a descent past it would cost, and no law asks
-        // that.
         assert_eq!(Shape::TableAtom.law(), Law::Atom);
         assert_eq!(Shape::TableAtom.depth(), 0);
         assert!(Shape::TableAtom.is_table_atom());
@@ -182,16 +190,11 @@ mod tests {
             Shape::Map(Box::new(Shape::definition())).law(),
             Law::Descend(1)
         );
-        // `[[collections]]` is a `Vec`, an atom by structure, like
-        // `[[parts]]` beside it. Only the annotation tells the two apart, and
-        // it leaves the structure it overrides in place.
         let collections = Shape::Annotated(Law::Collections, Box::new(Shape::Atom));
         assert_eq!(collections.law(), Law::Collections);
         assert_eq!(collections.depth(), 0, "the type is still an array");
     }
 
-    /// A struct takes the depth of its deepest field: `[i18n]`'s `default` is
-    /// a string sitting a level above `strings`' entries.
     #[test]
     fn a_struct_takes_the_deepest_of_its_fields() {
         let s = Shape::Struct(vec![

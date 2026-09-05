@@ -1,29 +1,11 @@
-//! `front_mattered`, and what agrees with it.
-//!
-//! This asserts a set membership, which URLs an all-outputs fold selected, so
-//! it lives here rather than among the fixtures: a fixture would express that
-//! as kilobytes of expected HTML in which the one interesting line is a
-//! `<loc>`.
-//!
-//! The loader is the subject. Two places write `front_mattered` (the posts
-//! loader from the raw file, the tree loader from the walk's peek) and a third
-//! reads it (the route pool), so a unit test on `Route::field` would pass
-//! against a loader that never set it.
-
 use std::path::PathBuf;
 
 mod support;
 use support::sitemap_urls as urls;
 
-/// One corpus, holding every shape the fact has an opinion about:
-///
-/// - a post with a front-matter block, the ordinary document;
-/// - a post without one, parsed all the same, because the posts scope hands it
-///   a date and a route;
-/// - a page with a block, a tree row the front-matter rule routed;
-/// - an `.html` with no block, and a `.txt`: bytes copied verbatim.
-///
-/// The probes are a fold shell with no `from`, so each reads every output.
+/// The base `pages` collection claims an html or md file only when it has a
+/// front-matter block, and no base rule matches `.txt`. The `entries` rule
+/// gives `legacy.html` and `notes.txt` a route so they reach a sitemap.
 fn site(who: &str) -> PathBuf {
     let files = [
         (
@@ -49,10 +31,9 @@ fn site(who: &str) -> PathBuf {
     support::site("io-facts", who, &files)
 }
 
-/// Mutation: change the posts loader's `front_mattered: raw.front_mattered` to
-/// `true` (the value `rendered` takes there) and `/blog/2020/01/02/bare/` joins
-/// the identity set. Change the tree loader's to `false` and `/about/` leaves
-/// it. Each restored.
+/// The loader sets the value from the file's opening bytes or a sidecar,
+/// before any rule or shell applies, so a post with an html shell and no block
+/// stays false.
 #[test]
 fn front_mattered_is_identity_not_parsing() {
     let dir = site("identity");

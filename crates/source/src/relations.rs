@@ -1,4 +1,5 @@
-//! Compile collection relations at load time. Evaluation deferred to build.
+//! Compiles each collection's `[collections.relations.*]` into `db.relations`
+//! at load. Core evaluates them per row at build.
 
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, HashMap};
@@ -11,6 +12,9 @@ use grackle_model::{
 use crate::config::{Config, LocalizedStr, RelationCfg};
 use crate::schema::Schemas;
 
+/// The caller must run `build_views` first, since a `from` may name a view.
+/// Each vector is in dependency order, so a `where` that names a sibling
+/// relation reads a finished list.
 pub(crate) fn build_relations(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Result<()> {
     let mut out: BTreeMap<String, Vec<Relation>> = BTreeMap::new();
     for (cname, c) in &cfg.collections {
@@ -26,9 +30,8 @@ pub(crate) fn build_relations(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) 
         let mut compiled: HashMap<String, Relation> = HashMap::new();
         for (name, rc) in specs {
             let who = format!("collection {cname}: relation {name}");
-            // Walk names are derived-only: a declared relation wearing one
-            // would shadow the engine's answer with a site's, and two keys
-            // could then describe two different trees.
+            // A `where` resolves a walk name before a relation name, so a
+            // relation named `next` could never be read.
             if WALK_RELATIONS.contains(&name.as_str()) {
                 bail!(
                     "{who}: {name} is a derived walk name (next/prev/…, computed \
@@ -64,10 +67,6 @@ fn compile_one(
         Some(src) => Some(Rank::parse(src, schema).with_context(|| format!("rank {src:?}"))?),
         None => None,
     };
-    // The walk family is adjacency in the pool's order, so the pool must
-    // have one: a set's declared order, or a collection's path order (the
-    // order the engine always has). A derived pool is another row's
-    // neighbour list, with nothing to walk.
     let mut fields = filter.referenced_fields();
     if let Some(rk) = &rank {
         fields.extend(rk.referenced_fields());
@@ -85,13 +84,14 @@ fn compile_one(
             walked.join("/"),
         );
     }
-    // A floor cuts a number, and an ordering key has none to cut.
     if rc.min_rank.is_some() && rank.as_ref().is_some_and(|r| !r.numeric()) {
         anyhow::bail!(
             "min_rank needs a numeric rank, but this rank is an ordering \
              (rank(...)) — drop min_rank, or rank by a score"
         );
     }
+    // Core matches the glob against the row's source path relative to the
+    // content root.
     let scope = match rc.scope.as_deref() {
         Some(g) => Some(
             globset::Glob::new(g)
@@ -112,8 +112,7 @@ fn compile_one(
     })
 }
 
-/// Absent `from` means the collection itself. A filtered pool comes from an
-/// explicit set name.
+// A view and a collection sharing a name resolve to the view.
 fn resolve_pool(cfg: &Config, db: &SiteDb, cname: &str, from: Option<&str>) -> Result<Pool> {
     let Some(name) = from else {
         return Ok(Pool::Collection(cname.to_string()));
@@ -137,7 +136,6 @@ fn resolve_pool(cfg: &Config, db: &SiteDb, cname: &str, from: Option<&str>) -> R
     );
 }
 
-/// Absent label = `@NAME` (the relation's own name as i18n key).
 fn resolve_label(label: Option<&LocalizedStr>, name: &str) -> RelLabel {
     match label {
         None => RelLabel::Key(name.to_string()),
@@ -145,7 +143,7 @@ fn resolve_label(label: Option<&LocalizedStr>, name: &str) -> RelLabel {
             Some(key) => RelLabel::Key(key.to_string()),
             None => match l {
                 LocalizedStr::One(s) => {
-                    // `@@literal` escapes to a literal leading `@`.
+                    // `@@` is the escape for a literal leading `@`.
                     RelLabel::Text(s.strip_prefix('@').unwrap_or(s).to_string())
                 }
                 LocalizedStr::PerMember(m) => RelLabel::PerMember(m.clone()),
@@ -174,6 +172,8 @@ fn order_by_dependency(
             .collect()
     };
 
+    // The seed only breaks ties between relations that do not depend on
+    // each other. Core sorts groups again for display.
     let mut initial: Vec<String> = Vec::new();
     for d in ["earlier", "later", "related", "linked_from"] {
         if compiled.contains_key(d) {
@@ -218,12 +218,6 @@ mod tests {
     use super::*;
     use grackle_model::{row_schema, SiteDb};
 
-    /// The base.toml posts-collection neighbour defaults, for tests that need
-    /// them without merging the full base config.
-    ///
-    /// Relation tables must come before `[views.*]`: TOML attaches
-    /// `[collections.relations.*]` to the last `[[collections]]` only while
-    /// that array entry is still open.
     const POSTS_DEFAULTS: &str = r#"
 [collections.relations.earlier]
 from = "published"
@@ -253,9 +247,6 @@ where = "!draft && !hidden"
 order_by = "-date"
 "#;
 
-    /// Compile relations for a single posts collection with `extra` config
-    /// appended (relation blocks, sets). Runs `build_views` first so a declared
-    /// `[views.published]` resolves as a pool.
     fn compile(extra: &str) -> Result<Vec<Relation>> {
         let toml = format!(
             "root=\".\"\nextends=\"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
@@ -265,7 +256,6 @@ order_by = "-date"
         );
         let cfg = Config::from_toml(&toml)?;
         let mut db = SiteDb::seed(vec![]);
-        // What `load` does: the config axes go in before anything resolves.
         let mut schemas = Schemas::new(row_schema());
         schemas.set_site(cfg.schema.decls.clone(), "[schema]")?;
         crate::views::build_views(&cfg, &mut db, &schemas)?;
@@ -281,8 +271,8 @@ order_by = "-date"
         rels.iter().map(|r| r.name.as_str()).collect()
     }
 
-    /// The full error chain (`{:#}`), so a root cause wrapped under a
-    /// `collection ... relation ...` context stays visible.
+    /// `{:#}` prints the whole anyhow chain, so a root cause under the
+    /// `collection ... relation ...` context still matches.
     fn err(extra: &str) -> String {
         format!("{:#}", compile(extra).unwrap_err())
     }
@@ -293,8 +283,6 @@ order_by = "-date"
         assert!(rels.is_empty(), "expected no relations, got {rels:?}");
     }
 
-    /// The base config declares the four: a site inheriting it gets them on
-    /// posts, and `linked_from` on the tree, with nothing compiled in Rust.
     #[test]
     fn inheriting_base_ships_posts_and_tree_relations() {
         let cfg = Config::from_toml("root=\".\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n")
@@ -326,14 +314,11 @@ order_by = "-date"
         for want in ["earlier", "later", "related", "linked_from"] {
             assert!(ns.contains(&want), "missing default {want}: {ns:?}");
         }
-        // `related` reads `earlier`/`later`, so it must evaluate after them.
         let pos = |n: &str| ns.iter().position(|x| *x == n).unwrap();
         assert!(pos("related") > pos("earlier"), "{ns:?}");
         assert!(pos("related") > pos("later"), "{ns:?}");
     }
 
-    /// The walk family reads an order. A derived pool (another row's
-    /// neighbour list) has none, and the error says what does.
     #[test]
     fn walk_names_over_a_derived_pool_are_a_load_error() {
         let e =
@@ -341,8 +326,6 @@ order_by = "-date"
         assert!(e.contains("adjacency in the pool's order"), "{e}");
     }
 
-    /// Walk names over the collection itself (absent `from`) compile: a
-    /// collection walks in path order.
     #[test]
     fn walk_names_over_the_collection_compile() {
         let rels =
@@ -353,8 +336,6 @@ order_by = "-date"
         ));
     }
 
-    /// Only the engine may answer a walk name: a declared relation wearing
-    /// one could describe a second, different tree.
     #[test]
     fn a_relation_may_not_take_a_walk_name() {
         let e = err("[collections.relations.next]\nfrom=\"posts\"\n");
@@ -386,7 +367,6 @@ order_by = "-date"
         assert!(e.contains("must be a number"), "{e}");
     }
 
-    /// `min_rank` cuts a numeric score. An ordering key has none to cut.
     #[test]
     fn min_rank_on_an_ordering_rank_is_a_load_error() {
         let e = err("[collections.relations.x]\nfrom=\"posts\"\n\
@@ -396,8 +376,6 @@ order_by = "-date"
 
     #[test]
     fn a_site_may_declare_related_differently_beside_the_other_defaults() {
-        // Same shape as a site that inherits base and overrides `related` by
-        // name: the other three stay, the one named is the site's.
         let extra = r#"
 [collections.relations.earlier]
 from = "published"
@@ -432,12 +410,6 @@ where = "!draft && !hidden"
         assert_eq!(relation(&rels, "related").limit, 2);
     }
 
-    /// The engine composes no predicate of its own. The
-    /// `!candidate.draft && !candidate.hidden` guarantee lives in the base
-    /// config's `published` set.
-    ///
-    /// Mutation check: restore the injection and this fails, along with
-    /// `a_relation_over_a_set_reads_only_what_it_declared`.
     #[test]
     fn the_engine_ands_nothing_onto_a_declared_predicate() {
         let refs = relation(&compile(POSTS_DEFAULTS).unwrap(), "earlier")
@@ -450,8 +422,6 @@ where = "!draft && !hidden"
         );
     }
 
-    /// The same, one level out: whatever pool a relation ranges over, its
-    /// `where` is the one the config wrote.
     #[test]
     fn a_relation_over_a_set_reads_only_what_it_declared() {
         let rels = compile(
@@ -463,8 +433,6 @@ where = "!draft && !hidden"
         assert_eq!(refs, vec!["candidate.date.year".to_string()]);
     }
 
-    /// Absent `from` means the collection itself. The base writes
-    /// `from = "published"` explicitly.
     #[test]
     fn absent_from_is_the_collection_itself() {
         let rels =
@@ -479,8 +447,6 @@ where = "!draft && !hidden"
         );
     }
 
-    /// With an explicit `from = "published"`, the pool is that set and does
-    /// its own filtering, so `earlier` still reads only the date.
     #[test]
     fn a_published_set_needs_no_fallback_filter() {
         let refs = relation(&compile(POSTS_DEFAULTS).unwrap(), "earlier")

@@ -19,8 +19,8 @@ pub(crate) fn join_outputs(db: &mut SiteDb) {
     }
     for row in db.rows.iter_mut() {
         let (canonical, mut alternates) = by_row.remove(&row.key).unwrap_or_default();
-        // Mint order follows the axis product. Sort so the field does not
-        // depend on when the pass ran.
+        // Alternates arrive in axis-product order. Sort so the field does
+        // not depend on when the pass ran.
         alternates.sort();
         row.output = canonical;
         row.alternates = alternates;

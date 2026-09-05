@@ -1,19 +1,17 @@
-//! `grackle config --effective`: merged config with merge-recorded provenance.
-//! The unit of provenance is the atom, at whatever depth a key's merge law
-//! stops.
+//! Prints the merged config as TOML with a `# <writer>` comment on each
+//! line, for `grackle config --effective`. The merge in types.rs records the
+//! writer per path as it goes. A note sits at the depth where the merge stops
+//! descending, so a table or list taken whole from one writer carries one
+//! note.
 
 use std::collections::BTreeMap;
 
-/// Writer that supplied a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Prov {
-    /// Selected profile overlay.
     Profile,
     Site,
-    /// Site wrote a key the base had written too.
     SiteOverBase,
     Base,
-    /// Serde / engine default.
     Default,
 }
 
@@ -49,11 +47,15 @@ const PROVENANCES: [Prov; 5] = [
 
 type Note = (Prov, bool);
 
-/// Merge provenance by path. Collections keyed by identity;
-/// `near`/`far` let one merge serve base then profile layers.
+/// Writer per path, as the merge records it. Segments are table keys,
+/// `index_seg` for list entries and `collection_seg` for `[[collections]]`
+/// entries. The merge in types.rs and `Emit` here must push the same
+/// segments, or `at` finds nothing.
 pub(crate) struct Trace {
     on: bool,
+    /// Writer of the side merged in.
     near: Prov,
+    /// Writer of the side merged onto, for the keys it alone wrote.
     far: Option<Prov>,
     notes: BTreeMap<Vec<String>, Prov>,
 }
@@ -77,7 +79,8 @@ impl Trace {
         }
     }
 
-    /// Start the next overlay layer, with nothing farther out than `prov`.
+    /// Starts a layer merged over the traced table. `far` clears because the
+    /// table already carries a note for every key the new layer leaves alone.
     pub(crate) fn layer(&mut self, prov: Prov) {
         self.near = prov;
         self.far = None;
@@ -87,6 +90,7 @@ impl Trace {
         self.near
     }
 
+    /// Writer for a value that replaced one on the farther side.
     pub(crate) fn near_over(&self) -> Prov {
         match self.near {
             Prov::Site => Prov::SiteOverBase,
@@ -127,21 +131,22 @@ pub(crate) fn index_seg(i: usize) -> String {
     format!("[{i}]")
 }
 
-/// Collection path segment, keyed by identity.
+/// Path segment for one `[[collections]]` entry. Keyed by identity because
+/// the merge replaces paired base entries in place and appends the rest, so
+/// a site entry's index in the merged list differs from its index in the
+/// site file.
 pub(crate) fn collection_seg(entry: &toml::Value) -> String {
     crate::config::collection_key(entry).unwrap_or_else(|| "?".to_string())
 }
 
-/// Column the provenance comments align at. Past it a line gets two spaces and
-/// runs long, which is better than a comment that wraps.
+/// Column the `# <writer>` comment starts at.
 const COMMENT_COL: usize = 46;
 
-/// A table-valued atom wider than this prints as a `[block]` instead of an
-/// inline table. Purely presentational: `draft = { type = "bool" }` reads as
-/// base.toml writes it, and a six-key view definition does not.
+/// Widest `key = { ... }` line a noted table prints inline. Past it the
+/// table prints under a `[header]`.
 const INLINE_MAX: usize = 62;
 
-/// Top-level print order matches base.toml.
+/// Print order for top-level keys. Keys absent here follow, alphabetically.
 const ORDER: &[&str] = &[
     "extends",
     "root",
@@ -234,11 +239,14 @@ impl Emit<'_> {
 
     fn is_block(&self, v: &toml::Value) -> bool {
         match v {
-            // Settled atom: block unless it fits inline.
+            // A noted table carries one comment for the whole atom, so it
+            // goes inline when it fits.
             toml::Value::Table(_) if self.trace.at(&self.path).is_some() => {
                 let k = self.path.last().map(String::as_str).unwrap_or("");
                 key_name(k).chars().count() + 3 + v.to_string().chars().count() > INLINE_MAX
             }
+            // A table with no note has children that carry their own notes,
+            // and each needs its own line.
             toml::Value::Table(_) => true,
             toml::Value::Array(a) => !a.is_empty() && a.iter().all(|e| e.is_table()),
             _ => false,
@@ -257,6 +265,8 @@ impl Emit<'_> {
         self.path.len() == 1 && self.path[0] == "collections"
     }
 
+    /// `settled`: this table is inside an atom that already printed its note.
+    /// Everything under it prints inline with no note.
     fn table(&mut self, tbl: &toml::Table, settled: bool, own_header: bool, head: Option<Note>) {
         let top = self.path.is_empty();
         let (mut inline, mut blocks) = (Vec::new(), Vec::new());
@@ -274,11 +284,12 @@ impl Emit<'_> {
             inline.sort_by_key(|(k, _)| rank(k));
             blocks.sort_by_key(|(k, _)| rank(k));
         } else {
-            // Nested: sub-tables before arrays of tables.
             blocks.sort_by_key(|(_, v)| v.is_array());
         }
 
-        // Skip empty namespace headers (`[html]` when only `[html.head.*]`).
+        // A table with only block children prints no header, since `[a.b]`
+        // implies `[a]`. A noted table is settled, so all its children are
+        // inline and its header, which carries the note, always prints.
         if own_header && !self.hdr.is_empty() && (!inline.is_empty() || blocks.is_empty()) {
             self.out.push('\n');
             let h = format!("[{}]", self.header_path());

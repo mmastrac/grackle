@@ -1,29 +1,24 @@
-//! Link resolution for rows whose source is HTML.
+//! Link resolution for raw HTML.
 //!
-//! A `.html` page body, a `.html` slot fill and a raw-HTML landing never meet
-//! comrak, so the AST resolver never sees their links. `build.rs` and
-//! `slots.rs` call in here instead.
+//! Markdown links are resolved on the comrak AST in `crate::markdown`. Raw
+//! HTML inside a markdown document and whole `.html` sources come here with
+//! the same `resolve` closure.
 
 use anyhow::Result;
 use lol_html::{element, rewrite_str, RewriteStrSettings};
 
-/// Resolves `<a href>` and embed `src`s in raw HTML, as the markdown path
-/// resolves `NodeValue::Link` and `NodeValue::Image`.
+/// Rewrites `href` on `<a>` and `src` on `<img>`, `<iframe>`, `<video>`,
+/// `<audio>` and `<source>` through `resolve`.
 ///
-/// `resolve` is the closure the comrak pass takes, tagged with the citation
-/// form asking: `Ok(Some(url))` rewrites the attribute, `Ok(None)` leaves it
-/// alone, `Err` fails the build. A citation in a `.html` row resolves, and
-/// fails, identically to the same citation in a `.md` row.
-///
-/// The embed set is `img`, `iframe`, `video`, `audio` and `source`, kept in
-/// step with the markdown side: widening one path alone would give raw-HTML
-/// rows a capability markdown rows lack.
+/// If `resolve` returns `Ok(None)`, the attribute is left as written. The
+/// first `Err` from `resolve` is returned after the whole string has been
+/// rewritten. Untouched markup comes back byte for byte.
 pub fn resolve_links(
     html: &str,
     resolve: &dyn Fn(crate::links::Cite, &str) -> Result<Option<String>>,
 ) -> Result<String> {
-    // lol_html handlers return a boxed error that loses its type crossing the
-    // rewriter, so the real one is held here and re-raised after.
+    // lol_html boxes a handler error. Storing the anyhow error here returns
+    // it intact.
     let failure: std::cell::RefCell<Option<anyhow::Error>> = std::cell::RefCell::new(None);
     let one = |el: &mut lol_html::html_content::Element, attr: &str, form: crate::links::Cite| {
         let Some(v) = el.get_attribute(attr) else {
@@ -31,11 +26,12 @@ pub fn resolve_links(
         };
         match resolve(form, &v) {
             Ok(Some(url)) => {
+                // set_attribute fails only on a bad attribute name. `attr` is
+                // a literal here.
                 let _ = el.set_attribute(attr, &url);
             }
             Ok(None) => {}
             Err(e) => {
-                // First failure wins. The rewriter still runs to completion.
                 failure.borrow_mut().get_or_insert(e);
             }
         }

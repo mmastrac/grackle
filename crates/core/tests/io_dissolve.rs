@@ -1,22 +1,19 @@
-//! Object rows and the extension fact.
+//! A picture in an objects collection (one with no `source`) is a plain row.
+//! Its path matching an objects rule still feeds two readers: `by_name`, and
+//! the header read that fills `width` and `height`. These tests check the
+//! places a picture could still differ: the name index, marker defaults,
+//! the locale axis and the objects-rule gate.
 //!
-//! One constructor builds every row. An object row takes rule defaults, marker
-//! defaults, schema validation and rung 0 like any other. What remains of
-//! "object" is the extension fact: membership claimed by an objects scope's
-//! rule. Two consumers read it, `by_name` and the header read that fills
-//! `width`/`height`.
-//!
-//! These tests build sites rather than loading them wherever the claim is about
-//! what a reader does with the index: the listing pass asks `by_name` whether a
-//! member is a picture, and a test that asked the database the same question
-//! would pass against an engine whose gallery had stopped showing pictures.
+//! The base `images` rules route only a favicon, so each site here routes
+//! its own pictures. A test that touches the gallery renders the site,
+//! because the listing pass asks `by_name` whether a member previews as a
+//! picture.
 
 use std::path::{Path, PathBuf};
 
 mod support;
 
-/// A 2x3 PNG, real bytes, because the header read is one of the readers under
-/// test.
+/// A 2 by 3 pixel PNG. The header read is under test, so the bytes are real.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
@@ -31,7 +28,6 @@ fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
 
 use support::{load, render};
 
-/// One page of a built site, as text.
 fn page(dir: &Path, url: &str) -> String {
     let out = render(dir);
     String::from_utf8(
@@ -42,32 +38,13 @@ fn page(dir: &Path, url: &str) -> String {
     .expect("a page is utf-8")
 }
 
-/// The URLs a fold selected, out of its sitemap.
 fn selected(dir: &Path, route: &str) -> Vec<String> {
     support::sitemap_locs(&page(dir, route))
 }
 
-/// `by_name` and the header read key off the extension fact rather than off the
-/// vector a row arrived in.
-///
-/// The three consumers are asserted together, because each holds one consumer's
-/// whole answer:
-///
-/// - `grackle query stats` reports distinct and ambiguous names out of
-///   `by_name`, so the fixture carries two `shot.png`s in different
-///   directories;
-/// - the listing pass asks `by_name` per member (`ctx.objects`), and an object
-///   member previews as a picture while a row member previews as prose;
-/// - `width`/`height` come from a header read the loader performs only on the
-///   rows this fact names.
-///
-/// Mutation: send former-object rows to `pages` instead (`(_, true) =>
-/// objects.push(row)` becomes `pages.push(row)`) and the index empties.
-/// `by_name` goes with it (distinct 0, ambiguous 0), the header read never
-/// runs, and the gallery comes out with three members and no links, because a
-/// picture answers `title` with nothing and the empty label takes its `<a>`
-/// with it. Membership survives that mutation, since the row's `collection` is
-/// still the objects scope's, so the view still selects it.
+/// `by_name` holds the rows whose path matches an objects rule. The counts
+/// asserted are what `grackle query stats` prints, and the two `shot.png`s in
+/// different directories give the ambiguous one.
 #[test]
 fn the_objects_index_keys_off_the_extension_fact() {
     let dir = site(
@@ -91,9 +68,8 @@ fn the_objects_index_keys_off_the_extension_fact() {
         ],
     );
 
-    // Losing the index empties the gallery rather than mis-labelling it: an
-    // image has no `title`, and an element with an empty content slot is
-    // deleted, so the link goes with the label.
+    // The binder drops an element whose slot is empty, and a picture has no
+    // `title`. A picture the index lost would render with no `<a>`.
     let gallery = page(&dir, "/photos/");
     assert_eq!(
         gallery.matches("href=\"/gallery/").count(),
@@ -129,27 +105,15 @@ fn the_objects_index_keys_off_the_extension_fact() {
             o.rel.display()
         );
     }
-    // Control: the `.txt` is a row of the same walk, built by the same
-    // constructor, and it is in none of the three.
     assert!(
         db.by_name.values().flatten().count() == 3 && !db.by_name.contains_key("notes.txt"),
         "the name index holds the pictures only"
     );
 }
 
-/// A marker applies to an image row as it does to a page row. The only ground
-/// for refusing would be which constructor built the row.
-///
-/// Asserted through a fold over the route pool, so the fact reaches the output
-/// side where a query can act on it. An object view still rejects
-/// `where = "hidden"` at load, which this leaves alone.
-///
-/// The fixture declares its own objects route, because the base routes no image
-/// and the claim is about a marker reaching a row.
-///
-/// Mutation: pass `&Defaults::default()` in place of `marker_defaults` when
-/// `object_shaped`, and the image leaves the set while the `.md` beside it
-/// stays.
+/// The site declares no `[markers]` and no rule for `.md`. The base supplies
+/// both: `.noindex` sets `noindex = true` on its directory and below, and the
+/// base `pages` rule routes `gallery/notes.md`.
 #[test]
 fn a_marker_reaches_a_former_object_row() {
     let dir = site(
@@ -183,8 +147,6 @@ fn a_marker_reaches_a_former_object_row() {
         !hidden.contains(&"/public.png".to_string()),
         "a marker applies to its own directory only: {hidden:?}"
     );
-    // The same fact on the row, found through `rows` rather than `objects()`,
-    // so this is about what the constructor set rather than about the index.
     let db = load(&dir);
     let img = db
         .rows
@@ -198,19 +160,9 @@ fn a_marker_reaches_a_former_object_row() {
     );
 }
 
-/// An objects rule does not spend locale in `file`, so `photo.fr.png` keeps the
-/// name it was given. A name carrying `.fr.` is a translation only where a
-/// `file` pattern says so.
-///
-/// Both halves are here because the claim is about the rule rather than the
-/// site: the `.md` beside it declares `{stem}.{axis:locale}` and is the French
-/// edition, at the prefixed URL. The fixture routes its own images, because the
-/// claim is about an address and an unrouted asset has none to keep.
-///
-/// Mutation: put `file = ["{stem}.{axis:locale}", "{stem}"]` on the objects
-/// rule, and the image is republished at `/fr/gallery/photo.png` while its
-/// literal path leaves the URL set. Omitting `file` on the tree instead takes
-/// the French page's URL with it.
+/// Only a `file` pattern reads `.fr` out of a name, and the `objects`
+/// collection declares none. The picture keeps its name and carries the
+/// axis's first value.
 #[test]
 fn an_image_is_not_a_translation_of_itself() {
     let dir = site(
@@ -268,9 +220,6 @@ fn an_image_is_not_a_translation_of_itself() {
     );
 }
 
-// ---------------------------------------------------------------------------
-
-/// The flattened error from `Config::load`.
 fn config_err(dir: &Path) -> String {
     format!(
         "{:#}",
@@ -279,30 +228,6 @@ fn config_err(dir: &Path) -> String {
     )
 }
 
-/// An objects rule selects by shape, and the identity gate belongs to scopes
-/// that parse. The refusal is on the key itself, so both spellings of its value
-/// are here.
-///
-/// The fixture is the corner itself: a sidecar'd `photo.png` and a blockless
-/// `plain.png` under one objects scope whose rule gates on front matter, with a
-/// tree catch-all beneath to catch whatever the gate turns away.
-///
-/// Mutation, measured on this fixture: delete the `check_objects_rule_gate`
-/// call and both sites load, splitting one directory of two pictures between
-/// two scopes by whether someone wrote a `.toml`.
-///
-/// | rule | `photo.png` (sidecar'd) | `plain.png` (blockless) |
-/// |---|---|---|
-/// | `front_matter = true` | `objects`, `/pics/photo/` | `entries`, `/plain.png` |
-/// | `front_matter = false` | `entries`, `/photo.png` | `objects`, `/pics/plain/` |
-///
-/// In both runs `query stats` reports objects 2, distinct names 2, because the
-/// extension fact never asked about identity. A row that `explain` calls
-/// `collection entries` while the objects index counts it a picture is the
-/// disagreement this refuses.
-///
-/// Widening the check to every kind kills the control below, and narrowing it
-/// to `Some(true)` kills the second half of this loop.
 #[test]
 fn an_objects_rule_may_not_declare_front_matter() {
     for want in ["true", "false"] {
@@ -348,12 +273,10 @@ fn an_objects_rule_may_not_declare_front_matter() {
     }
 }
 
-/// The control: `front_matter` is a rule key like any other wherever the scope
-/// parses its rows. A tree rule and a posts rule both gate on it here, and both
-/// gates decide a route.
-///
-/// Mutation: widen `check_objects_rule_gate` to every kind and this site stops
-/// loading.
+/// Both routes rest on inherited config. The site `posts` merges into the
+/// base `posts` (both `source = "_posts"`), whose `file` pattern strips the
+/// date and gives `{slug}` as `hello`. The site `entries` merges into the
+/// base `pages` (both `source = "."`), whose gated rule routes `about.md`.
 #[test]
 fn the_front_matter_gate_still_works_where_a_scope_parses() {
     let dir = site(
@@ -383,10 +306,8 @@ fn the_front_matter_gate_still_works_where_a_scope_parses() {
     );
     let urls = selected(&dir, "/all.xml");
 
-    // The tree's gate: the base's two rules.
     assert!(urls.contains(&"/about/".to_string()), "{urls:?}");
     assert!(urls.contains(&"/notes.md".to_string()), "{urls:?}");
-    // The posts scope's, written by this site.
     assert!(urls.contains(&"/blog/hello/".to_string()), "{urls:?}");
     assert!(
         urls.contains(&"/raw/2020-01-02-bare".to_string()),

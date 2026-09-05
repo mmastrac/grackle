@@ -1,30 +1,21 @@
-//! A small string templater: `{name}` substitution with optional zero-padding.
+//! String templates for routes, content paths and crumb labels.
 //!
-//! A template names values and a caller supplies them. There are no
-//! conditionals, loops or expressions. That covers every template this engine
-//! has (URLs, titles, breadcrumbs) and keeps a typo in one a load error
-//! rather than a rendering surprise.
-//!
-//! `{{` and `}}` are literal braces. Every other `{` opens a token and must
-//! be closed.
+//! `{name}` is a token the caller fills. `{name:NN}` pads the value with
+//! leading zeros to a minimum width of NN. `{{` and `}}` are literal braces.
+//! There is no other syntax.
 
 use anyhow::{anyhow, bail, Result};
 
-/// What a scan yields. An escaped brace arrives as `Literal`, which keeps it
-/// out of the token stream.
 enum Piece<'a> {
     Literal(&'a str),
     Token { name: &'a str, pad: Option<usize> },
 }
 
-/// One scan of a template. `render` and `tokens` share it, so the two cannot
-/// disagree about what a template contains.
 fn scan(tmpl: &str, mut emit: impl FnMut(Piece<'_>) -> Result<()>) -> Result<()> {
     let mut rest = tmpl;
     while let Some(open) = rest.find(['{', '}']) {
         emit(Piece::Literal(&rest[..open]))?;
         let brace = &rest[open..open + 1];
-        // A doubled brace is that brace, literally.
         if rest[open + 1..].starts_with(brace) {
             emit(Piece::Literal(brace))?;
             rest = &rest[open + 2..];
@@ -38,11 +29,8 @@ fn scan(tmpl: &str, mut emit: impl FnMut(Piece<'_>) -> Result<()>) -> Result<()>
             .ok_or_else(|| anyhow!("unclosed '{{' in template {tmpl:?}"))?
             + open;
         let body = &rest[open + 1..close];
-        // The pad is a trailing `:<digits>`. Everything before it is the name,
-        // which may carry an `axis:`/`group:` namespace: `{axis:theme}`,
-        // `{group:month:02}`. Splitting from the right and requiring digits
-        // lets the namespace share the colon, so a `:` followed by non-digits
-        // stays part of the name.
+        // A token name can carry a namespace with a colon (`group:month`), so
+        // the pad is the last colon segment, and only when it is all digits.
         let (name, pad) = match body.rsplit_once(':') {
             Some((n, spec)) if !spec.is_empty() && spec.bytes().all(|b| b.is_ascii_digit()) => {
                 let width: usize = spec
@@ -61,12 +49,12 @@ fn scan(tmpl: &str, mut emit: impl FnMut(Piece<'_>) -> Result<()>) -> Result<()>
     emit(Piece::Literal(rest))
 }
 
-/// Render a template such as `/blog/{year}/{month:02}/{day:02}/{slug}/`.
+/// Renders `tmpl`, asking `get` for the value of each token.
 ///
-/// `get` resolves a token name to its value. A `None` is an error naming the
-/// token, because a template that silently drops an unresolved name produces
-/// a plausible-looking wrong answer. `{name:N}` left-pads with zeros to width
-/// N, which is only meaningful for numeric values.
+/// `get` receives the token name with any pad removed: `{month:02}` asks for
+/// `month`. If `get` returns None, this returns an error naming the token.
+/// A pad zero-fills a shorter value to its width, counted in bytes, and
+/// leaves a longer value whole.
 pub fn render(tmpl: &str, get: impl Fn(&str) -> Option<String>) -> Result<String> {
     let mut out = String::with_capacity(tmpl.len() + 16);
     scan(tmpl, |piece| {
@@ -87,12 +75,11 @@ pub fn render(tmpl: &str, get: impl Fn(&str) -> Option<String>) -> Result<String
     Ok(out)
 }
 
-/// Which tokens a template names, in order and with duplicates kept.
+/// Returns the token names in `tmpl` in template order, with pads removed.
 ///
-/// Fails on exactly what `render` fails on, so "does this template parse" and
-/// "what does it need" are one question. Callers check a template against
-/// what they can supply before rendering, so an undated row routed by a dated
-/// template is a load error rather than a 404.
+/// Every mention stays, so a name used twice appears twice. This fails on the
+/// same templates `render` fails on. Load-time checks use it to find tokens
+/// they cannot fill before rendering.
 pub fn tokens(tmpl: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     scan(tmpl, |piece| {
@@ -104,18 +91,18 @@ pub fn tokens(tmpl: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// Resolve a token from a list of name/value pairs: the `get` for callers
-/// whose values already exist as pairs.
+/// Returns the value paired with `k` in `params`.
+///
+/// If `k` appears more than once, this returns the first value.
 pub fn param(params: &[(String, String)], k: &str) -> Option<String> {
     params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
 }
 
-/// Split a (pad-stripped) token name into an optional namespace and its bare
-/// name: `"axis:theme"` gives `(Some("axis"), "theme")` and `"year"` gives
-/// `(None, "year")`. The namespace is the part before the first colon. A bare
-/// group or axis field holds no colon, and the only namespaces are `axis` and
-/// `group`, so this is total. The resolvers and the load-time validators both
-/// call it, so "what namespace does this token name" is answered once.
+/// Splits a token name at its first colon into a namespace and a bare name.
+///
+/// `"axis:theme"` gives `(Some("axis"), "theme")` and `"year"` gives
+/// `(None, "year")`. Callers recognise the namespaces `axis` and `group` and
+/// treat any other namespace as unknown.
 pub fn classify(name: &str) -> (Option<&str>, &str) {
     match name.split_once(':') {
         Some((ns, bare)) => (Some(ns), bare),
@@ -145,7 +132,6 @@ mod tests {
         assert_eq!(url, "/blog/2014/12/06/foo/");
     }
 
-    /// Padding never truncates: a value wider than the pad wins.
     #[test]
     fn padding_is_a_minimum_not_a_width() {
         let p = pairs(&[("n", "12345")]);
@@ -177,8 +163,6 @@ mod tests {
         );
     }
 
-    /// `tokens` and `render` reject the same templates, which is the point of
-    /// one scan behind both.
     #[test]
     fn malformed_templates_fail_the_same_way_in_both() {
         for bad in ["{unclosed", "closed}", "{}"] {
@@ -187,9 +171,6 @@ mod tests {
         }
     }
 
-    /// A `:` followed by non-digits separates a namespace: the token name
-    /// keeps its colon and reaches `get` whole, which lets `{axis:theme}` and
-    /// `{group:month}` share the pad punctuation.
     #[test]
     fn a_non_numeric_colon_is_a_namespace_not_a_pad() {
         assert_eq!(tokens("{axis:theme}").unwrap(), vec!["axis:theme"]);
@@ -201,13 +182,9 @@ mod tests {
         );
     }
 
-    /// The pad still wins when the trailing segment is all digits, and it
-    /// binds to the rightmost colon, so a namespace and a pad coexist on one
-    /// token.
     #[test]
     fn a_trailing_numeric_colon_is_still_the_pad() {
         assert_eq!(render("{month:02}", |_| Some("3".into())).unwrap(), "03");
-        // Namespaced name + pad: name is `group:month`, pad is 02.
         assert_eq!(tokens("{group:month:02}").unwrap(), vec!["group:month"]);
         assert_eq!(
             render("{group:month:02}", |k| (k == "group:month")

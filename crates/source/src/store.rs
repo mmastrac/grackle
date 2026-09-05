@@ -1,50 +1,51 @@
-//! Filesystem store: stat/version hydration and front-matter splitting.
+//! File walks, front matter splitting, and the file version stamp.
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-/// YAML block and TOML sidecar deserialize into the same struct.
+/// Front matter as one struct for every source form: a `---` YAML block, a
+/// `+++` TOML block, and a TOML sidecar file.
 #[derive(Debug, Default, Deserialize, Clone)]
 pub struct FrontMatter {
     pub title: Option<String>,
-    /// Cut point in the render chain. `root` skips document furniture.
+    /// Slot the body is spliced into.
     pub slot: Option<String>,
+    /// Route template for this row. When set, it replaces the rule's route.
     pub permalink: Option<String>,
-    /// Declared position within a section tree. Unset sorts last.
+    /// Position among siblings in a section tree. Unset sorts last.
     pub order: Option<i64>,
-    /// Which theme renders this row.
-    /// Cascades from rules, so a subtree changes look with one rule.
+    /// Theme that renders this row.
     pub theme: Option<String>,
-    /// Which shell wraps this row: `raw` emits the body with no skeleton, so
-    /// an imported artifact can carry front matter without nesting inside a
-    /// second document. Cascades like `theme`.
+    /// Shell that wraps this row. `raw` emits the body with no shell.
     pub shell: Option<String>,
-    /// Everything else, captured for schema validation. `draft`, `hidden`,
-    /// `noindex`, `toc`, `tags`, `description` and `date` arrive here as
-    /// declared fields from the base config.
+    /// Every key outside the named fields. Schema validation reads this map.
+    /// A TOML source lands here too, since serde's `Value` types deserialize
+    /// from any format.
     #[serde(flatten)]
     pub extra: std::collections::BTreeMap<String, serde_yaml_ng::Value>,
 }
 
+/// Reads a file and returns the text after its front matter block. If the
+/// file has no block, this returns the whole file.
 pub fn read_body(path: &Path) -> Result<String> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     Ok(split_front_matter(&text).2.to_string())
 }
 
-/// Which parser a front-matter fence selects: `---` is YAML (the native form),
-/// `+++` is TOML (the form Zola/Hugo write). Both deserialize into the one
-/// `FrontMatter` struct, the same struct TOML sidecars already use.
+/// Format a front matter fence selects: `---` for YAML, `+++` for TOML.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FmFmt {
     Yaml,
     Toml,
 }
 
-/// Split `---\nyaml\n---\nbody` or `+++\ntoml\n+++\nbody`, returning the fence's
-/// format alongside the block and the body. The close fence must match the
-/// open. No fence means all body, `(None, "", text)`.
+/// Splits `text` into the fence format, the front matter block, and the body.
+///
+/// The opening fence must start at byte 0. The closing fence must be a whole
+/// line equal to the opening fence, with an optional trailing `\r`. If no
+/// closing fence is found, this returns `(None, "", text)`.
 pub fn split_front_matter(text: &str) -> (Option<FmFmt>, &str, &str) {
     let (fence, fmt) = match text.as_bytes() {
         [b'-', b'-', b'-', ..] => ("---", FmFmt::Yaml),
@@ -66,7 +67,9 @@ pub fn split_front_matter(text: &str) -> (Option<FmFmt>, &str, &str) {
     (None, "", text)
 }
 
-/// mtime xor length. Shared with the sidecar scan.
+// Equal versions mean an unchanged file. Nothing orders them. The rotate
+// keeps the length clear of the nanosecond bits. A platform with no mtime
+// makes `modified()` fail, and the version is then the length alone.
 pub(crate) fn version_of(meta: &std::fs::Metadata) -> u64 {
     let mtime = meta
         .modified()
@@ -77,6 +80,9 @@ pub(crate) fn version_of(meta: &std::fs::Metadata) -> u64 {
     mtime ^ meta.len().rotate_left(32)
 }
 
+/// Reports whether the file opens with a `---` or `+++` fence followed by a
+/// newline. A file that cannot be opened, or is shorter than four bytes,
+/// reports false.
 pub fn peek_front_matter(path: &Path) -> bool {
     use std::io::Read;
     let Ok(mut f) = std::fs::File::open(path) else {
@@ -96,19 +102,27 @@ fn opens_front_matter(text: impl AsRef<[u8]>) -> bool {
     )
 }
 
+/// One file found by `walk_tree`.
 #[derive(Debug)]
 pub struct TreeFile {
     pub path: PathBuf,
     pub rel: PathBuf,
     pub version: u64,
     pub size: u64,
+    /// `walk_tree` leaves this false. The caller sets it with
+    /// `peek_front_matter`.
     pub has_front_matter: bool,
 }
 
-/// `.gitignore` semantics for tree and marker walks.
+/// Base walk for `walk_tree` and `walker_declarations`.
+///
+/// Ignore rules come from the site tree alone. The builder's global gitignore
+/// and ignore files above `root` are not read. A `.gitignore` is honored in a
+/// tree with no `.git` directory. Hidden names are yielded, since the skip of
+/// `.` and `_` names belongs to the callers' filters.
 pub fn walker(root: &Path, gitignore: bool) -> ignore::WalkBuilder {
     let mut b = ignore::WalkBuilder::new(root);
-    b.hidden(false) // dotfile policy is ours: .well-known and markers must survive
+    b.hidden(false)
         .git_ignore(gitignore)
         .git_exclude(gitignore)
         .git_global(false)
@@ -122,10 +136,12 @@ fn is_git_dir(e: &ignore::DirEntry) -> bool {
     e.file_type().is_some_and(|t| t.is_dir()) && e.file_name() == ".git"
 }
 
-/// Site-root `themes/` is engine vocabulary by position.
+/// Name of the theme directory at the site root. Files under it enter a walk
+/// only when `[files] include` names them.
 pub const THEMES: &str = "themes";
 
-/// Declared not-content layer: `exclude` with `include` re-adding.
+/// The `[files] exclude` and `include` globs every walk filters through. The
+/// root is always kept, and `include` wins over `exclude`.
 #[derive(Clone)]
 pub struct NotContent {
     exclude: globset::GlobSet,
@@ -133,12 +149,12 @@ pub struct NotContent {
 }
 
 impl NotContent {
+    /// Builds the filter from compiled glob sets.
     pub fn new(exclude: globset::GlobSet, include: globset::GlobSet) -> NotContent {
         NotContent { exclude, include }
     }
 
-    /// Keeps everything: no `exclude`, no `include`. For `extends = "none"`
-    /// callers with no tree collection, and tests that walk a bare tree.
+    /// Keeps every path.
     pub fn none() -> NotContent {
         NotContent {
             exclude: globset::GlobSet::empty(),
@@ -146,8 +162,7 @@ impl NotContent {
         }
     }
 
-    /// Compile a not-content layer from `exclude`/`include` glob strings.
-    /// Shared by `Config::not_content` and cross-crate walk tests.
+    /// Compiles glob strings into the filter. A bad glob is an error.
     pub fn from_globs(exclude: &[&str], include: &[&str]) -> Result<NotContent> {
         fn set(pats: &[&str]) -> Result<globset::GlobSet> {
             let mut b = globset::GlobSetBuilder::new();
@@ -162,23 +177,26 @@ impl NotContent {
         })
     }
 
+    /// Reports whether `include` names `rel`.
     pub fn included(&self, rel: &Path) -> bool {
         self.include.is_match(rel)
     }
 
-    /// Directory twin of `included`, since a subtree pattern matches the
-    /// contents rather than the directory.
+    /// Reports whether `include` names the directory `rel` or its contents.
+    /// A `dir/**` glob matches `dir/` and leaves `dir` unmatched, so `rel` is
+    /// tried a second time with a trailing separator.
     pub fn included_dir(&self, rel: &Path) -> bool {
         self.include.is_match(rel) || self.include.is_match(rel.join(""))
     }
 
-    /// A file is kept unless `exclude` names it and `include` does not.
+    /// Reports whether a file at `rel` enters the walk.
     pub fn keeps(&self, rel: &Path) -> bool {
         rel.as_os_str().is_empty() || self.include.is_match(rel) || !self.exclude.is_match(rel)
     }
 
-    /// Pruning walks need the directory question: `embedded/**` matches
-    /// `embedded/x` while leaving `embedded` alone.
+    /// Reports whether a directory at `rel` is descended. Both sets are tried
+    /// with a trailing separator as in `included_dir`, so `exclude = ["dir/**"]`
+    /// prunes `dir` itself.
     pub fn keeps_dir(&self, rel: &Path) -> bool {
         let below = rel.join("");
         rel.as_os_str().is_empty()
@@ -188,8 +206,10 @@ impl NotContent {
     }
 }
 
-/// Declaration walk: markers, `.schema.toml`, sidecars. No dot/underscore
-/// skip, and `exclude` prunes directories only.
+/// Walk that finds markers, `.schema.toml` files and sidecars. Every file is
+/// yielded, dotfiles included, since the declarations are dotfiles. `exclude`
+/// prunes directories only. The root `themes` directory is entered only when
+/// `include` names it.
 pub fn walker_declarations(root: &Path, not: &NotContent, gitignore: bool) -> ignore::WalkBuilder {
     let root_owned = root.to_path_buf();
     let not = not.clone();
@@ -210,14 +230,21 @@ pub fn walker_declarations(root: &Path, not: &NotContent, gitignore: bool) -> ig
     b
 }
 
-/// Collection `source` punches through Jekyll's dot/underscore skip.
+// A declared collection `source` may sit under a `.` or `_` name. Both
+// directions matter: the walk must enter `_a` to reach a source at
+// `_a/_b`, and everything under a source is content.
 fn punches_through(rel: &Path, sources: &[PathBuf]) -> bool {
     sources
         .iter()
         .any(|s| rel.starts_with(s) || s.starts_with(rel))
 }
 
-/// Content tree walk. Rules decide tables, and the walk has no opinion.
+/// Walks the content tree and returns every file, sorted by path.
+///
+/// A name starting with `.` or `_` is skipped unless `include` names it or a
+/// path in `sources` is at or under it. Directories pass through `keeps`, so
+/// the walk still enters an excluded subtree and an `include` naming one file
+/// under it finds that file. A walk error is returned.
 pub fn walk_tree(
     root: &Path,
     not: &NotContent,
@@ -282,9 +309,6 @@ mod tests {
 
     #[test]
     fn an_excluded_subtree_is_pruned_at_its_own_root() {
-        // `embedded/**` matches the contents, so `keeps` says yes to
-        // `embedded` itself and a pruning walk steps one level in.
-        // `keeps_dir` is the one that closes it.
         let not = not_content(&["embedded/**"], &[]);
         assert!(not.keeps(Path::new("embedded")));
         assert!(!not.keeps_dir(Path::new("embedded")));
@@ -295,59 +319,28 @@ mod tests {
 
     #[test]
     fn a_file_shaped_pattern_still_does_not_prune_a_directory() {
-        // A deliberate narrowing: grack.com excludes `*.toml`, which is a
-        // statement about content. It must not unspeak the `.schema.toml`
-        // declarations the vocabulary walk exists to find, and it must not
-        // prune the directories they live in.
         let not = not_content(&["*.toml", "Gemfile*", "*.sh"], &[]);
         assert!(not.keeps_dir(Path::new("posts")));
         assert!(not.keeps_dir(Path::new("posts/2026")));
-        // The same set does still exclude the files themselves for the tree
-        // walk, which is where a content statement belongs.
         assert!(!not.keeps(Path::new("posts/thing.toml")));
     }
 
     #[test]
     fn include_re_adds_at_the_same_granularity() {
-        // Both questions are asked of `include` first, so a subtree-shaped
-        // re-add keeps the subtree's root walkable.
         let not = not_content(&["vendor/**"], &["vendor/**"]);
         assert!(not.keeps_dir(Path::new("vendor")));
         assert!(not.keeps_dir(Path::new("vendor/keep")));
     }
 
-    /// The positional layer's hatch asks the directory question.
-    ///
-    /// `included` is the file question the content filter asks, and it is
-    /// the wrong one for a pruning walk: the declaration walks prune `themes`
-    /// itself, and `themes/**`, the one spelling a site would write, does
-    /// not match `themes`. Same asymmetry `keeps_dir` exists for, so the
-    /// same idiom answers it.
-    ///
-    /// Mutation: drop the empty-child clause from `included_dir` and the hatch
-    /// opens for nothing a site would type.
     #[test]
     fn the_positional_hatch_is_asked_of_the_directory() {
         let not = not_content(&[], &["themes/**"]);
         assert!(!not.included(Path::new("themes")));
         assert!(not.included_dir(Path::new("themes")));
-        // A file-shaped `include` cannot open a directory, which is the other
-        // half of the same asymmetry.
         let not = not_content(&[], &["*.toml"]);
         assert!(!not.included_dir(Path::new("themes")));
     }
 
-    /// The punch-through compares whole components, both ways.
-    ///
-    /// grack.com is the site that makes each half matter: it has `_drafts` and
-    /// `_drafts_temp` side by side, so a string prefix would walk the second
-    /// because the first is declared, and the downward direction is what lets
-    /// a pruning walk reach a nested source at all, since refusing `_a` never
-    /// gets you to `_a/_b`.
-    ///
-    /// Mutation: `to_string_lossy().starts_with()` instead of
-    /// `Path::starts_with` and `_drafts_temp` joins the walk; drop the second
-    /// clause and a `source = "_a/_b"` is unreachable.
     #[test]
     fn the_punch_through_names_whole_components_in_both_directions() {
         let sources = vec![PathBuf::from("_drafts"), PathBuf::from("_a/_b")];
@@ -355,11 +348,9 @@ mod tests {
         assert!(punches_through(Path::new("_drafts/caret/x.md"), &sources));
         assert!(!punches_through(Path::new("_drafts_temp"), &sources));
         assert!(!punches_through(Path::new("_drafts_temp/x.md"), &sources));
-        // On the way down to a nested source, and no further.
         assert!(punches_through(Path::new("_a"), &sources));
         assert!(punches_through(Path::new("_a/_b/x.md"), &sources));
         assert!(!punches_through(Path::new("_a2"), &sources));
-        // And a site that declares no source punches nothing through.
         assert!(!punches_through(Path::new("_posts"), &[]));
     }
 
@@ -373,7 +364,6 @@ mod tests {
 
     #[test]
     fn splits_toml_front_matter() {
-        // `+++` opens a TOML block (the Zola/Hugo form). Close fence matches.
         let (fmt, toml, body) = split_front_matter("+++\ntitle = \"x\"\n+++\nhello\n");
         assert_eq!(fmt, Some(FmFmt::Toml));
         assert_eq!(toml, "title = \"x\"\n");
@@ -382,8 +372,6 @@ mod tests {
 
     #[test]
     fn a_toml_block_needs_a_toml_close() {
-        // A `+++` open closed by `---` is not a block: the fences must match,
-        // so the whole thing is body (no valid front matter).
         let (fmt, block, body) = split_front_matter("+++\ntitle = \"x\"\n---\nhello\n");
         assert_eq!(fmt, None);
         assert_eq!(block, "");
@@ -400,8 +388,6 @@ mod tests {
 
     #[test]
     fn body_containing_hr_is_not_a_terminator() {
-        // A `---` inside the body must not be mistaken for the closing fence
-        // once we've already closed.
         let (fmt, yaml, body) = split_front_matter("---\na: 1\n---\nx\n\n---\n\ny\n");
         assert_eq!(fmt, Some(FmFmt::Yaml));
         assert_eq!(yaml, "a: 1\n");

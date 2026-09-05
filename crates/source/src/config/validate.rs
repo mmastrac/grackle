@@ -1,5 +1,3 @@
-//! Load-time config checks.
-
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 
@@ -9,8 +7,7 @@ use super::{
 };
 
 impl Config {
-    /// An objects rule may not gate on `front_matter`: shape and identity
-    /// would disagree on sidecars.
+    // `from_toml_profile` calls this at parse time. `validate` does not.
     pub(crate) fn check_objects_rule_gate(&self) -> Result<()> {
         for (name, c) in &self.collections {
             if !c.is_objects() {
@@ -36,7 +33,7 @@ impl Config {
         Ok(())
     }
 
-    /// `route` and `embed` are exclusive; `on_demand` beside `embed` is dead.
+    // `from_toml_profile` calls this at parse time. `validate` does not.
     pub(crate) fn check_rule_address(&self) -> Result<()> {
         for (name, c) in &self.collections {
             for r in &c.rules {
@@ -72,9 +69,7 @@ impl Config {
         Ok(())
     }
 
-    /// Fence + rung-0 typing for every declared profile.
     pub(crate) fn check_profiles(&self) -> Result<()> {
-        // Site [schema] only; same parser as Schemas::set_site.
         let declared = crate::schema::site_fields(&self.schema.decls, "grackle.toml [schema]")?;
         let field_knowns = || {
             let mut names: Vec<&str> = declared.keys().map(String::as_str).collect();
@@ -110,7 +105,9 @@ impl Config {
         Ok(())
     }
 
-    /// Type-check profile-written `where`s; defer unknown fields until walk.
+    // A profile-written `where` runs only under that profile, and
+    // `from_toml_profile` validates every profile at every load, so this
+    // parse catches a syntax error before anyone builds with it.
     pub(crate) fn check_profile_filters(&self) -> Result<()> {
         for (vname, v) in &self.views {
             let (Some(p), Some(f)) = (v.filter_profile.as_deref(), v.filter.as_deref()) else {
@@ -119,6 +116,10 @@ impl Config {
             let schema = self.view_filter_schema(vname);
             if let Err(e) = grackle_db::filter::Filter::parse(f, &schema) {
                 let msg = format!("{e:#}");
+                // `view_filter_schema` holds typed declarations only. Computed
+                // and stamped fields are absent, so a field unknown here may
+                // exist at build. The build parses the filter again with the
+                // full schema and reports a real typo then.
                 if msg.contains("unknown field") {
                     continue;
                 }
@@ -128,10 +129,6 @@ impl Config {
         Ok(())
     }
 
-    /// One computed field: a CEL expression over the row, whose return type
-    /// the checker infers. The name is free, so a site computes whatever
-    /// column it likes. `whose` names the table for errors. Returns the
-    /// inferred type so the caller can gate where an embedding may live.
     fn check_computed_field(
         &self,
         fname: &str,
@@ -142,8 +139,6 @@ impl Config {
             Field::Expr(src) => grackle_db::FieldExpr::infer(src, &self.field_expr_schema())
                 .map(|e| e.returns())
                 .map_err(|e| anyhow::anyhow!("{whose}: field {fname:?}: {e}")),
-            // A computed column is derived from the row; a bare literal renders
-            // nothing, so it is a config mistake rather than a silent no-op.
             Field::Value(_) => {
                 anyhow::bail!(
                     "{whose}: field {fname:?} must be an expression, not a literal value"
@@ -174,8 +169,6 @@ impl Config {
         {
             let schema = self.field_expr_schema();
             for (name, e) in &cfg.schema.search.index {
-                // Weight zero contributes nothing to any score, so the stream
-                // is dead config.
                 if e.boost == 0 {
                     anyhow::bail!(
                         "[schema.search.index] {name}: boost = 0 indexes \
@@ -207,7 +200,10 @@ impl Config {
                 };
                 crate::schema::typed(ty, field, val, &format!("view {vname}"))?;
             }
-            // A view with no path never lands; theme on it is dead.
+            // `resolve_default_content` runs before this and clears the route of
+            // a view whose default_content file does not embed it.
+            // `declared_query_only` is the state before that, so these two
+            // checks judge what the site wrote.
             if v.declared_query_only && v.theme.is_some() {
                 anyhow::bail!(
                     "[views.{vname}] declares a theme but no `path`, so \
@@ -217,7 +213,6 @@ impl Config {
                      the theme."
                 );
             }
-            // Fold shells need a landing.
             if v.declared_query_only {
                 if let Some(s) = v
                     .shell
@@ -235,9 +230,7 @@ impl Config {
             }
             for (fname, f) in &v.fields {
                 let ty = self.check_computed_field(fname, f, &format!("view {vname}"))?;
-                // The embed pass reads [schema.fields] only, so a view's
-                // embedding would never be embedded. Refuse it rather than
-                // let it sit inert.
+                // `embedding_field` reads [schema.fields] only.
                 if ty == grackle_db::Type::Embedding {
                     anyhow::bail!(
                         "view {vname}: field {fname:?} is an embedding, and an \
@@ -255,7 +248,6 @@ impl Config {
         }
         let mut embeddings: Vec<&str> = Vec::new();
         for (fname, f) in &cfg.schema.fields {
-            // `queryable` is a bool column, spelled as a predicate.
             if fname == "queryable" {
                 let src = f.as_expr().with_context(|| {
                     "[schema.fields]: queryable must be a predicate expression".to_string()
@@ -274,8 +266,7 @@ impl Config {
                 _ => {}
             }
         }
-        // One site, one embedding: `embedding_similarity` reads the site
-        // embedding, so a second field would be dead config.
+        // `embedding_field` takes the first match and ignores the rest.
         if embeddings.len() > 1 {
             anyhow::bail!(
                 "[schema.fields]: {} embedding fields ({}) — a site embeds \
@@ -284,7 +275,6 @@ impl Config {
                 embeddings.join(", ")
             );
         }
-        // archives
         {
             let mut declared: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
             for (cname, c) in &cfg.collections {
@@ -322,6 +312,9 @@ impl Config {
                 .filter(|(_, ty)| **ty == crate::schema::FieldType::List)
                 .map(|(n, _)| n.as_str())
                 .collect();
+            // Only a list field links its members to an archive page
+            // (`archive_url`), and `archive_view` returns None when two views
+            // group by the field with no declared owner.
             for field in &list_fields {
                 let views: Vec<&str> = cfg
                     .views
@@ -361,6 +354,9 @@ impl Config {
                 } else {
                     v.route.iter().map(String::as_str).collect()
                 };
+                // "probe" stands in for a key. `archive_route_fill` fills only
+                // key, the field name and axis tokens, so the render fails on
+                // any token `archive_url` could not fill at build time.
                 for tmpl in tmpls {
                     archive_route_fill(
                         tmpl,
@@ -377,7 +373,6 @@ impl Config {
                 }
             }
         }
-        // trail must name a subdivision chain.
         for (cname, c) in &cfg.collections {
             let Some(name) = c.trail.as_deref() else {
                 continue;
@@ -427,7 +422,6 @@ impl Config {
                 }
             }
         }
-        // LocalizedStr member maps
         {
             let (axis_label, known, canon): (String, Vec<&str>, Option<&str>) =
                 match cfg.pairing_axis() {
@@ -580,7 +574,8 @@ impl Config {
                     referenced.push(key);
                 }
             }
-            // Base i18n keys may be unreferenced; site keys must be used.
+            // The engine reads base keys by name from code ("home", "page",
+            // "search" and so on), so no config reference names them.
             let base_keys = base_i18n_string_keys();
             for key in cfg.i18n.strings.keys() {
                 if !base_keys.contains(key) && !referenced.iter().any(|r| r == key) {
@@ -592,7 +587,6 @@ impl Config {
                 }
             }
         }
-        // intro/content exclusivity
         {
             let mut claimed: BTreeMap<&str, &str> = BTreeMap::new();
             for (vname, v) in &cfg.views {
@@ -666,7 +660,8 @@ impl Config {
     }
 }
 
-/// Base `[i18n.strings]` keys; read from [`BASE`] so the allowlist cannot drift.
+// After `merge_base` the site's strings and the base's strings are one
+// table, so the merged config cannot tell a base key from a site key.
 fn base_i18n_string_keys() -> &'static std::collections::HashSet<String> {
     use std::collections::HashSet;
     use std::sync::OnceLock;

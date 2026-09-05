@@ -1,15 +1,13 @@
-//! Liquid-shaped tag/var scanner.
+//! Scanner for the Liquid tag shapes `{% name args %}` and `{{ expr }}`.
 //!
-//! Walks `{% ... %}` and `{{ ... }}`, expands registered widgets, and asks the
-//! caller what each recognised tag or variable becomes. Unknown constructs
-//! stay verbatim.
+//! The engine runs this over source text before the markdown render, so what
+//! a handler returns is source text and may hold markdown. The handlers live
+//! in `crate::tags`.
 
 use anyhow::{bail, Result};
 use grackle_source::config::WidgetDef;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A tag's leading name and the remainder (its arguments), e.g. `image` and
-/// `right a/b.png` or `youtube` and `id="x"`.
 fn split_name(inner: &str) -> (&str, &str) {
     match inner.split_once(char::is_whitespace) {
         Some((n, a)) => (n, a.trim()),
@@ -17,15 +15,13 @@ fn split_name(inner: &str) -> (&str, &str) {
     }
 }
 
-/// A widget argument's value: a quoted literal, or a bare expression evaluated
-/// against the row in the filter language.
+/// A quoted value is `Literal`. A bare value is `Expr`, and the caller's
+/// `eval_arg` decides what language it is in.
 enum Arg {
     Literal(String),
     Expr(String),
 }
 
-/// Parse `key="literal" key2=expr` widget arguments. A quoted value (single or
-/// double, so it may hold spaces) is a literal. A bare token is an expression.
 fn parse_args(mut rest: &str) -> Result<Vec<(String, Arg)>, String> {
     let mut args = Vec::new();
     rest = rest.trim_start();
@@ -58,9 +54,8 @@ fn parse_args(mut rest: &str) -> Result<Vec<(String, Arg)>, String> {
     Ok(args)
 }
 
-/// Fill a widget template: `{body}` takes the expanded body verbatim (trusted
-/// HTML), each `{name}` takes its argument escaped (author text). `eval_arg`
-/// evaluates a bare argument first.
+/// `{body}` is spliced unescaped because it is already expanded source text.
+/// Argument values are escaped because they are text headed for attributes.
 fn fill(
     tmpl: &str,
     args: &[(String, Arg)],
@@ -81,6 +76,8 @@ fn fill(
     Ok(s)
 }
 
+/// Also escapes `'`, which `crate::render::esc` leaves alone, because a widget
+/// template may put an argument inside a single-quoted attribute.
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -89,7 +86,8 @@ fn esc(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// Find `{% endNAME %}` after an opening paired tag. Returns (body_end, resume).
+/// The first `{% endNAME %}` closes the tag. There is no depth count, so a
+/// widget cannot nest inside itself.
 fn find_end_tag(s: &str, name: &str) -> Option<(usize, usize)> {
     let want = format!("end{name}");
     let mut idx = 0;
@@ -104,12 +102,21 @@ fn find_end_tag(s: &str, name: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// Expand liquid-shaped constructs with caller-supplied handlers.
+/// Expands every `{% name args %}` and `{{ expr }}` in `body`.
 ///
-/// - `on_tag(name, arg)`: `{% name arg %}`. `Ok(None)` leaves the tag verbatim.
-/// - `on_var(inner)`: `{{ inner }}`. `None` leaves the var verbatim.
-/// - `widgets` are `{% name arg="v" %}`, filling `{name}` holes. A `{body}`
-///   hole makes it paired (`{% endname %}`), its absence self-closing.
+/// A `{% name %}` whose name is in `widgets` fills that widget's template.
+/// Any other tag goes to `on_tag`, and `{{ expr }}` goes to `on_var`. If a
+/// handler returns `None`, the construct stays verbatim. `eval_arg` runs on
+/// each bare widget argument. `used` collects the name of every widget that
+/// fired, and the caller turns it into head fragments. `source` appears only
+/// in error messages.
+///
+/// A widget template holding `{body}` needs a matching `{% endname %}`. The
+/// text between is trimmed and expanded recursively before it is spliced in.
+/// An opener with no closer ends the scan and the rest copies verbatim.
+///
+/// Errors: a handler error, a malformed widget argument, or a paired widget
+/// with no `{% endname %}`.
 pub fn expand(
     body: &str,
     source: &str,
@@ -119,7 +126,6 @@ pub fn expand(
     mut on_var: impl FnMut(&str) -> Option<String>,
     mut eval_arg: impl FnMut(&str) -> Result<String>,
 ) -> Result<String> {
-    // Dyn so nested widget bodies don't stack `impl FnMut` layers forever.
     expand_inner(
         body,
         source,
@@ -131,6 +137,9 @@ pub fn expand(
     )
 }
 
+/// Takes `dyn` closures so the recursive call for a paired body has one
+/// instantiation. With `impl FnMut` the recursion would nest `&mut &mut ...`
+/// without bound.
 fn expand_inner(
     body: &str,
     source: &str,
@@ -212,7 +221,6 @@ fn expand_inner(
 mod tests {
     use super::*;
 
-    /// Expand with no engine tag/var handlers. Expression args echo as `[expr]`.
     fn go(body: &str, w: Option<&BTreeMap<String, WidgetDef>>) -> String {
         expand(
             body,

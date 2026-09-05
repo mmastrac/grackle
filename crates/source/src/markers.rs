@@ -1,19 +1,27 @@
-//! Marker files: tree-declared defaults. Nearest directory wins.
+//! Defaults set by marker files. A file named under `[markers]` applies
+//! its table to every row in its directory and below. Only the file's
+//! name and location matter. The file's contents are never read.
 
 use anyhow::{bail, Result};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+/// Field name to default value.
 pub type Defaults = BTreeMap<String, toml::Value>;
 
-/// Marker meaning is a definition: whole entry shadows by filename.
+/// The defaults one marker name applies, as written under `[markers]`.
+/// In the config cascade a site entry replaces the base entry of the same
+/// name as a whole.
 #[derive(Debug, Deserialize)]
 #[serde(transparent)]
 pub struct MarkerDef(pub Defaults);
 
+/// Field key to the marker file that last set it, per directory.
 type Writers = HashMap<PathBuf, BTreeMap<String, String>>;
 
+/// Sorted by name, so the message reads the same whichever file the walk
+/// reached first.
 fn conflict(a: &str, av: &toml::Value, b: &str, bv: &toml::Value) -> String {
     let mut both = [(a, av), (b, bv)];
     both.sort_by(|x, y| x.0.cmp(y.0));
@@ -23,15 +31,21 @@ fn conflict(a: &str, av: &toml::Value, b: &str, bv: &toml::Value) -> String {
     )
 }
 
+/// Defaults from marker files, keyed by directory.
 #[derive(Debug, Default)]
 pub struct Markers {
     by_dir: HashMap<PathBuf, Defaults>,
     names: Vec<String>,
+    /// Number of marker files the scan matched.
     pub found: usize,
 }
 
 impl Markers {
-    /// Uses `walker_declarations`: markers are dotfiles under `_posts`, etc.
+    /// Walks `root` once and records every marker file named in `cfg`.
+    /// Uses `walker_declarations` because `walk_tree` prunes dot names
+    /// outside collection sources, and marker files are dot names.
+    /// Returns an error when two marker files in one directory set one
+    /// key to different values.
     pub fn scan(
         root: &Path,
         cfg: &BTreeMap<String, MarkerDef>,
@@ -65,8 +79,6 @@ impl Markers {
         Ok(m)
     }
 
-    /// Same key from two markers in one directory is an error. Disjoint keys
-    /// compose.
     fn fold(
         &mut self,
         dir: &Path,
@@ -101,12 +113,17 @@ impl Markers {
         Ok(())
     }
 
+    /// Returns true when the file name of `path` is a configured marker
+    /// name, in any directory.
     pub fn is_marker(&self, path: &Path) -> bool {
         path.file_name()
             .map(|n| self.names.iter().any(|m| m == &n.to_string_lossy()))
             .unwrap_or(false)
     }
 
+    /// Returns the defaults for the file at `rel`, a path relative to the
+    /// site root. Per key, the nearest directory wins. The lookup starts
+    /// at the file's directory, so a directory path skips its own marker.
     pub fn defaults_for(&self, rel: &Path) -> Defaults {
         let mut out = Defaults::new();
         if self.by_dir.is_empty() {
@@ -132,7 +149,6 @@ impl Markers {
 mod tests {
     use super::*;
 
-    /// Build a Markers directly, bypassing the filesystem.
     fn markers(dirs: &[(&str, &str, bool)]) -> Markers {
         let mut m = Markers {
             names: vec![".hidden".into(), ".noindex".into()],
@@ -152,7 +168,6 @@ mod tests {
         let m = markers(&[("_posts/hidden", "hidden", true)]);
         let d = m.defaults_for(Path::new("_posts/hidden/2003-07-31-x.md"));
         assert_eq!(d.get("hidden").and_then(|v| v.as_bool()), Some(true));
-        // deeper still
         let d = m.defaults_for(Path::new("_posts/hidden/deep/er/x.md"));
         assert_eq!(d.get("hidden").and_then(|v| v.as_bool()), Some(true));
     }
@@ -169,7 +184,6 @@ mod tests {
 
     #[test]
     fn nearest_marker_shadows_a_shallower_one() {
-        // root says noindex, but a deeper marker says otherwise
         let m = markers(&[("", "noindex", true), ("code/legacy", "noindex", false)]);
         let deep = m.defaults_for(Path::new("code/legacy/romtool/index.html"));
         assert_eq!(deep.get("noindex").and_then(|v| v.as_bool()), Some(false));
@@ -199,7 +213,6 @@ mod tests {
         assert_eq!(d.get("hidden").and_then(|v| v.as_bool()), Some(true));
     }
 
-    /// One marker file's payload, as `[markers] ".x" = { ... }` would spell it.
     fn payload(pairs: &[(&str, toml::Value)]) -> Defaults {
         pairs
             .iter()
@@ -211,7 +224,6 @@ mod tests {
         toml::Value::String(v.into())
     }
 
-    /// Fold a sequence of markers into one directory, as `scan` would.
     fn fold_all(dir: &str, files: &[(&str, Defaults)]) -> Result<Markers> {
         let mut m = Markers::default();
         let mut writers = Writers::new();
@@ -221,8 +233,6 @@ mod tests {
         Ok(m)
     }
 
-    /// The control: composition. Two markers in one directory saying
-    /// different things is the whole reason more than one marker exists.
     #[test]
     fn two_markers_in_one_directory_with_disjoint_keys_compose() {
         let m = fold_all(
@@ -238,8 +248,6 @@ mod tests {
         assert_eq!(d.get("noindex").and_then(|v| v.as_bool()), Some(true));
     }
 
-    /// The guard. Delete the `bail!` in `fold` and this loads silently, with
-    /// the theme decided by whichever file the (unsorted) walk saw last.
     #[test]
     fn two_markers_in_one_directory_may_not_disagree_on_a_key() {
         let e = fold_all(
@@ -259,7 +267,6 @@ mod tests {
         assert!(e.contains("\"theme\""), "{e}");
         assert!(e.contains("blog/"), "{e}");
 
-        // Sorted by filename, so the walk order does not reach the message.
         let flipped = fold_all(
             "blog",
             &[
@@ -282,8 +289,6 @@ mod tests {
         );
     }
 
-    /// Agreement is legal, as in the schema merge: the walk's order is
-    /// unobservable when both files write the same value.
     #[test]
     fn two_markers_agreeing_on_a_key_is_legal() {
         let m = fold_all(
@@ -298,8 +303,6 @@ mod tests {
         assert_eq!(d.get("noindex").and_then(|v| v.as_bool()), Some(true));
     }
 
-    /// Levels are ordered, so a deeper marker overriding a shallower one is
-    /// nearest-wins even for the same key.
     #[test]
     fn the_same_key_at_two_levels_is_still_nearest_wins() {
         let mut m = Markers::default();

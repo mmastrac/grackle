@@ -1,18 +1,11 @@
-//! The dev-server inspector's payload (`/__debug/site.json`).
+//! Data behind the two inspection surfaces: the JSON at `/__debug/site.json`
+//! that `assets/debug.js` reads in the dev server, and the text blocks
+//! `grackle query explain` and `grackle query pull` print.
 //!
-//! A serialization for diagnosis, separate from `grackle export`. The export is
-//! the database as the database sees it. This is the database as a person
-//! diagnosing it needs to see it:
-//!
-//! 1. It carries what `export` skips. Route `members` and the row flags are
-//!    `#[serde(skip)]` there, and they answer "what picks this up" and "why is
-//!    this missing".
-//! 2. Members are emitted as URLs. An index only means something next to the
-//!    table it indexes. A URL joins to everything the inspector already has, so
-//!    the client needs no lookup tables and no knowledge of which table a view
-//!    ranges over.
-//!
-//! Serve-only: a build emits nothing from here.
+//! `grackle export` serializes the same database with `Route::members` and
+//! `Row::claimed` marked `#[serde(skip)]`. The inspector needs both, so this
+//! payload carries them, with members as URLs so the page joins on URL alone.
+//! Only `serve` reads `payload`. A build emits nothing from here.
 
 use anyhow::Result;
 use serde::Serialize;
@@ -48,8 +41,9 @@ struct Stats {
     load_ms: f64,
 }
 
-/// One row of any table, flattened to what the inspector shows. `table` names
-/// which one. Fields that a table has no value for are omitted.
+/// `table` is "posts" (`Config::body_held`: rendered rows outside a tree
+/// collection), "pages" (rows of a collection with `source = "."`) or
+/// "objects" (rows `SiteDb::by_name` indexes, the pictures).
 #[derive(Serialize)]
 struct Row {
     table: &'static str,
@@ -65,11 +59,8 @@ struct Row {
     shell: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     theme: Option<String>,
-    /// False for a tree row with no front matter, which is copied verbatim.
     rendered: bool,
-    /// A claimed row has no route of its own. Its landing owns the URL.
     claimed: bool,
-    /// Typed schema fields, stringified for display.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     fields: Vec<(String, String)>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,7 +80,6 @@ struct Route {
     page: Option<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     params: Vec<(String, String)>,
-    /// Member row URLs, in the order the view materialized them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     members: Vec<String>,
 }
@@ -97,8 +87,6 @@ struct Route {
 #[derive(Serialize)]
 struct View {
     name: String,
-    /// The view's `from`: the pool it ranges over. Named for the config key,
-    /// which is what a reader of the inspector has in front of them.
     #[serde(skip_serializing_if = "Option::is_none")]
     from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,11 +106,9 @@ struct View {
     route_count: usize,
 }
 
+/// JSON body of `/__debug/site.json`. Field names are a contract with
+/// `assets/debug.js`.
 pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
-    // Post `rel` is collection-relative and page `rel` is root-relative. The
-    // tree lens joins them into one filesystem, so re-root the posts from the
-    // row's own absolute path. Several collections feed this table, and only
-    // the path knows which one a row came from.
     let rel_to_root = |abs: &std::path::Path| {
         abs.strip_prefix(cfg.root())
             .unwrap_or(abs)
@@ -202,10 +188,8 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
         })
         .collect();
 
-    // A fold with no `from` ranges over routes rather than a table, so it
-    // carries no `members`: the render passes re-evaluate its filter. The set
-    // is real all the same, so evaluate it here. An empty list would read as
-    // "this fold has no members".
+    // A view with no `from` leaves `Route::members` empty. Its members are
+    // routes, so the view filter is run over `db.routes`.
     let pool_members = |name: &str| -> Vec<String> {
         let Some(v) = cfg.views.get(name) else {
             return Vec::new();
@@ -222,8 +206,6 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
         db.routes.matching(&pred).map(|r| r.url.clone()).collect()
     };
 
-    // Members are keys into the one row store, so the base kind does not
-    // affect how they resolve.
     let member_urls = |r: &crate::model::Route| -> Vec<String> {
         let Some(view) = r.view.as_deref() else {
             return Vec::new();
@@ -315,14 +297,14 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&p)?)
 }
 
-/// `/__debug/` is a closed namespace: anything under it belongs to the
-/// inspector, so a site page at that prefix cannot shadow it.
+/// True for `/__debug` and every path under it. The dev server answers
+/// every such path itself, so a site page cannot publish under the prefix.
 pub fn is_debug_path(path: &str) -> bool {
     path == "/__debug" || path.starts_with("/__debug/")
 }
 
-/// The inspector's own assets, embedded in the binary (serve-only, a build
-/// never emits these).
+/// Content type and bytes of an inspector file compiled into the binary.
+/// The dev server builds `/__debug/site.json` from `payload` instead.
 pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
         "/__debug" | "/__debug/" => Some((
@@ -341,9 +323,9 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     }
 }
 
-/// A typed field as one display string. The inspector shows values. An int and
-/// a string that both read `4` look the same here, and the schema is one click
-/// away when the difference matters.
+/// One display string for a field value. A list keeps its string items,
+/// joined by ", ", and drops `Content` blocks. `Null` gives "". Every other
+/// variant gives its JSON.
 pub fn value_text(v: &crate::filter::Value) -> String {
     use crate::filter::Value as V;
     match v {
@@ -363,14 +345,9 @@ pub fn value_text(v: &crate::filter::Value) -> String {
     }
 }
 
-/// Filterable facts `grackle explain` prints for a row: `collection`,
-/// `shell`, `rule`, `rendered`, `front_mattered` (with provenance),
-/// `output`, and `strong_url` when present.
-///
-/// `collection` + `rule` answer which scope and glob claimed the file.
-/// `rendered` is the stored `shell::renders` bit (sidecars can disagree with
-/// a re-derivation from the block alone). `output` is join: where the row
-/// lands, or why it does not (`claimed` / `on demand` / embed-addressed).
+/// Text block of a row's routing facts, as `grackle query explain` prints it.
+/// The `output` dash names why the row has no route. `strong_url` prints only
+/// on a row that has one.
 pub fn row_facts(r: &crate::model::Row) -> String {
     let identity = match (r.front_mattered, r.sidecar) {
         (false, _) => "false".to_string(),
@@ -397,19 +374,15 @@ pub fn row_facts(r: &crate::model::Row) -> String {
     )
 }
 
-/// The join's two list fields, as `explain` prints them.
-///
-/// A capped list rather than a count: on grack.com five or six listings carry
-/// one post and a fold's `inputs` is the whole site, so the useful shape is
-/// "the first few, and how many there are". Sorted at construction, so what a
-/// reader sees is stable across runs.
+/// A key list as `grackle query explain` prints it: the count, the first 8
+/// keys, then how many more. Keys arrive sorted from load.
 pub fn join_list(name: &str, keys: &[crate::model::Key]) -> String {
     let lines: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
     capped_list(name, &lines)
 }
 
-/// `join_list`'s shape over already-rendered lines, what `pull` prints its edge
-/// list and its work order with. One formatter, so both surfaces cap alike.
+/// `join_list` over ready lines, shared with `grackle query pull`. The
+/// 11-wide label column matches the lines `explain` prints around it.
 pub fn capped_list(name: &str, lines: &[String]) -> String {
     const SHOWN: usize = 8;
     if lines.is_empty() {
@@ -425,23 +398,10 @@ pub fn capped_list(name: &str, lines: &[String]) -> String {
     out
 }
 
-/// The rest of `explain`'s row block: the cascade keys the engine reads off the
-/// row by name, then every other declared field.
-///
-/// A cascade key is two things at once. The base declares `theme`, `shell` and
-/// `slot` in its base `[schema]`, so a marker's or a rule's value for one of
-/// them travels the same typed cascade as any other field. That makes each one
-/// a named field on `Row` and a column in `Row.fields`, so a surface printing
-/// the named field and then dumping the columns prints it twice.
-///
-/// The named line wins and the dump skips the name, matching the facts pass's
-/// resolution for `shell`. Only the named line can answer for a row that
-/// resolved nothing: the dump prints a field only where a value landed, so its
-/// silence reads the same as "no such key". Hence `-` for an unresolved `theme`
-/// or `slot`.
-///
-/// `row_facts` prints `shell` one block up, beside `front_mattered` and the
-/// output URL. The skip below covers the cascade list.
+/// The rest of `explain`'s row block: `slot`, `theme`, then every other
+/// declared field. The cascade keys (`theme`, `shell`, `slot`) are columns
+/// in `Row.fields` and print on their own lines, `shell` in `row_facts`, so
+/// the loop skips them.
 pub fn row_fields(r: &crate::model::Row) -> String {
     let slot = match r.fields.get("slot") {
         Some(grackle_db::Value::Str(s)) => s.as_str(),

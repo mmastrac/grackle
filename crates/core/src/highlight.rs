@@ -1,40 +1,22 @@
-//! A compact syntax highlighter for the four token classes the theme colours
-//! (`_rouge.scss`): keyword `k`, string `s`, comment `c1`, name `n`. Numbers,
-//! operators, punctuation and whitespace are emitted plain and render in the
-//! default colour.
-//!
-//! This is a lexer rather than a grammar. For a four-colour palette, lexing
-//! comments, strings and words is the whole job, and a full highlighter
-//! (syntect and its bundled Sublime grammars) is a heavy dependency for a
-//! handful of posts, one that lacks the nasm grammar this corpus needs. A
-//! language here is a comment style, a set of string quotes, and a keyword
-//! list.
-//!
-//! Escaping matches `markdown::escape_code`: `&`, `<` and `>` only, so a
-//! highlighted block escapes the same bytes an unhighlighted one does.
+//! Span classes are rouge's token classes: `k` keyword, `n` name, `s`
+//! string, `c1` comment. `markdown.rs` wraps the output in rouge's
+//! `highlighter-rouge` markup. Block comments also get `c1`.
 
 use std::fmt::Write as _;
 
 struct Lang {
-    /// Line-comment markers (`//`, `#`, `;`). To end of line.
     line: &'static [&'static str],
-    /// Block-comment `(open, close)`, if any.
     block: Option<(&'static str, &'static str)>,
-    /// String quote characters. `\` escapes the next byte.
     strings: &'static [char],
     keywords: &'static [&'static str],
 }
 
-/// The languages this corpus fences: rust, c, nasm, bash, java, yaml, json.
-/// `text` and anything unknown return `None` and render plain.
 fn lang(name: &str) -> Option<Lang> {
     let l = match name {
         "rust" => Lang {
-            // Char literals share `'` with lifetimes (`'a`), which a byte lexer
-            // can't tell apart, so rust strings are `"` only. A mis-coloured
-            // lifetime is worse than an uncoloured char literal.
             line: &["//"],
             block: Some(("/*", "*/")),
+            // Only `"`: a lifetime tick (`'a`) would read as an unclosed string.
             strings: &['"'],
             keywords: &[
                 "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else",
@@ -116,14 +98,12 @@ fn lang(name: &str) -> Option<Lang> {
             block: None,
             strings: &['"', '\''],
             keywords: &[
-                // instructions
                 "mov", "movzx", "movsx", "lea", "add", "sub", "mul", "imul", "div", "idiv", "inc",
                 "dec", "and", "or", "xor", "not", "neg", "shl", "shr", "sal", "sar", "cmp", "test",
                 "jmp", "je", "jne", "jz", "jnz", "jg", "jge", "jl", "jle", "ja", "jb", "call",
-                "ret", "push", "pop", "seto", "sete", "setne", "nop", "syscall",
-                // registers
-                "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "eax", "ebx", "ecx", "edx",
-                "esi", "edi", "al", "bl", "cl", "dl",
+                "ret", "push", "pop", "seto", "sete", "setne", "nop", "syscall", "rax", "rbx",
+                "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "eax", "ebx", "ecx", "edx", "esi", "edi",
+                "al", "bl", "cl", "dl",
             ],
         },
         "bash" | "sh" | "shell" => Lang {
@@ -140,6 +120,7 @@ fn lang(name: &str) -> Option<Lang> {
             line: &["#"],
             block: None,
             strings: &['"', '\''],
+            // yes, no, on and off are YAML 1.1 booleans.
             keywords: &["true", "false", "null", "yes", "no", "on", "off"],
         },
         "json" => Lang {
@@ -153,9 +134,11 @@ fn lang(name: &str) -> Option<Lang> {
     Some(l)
 }
 
-/// Highlights `code` in `name`, or plain-escapes it if the language is unknown.
-/// The result is the inner HTML of a `<code>` element. The caller owns the
-/// Rouge wrappers.
+/// Returns `code` as HTML with rouge's token classes on spans.
+///
+/// If `name` is not a listed language, this returns the escaped code with no
+/// spans. Quotes stay literal. The caller must place the output as element
+/// content.
 pub fn render(name: &str, code: &str) -> String {
     let Some(l) = lang(name) else {
         return escape_plain(code);
@@ -166,14 +149,12 @@ pub fn render(name: &str, code: &str) -> String {
     while i < b.len() {
         let rest = &code[i..];
 
-        // Line comment -> end of line.
         if l.line.iter().any(|m| rest.starts_with(m)) {
             let end = i + rest.find('\n').unwrap_or(rest.len());
             span(&mut out, "c1", &code[i..end]);
             i = end;
             continue;
         }
-        // Block comment -> past the close delimiter (or EOF if unterminated).
         if let Some((open, close)) = l.block {
             if rest.starts_with(open) {
                 let after = &code[i + open.len()..];
@@ -187,14 +168,12 @@ pub fn render(name: &str, code: &str) -> String {
             }
         }
         let c = b[i] as char;
-        // String -> past the matching quote, honouring `\` escapes.
         if c.is_ascii() && l.strings.contains(&c) {
             let end = string_end(b, i, b[i]);
             span(&mut out, "s", &code[i..end]);
             i = end;
             continue;
         }
-        // Word -> keyword or name.
         if c == '_' || c.is_ascii_alphabetic() {
             let mut j = i + 1;
             while j < b.len() && (b[j] == b'_' || (b[j] as char).is_ascii_alphanumeric()) {
@@ -209,7 +188,6 @@ pub fn render(name: &str, code: &str) -> String {
             i = j;
             continue;
         }
-        // Anything else renders in the default colour. Advance one whole char.
         let n = utf8_len(b[i]);
         escape_into(&mut out, &code[i..i + n]);
         i += n;
@@ -217,7 +195,9 @@ pub fn render(name: &str, code: &str) -> String {
     out
 }
 
-/// The byte index just past a string that opened at `start` with quote `q`.
+// After a backslash `i` can land on a UTF-8 continuation byte. A continuation
+// byte differs from every ASCII quote, so the loop steps over it and the
+// returned index is a char boundary.
 fn string_end(b: &[u8], start: usize, q: u8) -> usize {
     let mut i = start + 1;
     while i < b.len() {
@@ -230,6 +210,8 @@ fn string_end(b: &[u8], start: usize, q: u8) -> usize {
     b.len()
 }
 
+// Every token end in `render` is a char boundary, so `lead` is a lead byte
+// and the `_` arm only sees 0xf0 and above.
 fn utf8_len(lead: u8) -> usize {
     match lead {
         0x00..=0x7f => 1,
@@ -256,9 +238,8 @@ fn escape_into(out: &mut String, s: &str) {
     }
 }
 
-/// HTML-escapes `&`, `<` and `>`, the escaping that code blocks and inline
-/// `<code>` share. Quotes pass through: comrak's escaper yields `&quot;` and a
-/// diff on every code span holding a double quote.
+/// Escapes `&`, `<` and `>` for element content. comrak's escaper would also
+/// turn `"` into `&quot;`.
 pub(crate) fn escape_plain(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     escape_into(&mut o, s);
@@ -284,8 +265,6 @@ mod tests {
         assert_eq!(render("brainfuck", "x>y"), "x&gt;y");
     }
 
-    /// Rouge leaves quotes unescaped, so a highlighted block keeps a string's
-    /// own quotes verbatim inside the span.
     #[test]
     fn quotes_are_not_escaped_inside_strings() {
         let out = render("c", "char* s = \"a\";");

@@ -1,53 +1,47 @@
-//! Tree-filled slots: `.slots/` directories fill named slots for every row
-//! beneath them. Filename = slot name = key; content = fill; resolution is
-//! nearest-wins up the source path, the same ascent as asset names and
-//! markers.
-//!
-//! Extension picks the pipeline: `.md` renders through comrak into an `Html`
-//! part; `.html` is trusted markup with links resolved. The block-arity rule
-//! applies at load: a fill destined for a phrasing-only element (`<p>`,
-//! `<h2>`) must render to exactly one block, which unwraps to its inline
-//! content, and any other count is an error. Flow elements (`<div>`,
-//! `<footer>`) take any number of blocks verbatim.
+//! `.slots/` directories beside content fill named slots of the theme root
+//! for the directory that holds them and everything below. `<slot>.md`
+//! renders through comrak. `<slot>.html` is verbatim markup with links
+//! resolved. `<slot>.<lang>.md` is the fill for one language. Lookup is
+//! nearest directory wins. Fills load once per site and every theme reads
+//! the same set. Rendering happens once per page.
 
 use anyhow::{bail, Context, Result};
 use grackle_source::store::{NotContent, THEMES};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// One fill, unrendered: rendering happens per consuming page.
+/// One fill as loaded, before rendering.
 #[derive(Debug)]
 pub struct Fill {
-    /// The authored source, unrendered.
+    /// Source text as read from the file.
     pub raw: String,
-    /// "md" renders through comrak (links resolved); "html" is verbatim.
+    /// `"md"` or `"html"`. Loading refuses any other extension.
     pub ext: String,
-    /// The directory whose `.slots/` owns this fill. Relative source links in
-    /// the fill resolve from here.
+    /// The directory holding the `.slots/` directory. Relative links in the
+    /// fill resolve from here.
     pub owner: PathBuf,
-    /// Source path, for error messages.
+    /// Path of the fill.
     pub file: PathBuf,
 }
 
-/// A fill rendered for one consumer, in both shapes the arity rule can
-/// demand. `inline` is present iff the rendered fill is exactly one block.
+/// A fill rendered for one page.
 #[derive(Debug)]
 pub struct RenderedFill {
-    /// The rendered fill, blocks intact, what a flow element receives.
+    /// The rendered html, every top-level block.
     pub blocks: String,
-    /// The single block's inner HTML, what a phrasing element receives.
-    /// `None` when the fill has zero or multiple blocks.
+    /// Inner html of the one top-level element. `Some` only when
+    /// `block_count` is 1 and that block is an element with a closing tag.
     pub inline: Option<String>,
-    /// Top-level block count, for arity errors.
+    /// Top-level nodes in `blocks`: elements, void elements and text runs.
     pub block_count: usize,
-    /// Source path, for error messages.
+    /// Path of the fill, for error messages.
     pub file: PathBuf,
 }
 
 impl Fill {
-    /// Render this fill for one consumer. `resolve` sees each link
-    /// destination, in markdown via the comrak AST, in `.html` fills
-    /// via the stage-B rewriter.
+    /// Renders the fill through `resolve`, the same link resolver page
+    /// content uses. Markdown goes through comrak. Html only has its links
+    /// resolved.
     pub fn render(
         &self,
         resolve: &dyn Fn(crate::links::Cite, &str) -> anyhow::Result<Option<String>>,
@@ -65,30 +59,25 @@ impl Fill {
     }
 }
 
-/// All `.slots/` fills in the tree, keyed by (directory, slot name).
+/// Every fill in the site, keyed by owner directory then stem.
 #[derive(Debug, Default)]
 pub struct SlotFills {
     by_dir: BTreeMap<PathBuf, BTreeMap<String, Fill>>,
 }
 
 impl SlotFills {
-    /// Scan the tree for `.slots/` directories, pruning what the site's
-    /// `exclude` and the dot/underscore convention call not-content, through
-    /// the same `NotContent` the content walk reads. Fills are content held
-    /// in dot-directories, so the route walk never sees them.
+    /// Scans `root` for `.slots/` directories. The scan prunes with the
+    /// same `NotContent` as the content walk and skips directories whose
+    /// name starts with `.` or `_`. `.slots` is the one exception.
     pub fn load(root: &Path, not: &NotContent) -> Result<SlotFills> {
         let mut fills = SlotFills::default();
         walk(root, root, not, &mut fills)?;
         Ok(fills)
     }
 
-    /// Resolve a slot for a row whose source lives in `dir`: the nearest
-    /// `.slots/<name>.*` ascending from `dir` to the root wins. Within a
-    /// directory, the pairing-axis member wins: `nav.fr.md` beside `nav.md`
-    /// is the suffix convention rows use, and the dotted stem is the
-    /// localized slot name. The base file is the canonical member, so a
-    /// page's chrome follows its language the way its trail does, and a
-    /// member with no localized fill inherits the canonical one.
+    /// Returns the fill for `slot` nearest to `dir`, climbing to `root`.
+    /// In each directory `<slot>.<lang>` is tried before `<slot>`, so a
+    /// nearer plain fill beats a farther localized one.
     pub fn resolve(&self, root: &Path, dir: &Path, slot: &str, lang: &str) -> Option<&Fill> {
         let localized = format!("{slot}.{lang}");
         let mut cur = dir;
@@ -105,17 +94,18 @@ impl SlotFills {
         }
     }
 
-    /// Every fill in the tree, sorted: (stem as authored, source file).
-    /// `nav.fr` is one stem, that is what `resolve` compares against.
+    /// Every fill as `(stem, file)`, ordered by directory then stem. A
+    /// localized stem keeps its suffix: `nav.fr`.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Path)> + '_ {
         self.by_dir
             .values()
             .flat_map(|m| m.iter().map(|(stem, f)| (stem.as_str(), f.file.as_path())))
     }
 
-    /// Every `chrome.html` cluster override, in directory order:
-    /// (owner directory, source file, source text). The theme loader
-    /// registers each as a variant of the `chrome` kind.
+    /// Every `chrome.html` fill as `(owner directory, file, source text)`,
+    /// ordered by directory. Theme loading calls this before
+    /// `check_chrome_fills` runs, so other spellings of `chrome` are
+    /// skipped here and refused there.
     pub fn chrome_sources(&self) -> Vec<(PathBuf, PathBuf, String)> {
         self.by_dir
             .iter()
@@ -126,8 +116,9 @@ impl SlotFills {
             .collect()
     }
 
-    /// The fill for a phrasing-only element: exactly one block, unwrapped.
-    /// Zero or several blocks returns an error naming the file and the count.
+    /// Returns the inner html of a one-block fill, for a slot element that
+    /// takes phrasing content only. Any other shape is an error naming the
+    /// file and the block count.
     pub fn inline_or_err(fill: &RenderedFill) -> Result<&str> {
         fill.inline.as_deref().ok_or_else(|| {
             anyhow::anyhow!(
@@ -140,11 +131,8 @@ impl SlotFills {
     }
 }
 
-/// The cluster override is `chrome.html` in any directory's `.slots/`,
-/// positional like every other fill. It is a fragment rather than a fill, so
-/// two spellings that would silently not apply are refused by name: a
-/// markdown flavour, and a locale suffix (the holes it places fill with
-/// localized parts already).
+/// Refuses `chrome.md` and `chrome.<lang>.html`. `chrome_sources` reads
+/// `chrome.html` only, so either spelling would load with nothing reading it.
 pub fn check_chrome_fills(fills: &SlotFills, _root: &Path) -> Result<()> {
     for (stem, file) in fills.iter() {
         if stem == "chrome" && file.extension().is_some_and(|e| e == "html") {
@@ -164,14 +152,11 @@ pub fn check_chrome_fills(fills: &SlotFills, _root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Fills nothing will ever read: a stem no theme's identity slots name.
-/// These are warnings, since a spare fill for an uninstalled theme should not
-/// fail a build.
+/// Returns one warning per fill whose stem names no slot in `known`. A
+/// stem `<slot>.<loc>` with `loc` in `locales` counts as `<slot>`.
 pub fn unknown_stems(fills: &SlotFills, known: &[&str], locales: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     for (stem, file) in fills.iter() {
-        // `nav.fr` is `nav` in French, but only where `fr` is declared;
-        // `nav.frr` is its own stem, and its own dead name.
         let slot = match stem.rsplit_once('.') {
             Some((base, loc)) if locales.contains(&loc) => base,
             _ => stem,
@@ -179,9 +164,8 @@ pub fn unknown_stems(fills: &SlotFills, known: &[&str], locales: &[&str]) -> Vec
         if known.contains(&slot) {
             continue;
         }
-        // `resolve` compares stems byte for byte, so `Nav.md` fills nothing
-        // even on a filesystem that would call it `nav.md`. That makes a case
-        // variant the one wrong spelling worth naming outright.
+        // Stems match byte for byte, so `Nav.md` fills nothing even on a
+        // case-insensitive filesystem. The hint names that case.
         let lowered = slot.to_ascii_lowercase();
         let hint = known
             .iter()
@@ -214,9 +198,7 @@ fn walk(root: &Path, dir: &Path, not: &NotContent, fills: &mut SlotFills) -> Res
             load_dir(dir, &p, fills)?;
             continue;
         }
-        // Skip dot/underscore directories (Jekyll convention), except `.slots`
-        // above. Site-root `themes/` is engine vocabulary; everything else the
-        // site's `exclude` may prune. The clauses `store::walk_tree` applies.
+        // Same pruning as the content walk in `grackle_source::store`.
         if name.starts_with('.') || name.starts_with('_') {
             continue;
         }
@@ -232,9 +214,8 @@ fn walk(root: &Path, dir: &Path, not: &NotContent, fills: &mut SlotFills) -> Res
     Ok(())
 }
 
-/// The two files claiming one slot, as "nav.html is verbatim markup, nav.md
-/// renders through comrak". Ordered by filename so the message reads the same
-/// however `read_dir` hands them over, since the scan is unsorted.
+/// Names both files with their pipelines, sorted by path so the message
+/// reads the same whichever order `read_dir` returned them in.
 fn conflict(a: &Path, b: &Path) -> String {
     let mut both = [a, b];
     both.sort();
@@ -247,7 +228,6 @@ fn conflict(a: &Path, b: &Path) -> String {
     )
 }
 
-/// What a fill's extension makes of it, phrased for the collision message.
 fn pipeline(p: &Path) -> &'static str {
     match p.extension().and_then(|e| e.to_str()) {
         Some("md") => "renders through comrak",
@@ -264,8 +244,6 @@ fn load_dir(owner: &Path, slots_dir: &Path, fills: &mut SlotFills) -> Result<()>
         let Some(ext) = p.extension().map(|s| s.to_string_lossy().to_string()) else {
             continue;
         };
-        // Asked before the file is read, so a fill the engine cannot run never
-        // reaches the map and can never be one half of a collision below.
         if !matches!(ext.as_str(), "md" | "html") {
             bail!(
                 "{}: unknown slot fill extension .{ext} (md renders, html is verbatim)",
@@ -275,15 +253,6 @@ fn load_dir(owner: &Path, slots_dir: &Path, fills: &mut SlotFills) -> Result<()>
         let text = std::fs::read_to_string(&p)
             .with_context(|| format!("reading slot fill {}", p.display()))?;
         let slot = fills.by_dir.entry(owner.to_path_buf()).or_default();
-        // Two files in one `.slots/` resolving to one key are unordered
-        // peers: `resolve` walks directory levels, and nearness ranks levels
-        // rather than files at one level, so neither can win.
-        //
-        // The only reachable shape is two extensions, since a directory
-        // cannot hold two files of one name. The markers' exemption for
-        // agreeing duplicates does not carry over: `.md` renders and `.html`
-        // is trusted verbatim, so even byte-identical files are two different
-        // fills.
         if let Some(prev) = slot.get(&stem) {
             bail!(
                 "{} — two files in {} fill slot {stem:?}. Extension picks the \
@@ -309,15 +278,16 @@ fn load_dir(owner: &Path, slots_dir: &Path, fills: &mut SlotFills) -> Result<()>
     Ok(())
 }
 
-/// Count top-level blocks in well-formed HTML and, when there is exactly one
-/// element, return its inner HTML. Comrak output is well-formed by
-/// construction; a hand-written `.html` fill that isn't will miscount and
-/// the arity error names the file.
+/// Counts top-level nodes in `html` and returns the inner html of the
+/// first element when the count is 1. Elements, void elements and text
+/// runs each count once. Comments are skipped. The tag scan trusts the
+/// markup: a hand-written `.html` fill with unbalanced tags miscounts, and
+/// the error at `inline_or_err` names the file.
 fn block_shape(html: &str) -> (usize, Option<String>) {
     let s = html.trim();
     let mut depth = 0usize;
     let mut count = 0usize;
-    let mut first_inner: Option<(usize, usize)> = None; // inner span of first top-level element
+    let mut first_inner: Option<(usize, usize)> = None;
     let mut i = 0;
     let b = s.as_bytes();
     let mut open_end = 0usize;
@@ -342,13 +312,11 @@ fn block_shape(html: &str) -> (usize, Option<String>) {
                 }
                 depth += 1;
             } else if depth == 0 {
-                // void element at top level is its own block
                 count += 1;
             }
             i += close;
         } else {
             if depth == 0 && !s[i..].chars().next().is_some_and(char::is_whitespace) {
-                // bare text at top level counts as a block once
                 count += 1;
                 let end = s[i..].find('<').map(|e| i + e).unwrap_or(s.len());
                 i = end;
@@ -408,9 +376,8 @@ mod tests {
         assert_eq!(n, 1);
     }
 
-    /// Write a site tree under the system temp dir and scan it. `who` names
-    /// the caller: unit tests run in parallel threads, and a shared scratch
-    /// directory means one test loads another's fills.
+    /// `who` keeps each test's scratch directory apart, since tests run in
+    /// parallel threads.
     fn tree(who: &str, files: &[(&str, &str)]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("grackle-slots-{who}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -422,8 +389,6 @@ mod tests {
         dir
     }
 
-    /// Delete the `bail!` in `load_dir` and this loads silently, with the
-    /// slot filled by whichever file `read_dir` handed over last.
     #[test]
     fn two_fills_of_one_stem_in_one_directory_is_an_error() {
         let dir = tree(
@@ -440,7 +405,6 @@ mod tests {
         assert!(e.contains("nav.html"), "{e}");
         assert!(e.contains("nav.md"), "{e}");
         assert!(e.contains("fill slot \"nav\""), "{e}");
-        // Sorted by filename so read_dir order does not reach the message.
         assert!(e.find("nav.html") < e.find("nav.md"), "{e}");
         assert_eq!(
             conflict(Path::new(".slots/nav.md"), Path::new(".slots/nav.html")),
@@ -448,8 +412,6 @@ mod tests {
         );
     }
 
-    /// A locale suffix is a different slot name; the base file is the default
-    /// locale.
     #[test]
     fn a_locale_suffix_is_a_different_slot_not_a_collision() {
         let dir = tree(
@@ -472,8 +434,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Delete the body of `unknown_stems` and this goes silent, leaving
-    /// `.slots/copyrite.md` read, keyed, and ignored on every build.
     #[test]
     fn a_fill_naming_no_slot_is_reported_with_the_knowns() {
         let dir = tree(
@@ -490,13 +450,9 @@ mod tests {
         assert_eq!(w.len(), 1, "only the misspelt one is dead: {w:?}");
         assert!(w[0].contains("copyrite.md"), "{}", w[0]);
         assert!(w[0].contains("\"copyrite\""), "{}", w[0]);
-        // The knowns, so the fix is readable off the message.
         assert!(w[0].contains("copyright, nav"), "{}", w[0]);
     }
 
-    /// `resolve` compares stems byte for byte, so `Nav.md` fills nothing on
-    /// every filesystem, including the ones that would call it `nav.md`. That
-    /// is the one dead name worth spelling out.
     #[test]
     fn a_case_variant_of_a_known_slot_says_so() {
         let dir = tree("case-variant", &[(".slots/Nav.md", "[home](/)")]);
@@ -508,8 +464,6 @@ mod tests {
         assert!(w[0].contains("case counts"), "{}", w[0]);
     }
 
-    /// A localized fill is `{slot}.{locale}`, so `nav.fr` is `nav` where `fr`
-    /// is declared, and only there. `nav.frr` is its own dead name.
     #[test]
     fn a_localized_fill_is_known_when_its_locale_is() {
         let dir = tree(
@@ -527,8 +481,6 @@ mod tests {
         assert!(w[0].contains("nav.frr.md"), "{}", w[0]);
     }
 
-    /// Directory levels are ordered, so the same stem deeper in the tree wins
-    /// by nearness.
     #[test]
     fn the_same_stem_at_two_levels_is_still_nearest_wins() {
         let dir = tree(
@@ -553,9 +505,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The `.slots/` scan prunes what the site's `exclude` calls not-content,
-    /// so it cannot drift from the content walk. Delete the `keeps_dir` clause
-    /// in `walk` and the excluded fill loads and shadows the root's.
     #[test]
     fn an_excluded_directory_is_not_scanned_for_fills() {
         let dir = tree(
@@ -567,7 +516,6 @@ mod tests {
         );
         let not = NotContent::from_globs(&["**/vendor"], &[]).unwrap();
         let fills = SlotFills::load(&dir, &not).expect("the site tree loads");
-        // The root fill is found; the one under `vendor/` never entered the walk.
         assert_eq!(
             fills
                 .resolve(&dir, &dir.join("vendor"), "nav", "en")
@@ -578,8 +526,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The cluster override is positional html; the two spellings that
-    /// would silently not apply are refused by name.
     #[test]
     fn the_cluster_override_has_one_legal_spelling() {
         for (rel, legal) in [

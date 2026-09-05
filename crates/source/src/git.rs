@@ -1,28 +1,31 @@
-//! git as a metadata provider: each tracked file's last non-merge commit.
+//! Last commit per file, read from `git log` and cached by HEAD.
 //!
-//! Cached by HEAD. Git data changes only when a commit lands, so HEAD is the
-//! whole key: a file's last commit cannot move while HEAD stands, whatever its
-//! mtime does. Repeated builds between commits reuse the cache and skip the
-//! history walk.
+//! `git log` output is a function of HEAD, so an equal HEAD means an equal
+//! map. Builds between commits read the cache and skip the history walk.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The last commit that touched a file, overlaid as `.git.*` when
-/// `metadata = ["git"]` is set.
+/// The last non-merge commit that touched one file. The loader copies it
+/// onto the row as `git.commit`, `git.lastmod`, `git.author` and
+/// `git.comment` when the site config has `metadata = ["git"]`.
 #[derive(Clone, Debug)]
 pub struct GitMeta {
+    /// Full commit hash.
     pub commit: String,
-    /// Committer date, `YYYY-MM-DD`, the shape a `date` field takes.
+    /// Committer date as `YYYY-MM-DD`. An amend or rebase moves it.
     pub date: String,
+    /// Author name.
     pub author: String,
+    /// First line of the commit message.
     pub subject: String,
 }
 
-/// [`last_commits`], served from `cache_dir` while HEAD is unchanged. A tree
-/// with no HEAD falls through to an uncached walk.
+/// Returns [`last_commits`] for `root`, reading `cache_dir/git.txt` when the
+/// HEAD recorded there matches the current one. If `root` has no HEAD, this
+/// runs `git log` and writes no cache.
 pub fn last_commits_cached(root: &Path, cache_dir: &Path) -> HashMap<PathBuf, GitMeta> {
     let Some(head) = head(root) else {
         return last_commits(root);
@@ -43,12 +46,12 @@ fn head(root: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// `<head>\n` then one `rel\x1fcommit\x1fdate\x1fauthor\x1fsubject` line per
-/// file. The unit separator cannot appear in a path or a one-line subject.
 fn cache_file(dir: &Path) -> PathBuf {
     dir.join("git.txt")
 }
 
+// Cache file: the HEAD hash on line 1, then one line per path with the five
+// fields split on 0x1f, the same separator the `git log` format uses.
 fn read_cache(dir: &Path) -> Option<(String, HashMap<PathBuf, GitMeta>)> {
     let text = std::fs::read_to_string(cache_file(dir)).ok()?;
     let mut lines = text.lines();
@@ -91,10 +94,13 @@ fn write_cache(dir: &Path, head: &str, map: &HashMap<PathBuf, GitMeta>) {
     let _ = std::fs::write(cache_file(dir), out);
 }
 
-/// Every tracked file's last non-merge commit, root-relative. Returns an empty
-/// map when git is missing, the tree is outside a repo, or the clone is
-/// shallow. A shallow clone also warns: its truncated history would report one
-/// commit for every file, so silence would ship wrong dates.
+/// Runs `git log` under `root` and returns the last non-merge commit for each
+/// path, keyed relative to `root`. If git is missing or `root` is outside a
+/// repository, this returns an empty map.
+///
+/// A shallow clone also returns an empty map, with a warning on stderr. Its
+/// boundary commit has no parent, so `git log` reports it as the commit that
+/// added every file present there, and older files would get its date.
 pub fn last_commits(root: &Path) -> HashMap<PathBuf, GitMeta> {
     if is_shallow(root) {
         eprintln!(
@@ -104,10 +110,9 @@ pub fn last_commits(root: &Path) -> HashMap<PathBuf, GitMeta> {
         );
         return HashMap::new();
     }
-    // One walk, newest first: the first commit seen for a path is the last that
-    // touched it. `--relative` scopes paths to the site root (which may sit
-    // below the repo root) and reports them relative to it, matching `row.rel`.
-    // RS (0x1e) opens each record, US (0x1f) splits its fields.
+    // `--relative` drops commits outside `root` and prints paths relative to
+    // it, which is how `row.rel` is keyed. `root` may sit below the repository
+    // root.
     let args = [
         "log",
         "--no-merges",
@@ -118,10 +123,8 @@ pub fn last_commits(root: &Path) -> HashMap<PathBuf, GitMeta> {
     run(root, &args).map(|out| parse(&out)).unwrap_or_default()
 }
 
-/// Fold `git log` output into a path -> last-commit map. Records open with RS
-/// (0x1e). A record is its `%H\x1f%cs\x1f%an\x1f%s` header, then one path per
-/// line. Newest first, so the first record naming a path is the last commit to
-/// touch it: `or_insert` keeps it.
+// `git log` lists newest first, so the first record naming a path is its
+// last commit. `or_insert_with` keeps that one.
 fn parse(out: &str) -> HashMap<PathBuf, GitMeta> {
     let mut map = HashMap::new();
     for rec in out.split('\u{1e}') {
@@ -170,7 +173,6 @@ mod tests {
 
     #[test]
     fn newest_commit_per_path_wins() {
-        // Two records, newest first. `a.md` appears in both, so the newer wins.
         let out = "\u{1e}h1\u{1f}2026-07-20\u{1f}Ada\u{1f}fix a\n\
                    a.md\nb.md\n\n\
                    \u{1e}h0\u{1f}2026-01-01\u{1f}Ada\u{1f}add a\n\

@@ -1,10 +1,5 @@
-//! Section trees: a `.section` marker roots a subtree, and every rendered row
-//! beneath it carries the section's page tree with itself marked current. This
-//! is the downward walk that complements the breadcrumbs' upward one.
-//!
-//! Labels come from page titles, and a directory with no index page is an
-//! unlinked label. Ordering is declared per node with `order:` front matter,
-//! else lexical by label.
+//! The two trees behind a row's `section` and `outline` slots: the pages
+//! under a `.section` directory, and a page's own headings.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,8 +10,9 @@ use grackle_model::Heading;
 
 pub use grackle_model::OutlineNode as Node;
 
-/// The nearest section root that contains `rel`, by the same nearest-wins
-/// ascent as markers, buckets and slot fills. `None` when no root contains it.
+/// Returns the deepest section directory that contains `rel`. `sections`
+/// holds the directories the loader found a `.section` marker in. If no
+/// section contains `rel`, this returns `None`.
 pub fn nearest<'a>(sections: &'a [PathBuf], rel: &Path) -> Option<&'a Path> {
     sections
         .iter()
@@ -25,8 +21,6 @@ pub fn nearest<'a>(sections: &'a [PathBuf], rel: &Path) -> Option<&'a Path> {
         .map(PathBuf::as_path)
 }
 
-/// A directory node under construction: named children plus its own identity,
-/// which arrives if its index page is seen.
 #[derive(Default)]
 struct Dir {
     url: Option<String>,
@@ -70,16 +64,18 @@ impl Dir {
     }
 }
 
-/// The section tree rooted at `root` (a root-relative directory): the
-/// root's own index first, then the nested pages and directories beneath.
-/// Derived once per section per build. `current` moves per page in `to_parts`.
+/// Builds the page tree under the section directory `root`, a site-relative
+/// path. The section's own `index` page comes first and stays out of the
+/// sort. Every other level sorts by `order`, then unordered entries, ties
+/// by lowercase label. A directory with no `index` page becomes a node with
+/// `url: None` and the directory name as label.
 pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>) -> Vec<Node> {
     let mut top = Dir::default();
     let mut root_index: Option<Node> = None;
 
-    // A section tree keeps the pairing-axis canonical like every other derived
-    // set. A twin shares its original's logical rel and would otherwise collide
-    // with it node-for-node.
+    // `pairing_keep` is the pairing axis field and its canonical value. With
+    // it, one row per translation set appears. Without it, each translation
+    // would be its own entry.
     for p in db.rows.iter().filter(|p| {
         p.rendered
             && match pairing_keep {
@@ -110,7 +106,6 @@ pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>
                     children: Vec::new(),
                 });
             } else {
-                // The index page is its directory's identity.
                 let d = top.at(dirs);
                 d.url = Some(p.url.clone());
                 d.title = Some(label);
@@ -128,15 +123,14 @@ pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>
     }
 
     let mut out = Vec::new();
-    out.extend(root_index); // the section home leads, outside the sort
+    out.extend(root_index);
     out.extend(top.into_nodes());
     out
 }
 
-/// The docs sidebar: the current page's heading outline grafted under its own
-/// entry in a section tree. Only the current page's entry descends, so the
-/// rail's cost does not grow with the corpus. Collapse behaviour stays a
-/// stylesheet decision over `data-node` and `aria-current`.
+/// Returns a copy of `nodes` with `headings` inserted under the node whose
+/// url is `page_url`, ahead of that node's child pages. Every other node
+/// keeps its children as they are.
 pub fn graft_own(nodes: &[Node], page_url: &str, headings: &[Node]) -> Vec<Node> {
     nodes
         .iter()
@@ -154,8 +148,10 @@ pub fn graft_own(nodes: &[Node], page_url: &str, headings: &[Node]) -> Vec<Node>
         .collect()
 }
 
-/// A row's own page-anchored heading outline: empty unless the row
-/// opted in (`toc:`) and its rendered blocks are in hand.
+/// Returns the row's h2 and h3 headings as a tree, each url in the form
+/// `<row url>#<id>`. If the `toc` field is not the boolean `true`, or `doc`
+/// is `None`, this returns an empty list. The urls are absolute because the
+/// nodes are grafted into a section tree that other pages also show.
 pub fn own_toc(row: &grackle_model::Row, doc: Option<&crate::markdown::Doc>) -> Vec<Node> {
     if grackle_db::filter::Row::field(row, "toc") != grackle_db::Value::Bool(true) {
         return Vec::new();
@@ -167,11 +163,11 @@ pub fn own_toc(row: &grackle_model::Row, doc: Option<&crate::markdown::Doc>) -> 
         .collect()
 }
 
-/// The no-JS scrollspy hook: one rule per grafted heading, marking its rail
-/// entry while its fragment is the URL target. `html:has(#id:target)` reaches
-/// down to `a[href$="#id"]`, a correlation CSS cannot express generically. The
-/// engine emits the correlation and a custom property. What the highlight looks
-/// like is the theme's, read through `var(--spy)`.
+/// Returns a `<style>` block with one rule per heading in `own`. While a
+/// heading's id is the URL fragment, the rule sets `--spy: 1` on that
+/// heading's link inside the `section` slot. The theme's stylesheet decides
+/// what `--spy` looks like. If `own` has no anchored heading, this returns
+/// an empty string.
 pub fn target_rules(own: &[Node]) -> String {
     fn ids(nodes: &[Node], out: &mut Vec<String>) {
         for n in nodes {
@@ -198,7 +194,6 @@ pub fn target_rules(own: &[Node]) -> String {
     format!("<style>{rules}</style>")
 }
 
-/// A heading node's `#fragment` made absolute against its page.
 fn anchor(mut n: Node, page: &str) -> Node {
     if let Some(u) = &n.url {
         if u.starts_with('#') {
@@ -209,10 +204,8 @@ fn anchor(mut n: Node, page: &str) -> Node {
     n
 }
 
-/// The same recursive shape, built from the document's own headings. Nesting is
-/// by level, and a jump (h2 -> h4) nests under the nearest shallower entry.
-/// `min` and `max` bound the depth window, so a level a stylesheet hides is
-/// never emitted.
+/// Nests `hs` by level after dropping levels outside `min..=max`. A jump
+/// such as h2 then h4 nests the h4 under the h2.
 pub fn heading_tree(hs: &[Heading], min: u8, max: u8) -> Vec<Node> {
     let db_hs: Vec<grackle_db::Heading> = hs
         .iter()
@@ -238,17 +231,15 @@ fn db_to_node(n: grackle_db::OutlineNode) -> Node {
     }
 }
 
-/// The tree as `outline_entry` part maps, with the row's own entry marked
-/// `current`, holding the literal `aria-current` value.
+/// Converts `nodes` to `outline_entry` part maps. `node` is `heading` or
+/// `page` and renders as `data-node`. The entry whose url is `current_url`
+/// gets `current` set to `page`, the `aria-current` token.
 pub fn to_parts(nodes: &[Node], current_url: &str) -> Vec<PartMap> {
     nodes
         .iter()
         .map(|n| {
             let mut m = PartMap::new("outline_entry");
             m.set("label", Part::Text(n.label.clone()));
-            // What collapse rules select on: a page entry, or a heading inside
-            // one. An attribute hole, so a fragment that does not place it
-            // emits nothing.
             m.set(
                 "node",
                 Part::Text(if n.heading { "heading" } else { "page" }.into()),
@@ -269,8 +260,6 @@ pub fn to_parts(nodes: &[Node], current_url: &str) -> Vec<PartMap> {
 }
 
 #[cfg(test)]
-// The fixture at `crates/core/tests/fixtures/section-tree` covers section-tree
-// nesting.
 mod tests {
     use super::*;
 
@@ -295,8 +284,6 @@ mod tests {
         assert_eq!(t[0].children[1].url.as_deref(), Some("#a2"));
         assert!(t[1].children.is_empty());
 
-        // A jump (h2 -> h4) nests under the nearest shallower entry, and the
-        // depth window drops anything past `max`.
         let jump: Vec<Heading> = [(2, "x", "X"), (4, "deep", "Deep"), (3, "y", "Y")]
             .iter()
             .map(|(l, id, t)| Heading {

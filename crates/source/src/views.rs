@@ -1,4 +1,4 @@
-//! Views become routes: resolve queries into row sets, partitions, and `Route`s.
+//! Turns view declarations into routes and routeless member sets.
 
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
@@ -9,7 +9,7 @@ use grackle_db::filter;
 use grackle_db::template;
 use grackle_model::{route_schema, row_schema, AxisMember, Route, SiteDb, ViewRows};
 
-/// One `group_by` key: sort component, display (`Route.key`), and template params.
+/// One group value of a row, with its sort order and template params.
 #[derive(Clone, Debug)]
 pub struct GroupKey {
     sort: SortKey,
@@ -25,7 +25,8 @@ enum SortKey {
 impl SortKey {
     fn display(&self) -> String {
         match self {
-            // Zero-pad narrow numerics so `2022-3` reads `2022-03`.
+            // Pads the cell key only. Params stay raw and a route template
+            // pads them with `{month:02}`.
             SortKey::Int(n) if *n < 10 => format!("0{n}"),
             SortKey::Int(n) => n.to_string(),
             SortKey::Str(s) => s.clone(),
@@ -33,13 +34,11 @@ impl SortKey {
     }
 }
 
-/// Keys under one `group_by` spec: List multi-keys, scalars single-key, Null absent.
-/// Also exposes `{year}`/`{month}`/`{day}` for `date.*` specs.
-/// Template params one group key contributes, as `(token, value)`.
+/// Template params one group value supplies, as `(token, value)`.
 ///
-/// A `date.year` spec supplies `year` as well as `date.year`, so a view path
-/// may name either spelling. Callers building a link into a grouped view use
-/// this too, so both paths offer a template the same tokens.
+/// The same value goes under `key`, under the spec, and under `year`,
+/// `month` or `day` for a date part, so a route, title or link template
+/// may name any of those.
 pub fn group_params(spec: &str, display: &str) -> Vec<(String, String)> {
     let mut params = vec![("key".to_string(), display.to_string())];
     if spec != "key" {
@@ -68,7 +67,6 @@ fn group_keys(row: &dyn filter::Row, spec: &str) -> Vec<GroupKey> {
             .collect(),
         filter::Value::Str(s) => vec![mk(SortKey::Str(s.clone()), s)],
         filter::Value::Int(i) => vec![mk(SortKey::Int(i), i.to_string())],
-        // Doubles are expression-only, so use the string form if one arrives.
         filter::Value::Double(d) => vec![mk(SortKey::Str(d.to_string()), d.to_string())],
         filter::Value::Bool(b) => vec![mk(SortKey::Str(b.to_string()), b.to_string())],
         filter::Value::Content(_)
@@ -80,7 +78,8 @@ fn group_keys(row: &dyn filter::Row, spec: &str) -> Vec<GroupKey> {
     }
 }
 
-/// Every `group_by` spec must name a field of the base's vocabulary.
+/// The schema declares `.year`, `.month` and `.day` keys for every date
+/// field, so a dotted spec passes.
 fn check_group_chain(name: &str, chain: &[String], schema: &filter::Schema) -> Result<()> {
     let mut known: Vec<&str> = schema.keys().copied().collect();
     known.sort_unstable();
@@ -119,14 +118,12 @@ pub fn key_combos(row: &dyn filter::Row, chain: &[String]) -> Vec<Vec<GroupKey>>
     combos
 }
 
-/// One partition cell: rows, URL params, and display key.
 struct Cell {
     key: Option<String>,
     params: Vec<(String, String)>,
     rows: Vec<grackle_db::Key>,
 }
 
-/// Partition rows by subdivision chain, one cell per composite key.
 fn partition(chain: &[String], rows: &[(grackle_db::Key, &dyn filter::Row)]) -> Vec<Cell> {
     #[allow(clippy::type_complexity)]
     let mut groups: BTreeMap<Vec<SortKey>, (Vec<(String, String)>, Vec<grackle_db::Key>)> =
@@ -161,8 +158,6 @@ fn partition(chain: &[String], rows: &[(grackle_db::Key, &dyn filter::Row)]) -> 
         .collect()
 }
 
-/// Pairing-axis values to materialize: every value by default, and
-/// `partition = "default"` narrows it to the canonical one.
 fn partition_values<'a>(cfg: &'a Config, v: &View) -> Vec<&'a str> {
     match (v.partition.as_deref(), cfg.pairing_axis()) {
         (_, None) => vec![""],
@@ -198,7 +193,8 @@ fn insert_routeless(db: &mut SiteDb, name: &str, v: &View, members: Vec<grackle_
     );
 }
 
-/// Newest first, undated last, slug tiebreak. First declared date field.
+/// Orders rows newest first by the first declared date field, undated last,
+/// then by slug.
 pub fn chronological(
     declared: &grackle_db::filter::Schema,
     rows: &[grackle_model::Row],
@@ -218,8 +214,6 @@ pub fn chronological(
     .then_with(|| x.slug.cmp(&y.slug))
 }
 
-/// Sequence default: newest first, undated last, path ties. A view orders by
-/// `declared_order`.
 fn newest_first(declared: &grackle_db::filter::Schema) -> Vec<grackle_db::Order> {
     let mut orders = Vec::new();
     if let Some(f) = grackle_model::date_fields(declared).into_iter().next() {
@@ -229,7 +223,7 @@ fn newest_first(declared: &grackle_db::filter::Schema) -> Vec<grackle_db::Order>
     orders
 }
 
-/// View `order_by` plus a final `path` tiebreak. Default is path alone.
+/// `path` breaks ties. It is unique per row, so the order is total.
 fn declared_order(known: &[&str], who: &str, spec: Option<&str>) -> Result<Vec<grackle_db::Order>> {
     let mut out = Vec::new();
     if let Some(spec) = spec {
@@ -255,8 +249,8 @@ fn declared_order(known: &[&str], who: &str, spec: Option<&str>) -> Result<Vec<g
     Ok(out)
 }
 
-/// Chronological walk for CLI `grackle explain`. Rendered earlier/later steps
-/// come from relations.
+/// Its only reader is the CLI `explain` command, for the newer/older lines.
+/// Drafts stay in.
 pub(crate) fn build_adjacency(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Result<()> {
     let mut out: BTreeMap<String, Vec<grackle_db::Key>> = BTreeMap::new();
     let order = newest_first(&schemas.declared_schema());
@@ -278,7 +272,6 @@ pub(crate) fn build_adjacency(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) 
     Ok(())
 }
 
-/// View declarations as route fields. `shell` always set (fold filters need it).
 fn view_fields(
     v: &View,
     schema: &BTreeMap<String, crate::schema::FieldType>,
@@ -290,7 +283,6 @@ fn view_fields(
         })?;
         f.insert(name.clone(), crate::schema::typed(&ty, name, raw, "view")?);
     }
-    // Shell is an output column. Absent means the HTML listing (fold filters).
     f.insert(
         "shell".to_string(),
         filter::Value::Str(
@@ -305,27 +297,23 @@ fn view_fields(
 pub(crate) fn build_views(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Result<()> {
     let route_schema = crate::schema::site_fields(&cfg.schema.decls, "grackle.toml [schema]")?;
     for (name, v) in &cfg.views {
-        // No-`from` folds run later (`build_pool_folds`), because inline they
-        // would see a partial set.
+        // Folds with no `from` get their route in `build_pool_folds`.
         if v.reads_all_outputs() {
             continue;
         }
         let q = cfg.query(name)?;
-        // Objects skip row eligibility. Union members share a role via the
-        // first collection.
         let base_is_objects = q
             .base
             .first()
             .and_then(|n| cfg.collections.get(n))
             .is_some_and(|c| c.is_objects());
         let base = Base::resolve(schemas, name, &q, base_is_objects)?;
-        // axis outermost so i18n/group/page stay a substitution within each member.
         for members in axis_member_combos(cfg, name, v)? {
             build_view(cfg, db, name, v, &q, base.clone(), members, &route_schema)?;
         }
     }
-    // An inherited empty route does not materialize, while a site-declared
-    // one may.
+    // The base config declares views a site may have no rows for. Their
+    // empty routes go.
     db.routes.retain(|r| {
         let Some(v) = r.view.as_deref().and_then(|n| cfg.views.get(n)) else {
             return true; // a row's own route
@@ -335,18 +323,17 @@ pub(crate) fn build_views(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> R
     Ok(())
 }
 
-/// Materialization inputs from a view's base: schema, membership, parsed-vs-object.
 #[derive(Clone)]
 struct Base {
     schema: filter::Schema,
     membership: filter::Filter,
-    /// False for objects: row eligibility (`rendered`/`claimed`/i18n) would exclude all.
+    /// False for an objects collection. Its rows are copied bytes with
+    /// `rendered` false.
     parsed: bool,
 }
 
 impl Base {
     fn resolve(schemas: &Schemas, name: &str, q: &Query, is_objects: bool) -> Result<Base> {
-        // Membership = collections `from` named. One row schema for every view.
         let membership = filter::Filter::parse(&members_clause(&q.base), &row_schema())
             .with_context(|| format!("view {name}: base {:?}", q.base))?;
         Ok(Base {
@@ -357,7 +344,6 @@ impl Base {
     }
 }
 
-/// `collection == a || ...` over `from`. An empty list means nothing matches.
 fn members_clause(names: &[String]) -> String {
     if names.is_empty() {
         return "false".to_string();
@@ -369,7 +355,6 @@ fn members_clause(names: &[String]) -> String {
         .join(" || ")
 }
 
-/// Cartesian product of declared axes (or one empty tuple if none).
 fn axis_member_combos(cfg: &Config, name: &str, v: &View) -> Result<Vec<Vec<AxisMember>>> {
     let mut combos: Vec<Vec<AxisMember>> = vec![Vec::new()];
     for axis_name in &v.axis {
@@ -384,7 +369,6 @@ fn axis_member_combos(cfg: &Config, name: &str, v: &View) -> Result<Vec<Vec<Axis
                 }
             );
         };
-        // Every axis must be spent in a path, else members collide.
         if !v
             .route
             .iter()
@@ -417,7 +401,6 @@ fn axis_member_combos(cfg: &Config, name: &str, v: &View) -> Result<Vec<Vec<Axis
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Materialize a view: one flow for every base.
 fn build_view(
     cfg: &Config,
     db: &mut SiteDb,
@@ -433,13 +416,9 @@ fn build_view(
         membership,
         parsed,
     } = base;
-    // Objects have no pairing axis.
     if !parsed && v.partition.is_some() {
         bail!("view {name}: objects have no pairing axis; object views cannot declare partition");
     }
-    // The tree listing renders the whole walk: no pagination, no groups.
-    // Its protocol keys are value expressions, parsed here so a typo is a
-    // load error. Only a tree reads them.
     if v.layout.as_deref() == Some("tree") {
         if v.paginate.is_some() || v.group_by.is_some() {
             bail!(
@@ -447,6 +426,8 @@ fn build_view(
                  cannot paginate or group"
             );
         }
+        // Parse only, so a bad expression is a load error. The walk evaluates
+        // them at assembly.
         let env = grackle_model::walk_env_schema(&schema);
         for (key, src) in [
             ("first_child", &v.first_child),
@@ -463,7 +444,6 @@ fn build_view(
              listing — they mean nothing without layout = \"tree\""
         );
     }
-    // Filter once per view (startup error), same schema as order_by.
     let view = grackle_db::View::all()
         .filter(membership.and(declared_filter(name, q, &schema)?))
         .order({
@@ -472,12 +452,10 @@ fn build_view(
         });
     let rows = &db.rows;
 
-    // One row set per pairing-axis value, or a single cell when there is none.
     let pairing = cfg.pairing_axis();
     let rows_for = |axis_value: &str| -> Vec<grackle_db::Key> {
         let eligible: Vec<grackle_db::Key> = rows
             .iter()
-            // Unqueryable rows are in no pool, ever.
             .filter(|p| grackle_model::queryable(&p.fields))
             .filter(|p| {
                 !parsed
@@ -503,14 +481,12 @@ fn build_view(
         return Ok(());
     }
 
-    // Pairing partition is on by default, and `partition = "default"` opts out.
     let axis_values = if parsed {
         partition_values(cfg, v)
     } else {
         vec![""]
     };
 
-    // `path` and `paths` as one list so grouped views can paginate.
     let tmpls: Vec<String> = if v.routes.is_empty() {
         v.route.iter().cloned().collect()
     } else {
@@ -519,8 +495,6 @@ fn build_view(
     if tmpls.is_empty() {
         bail!("view {name} needs a route");
     }
-    // A template without `{n}` is a page-1 candidate, one with `{n}`
-    // paginates. Axes are spent at select.
     let page1: Vec<&String> = tmpls.iter().filter(|t| !t.contains("{n}")).collect();
     let paged: Vec<&String> = tmpls.iter().filter(|t| t.contains("{n}")).collect();
     if v.paginate.is_some() && paged.is_empty() {
@@ -533,12 +507,12 @@ fn build_view(
         bail!("view {name} needs a path with no {{n}} for page one");
     }
 
-    // Dimensions outermost-first: axis, locale, group, page.
     let chain = cfg.group_specs(name);
     if !chain.is_empty() {
         check_group_chain(name, &chain, &schema)?;
     }
-    // Grouped URLs wear the record slug, and keys and titles keep the id.
+    // URL tokens take the record slug. `Route.key` and `params` keep the raw
+    // value.
     let leaf = chain.last().cloned();
     let route_value = |k: &str, val: &str| -> String {
         let field = if k == "key" { leaf.as_deref() } else { Some(k) };
@@ -553,7 +527,8 @@ fn build_view(
     for axis_value in &axis_values {
         let row_ix = rows_for(axis_value);
         let cells = if chain.is_empty() {
-            // Empty non-canonical pairing cell: no page.
+            // An empty ungrouped view still gets its canonical route. Other axis
+            // values get none.
             if row_ix.is_empty() && *axis_value != pairing_canon {
                 continue;
             }
@@ -571,8 +546,8 @@ fn build_view(
         };
 
         for cell in cells {
-            // Fill group and `{n}` tokens, leaving axis tokens for
-            // `select_path`.
+            // `render` errors on a token with no value, so axis tokens go back
+            // verbatim for `select_path` to fill.
             let render = |tmpl: &str, n: Option<usize>| -> Result<String> {
                 template::render(tmpl, |tok| {
                     let (ns, k) = template::classify(tok);
@@ -587,8 +562,8 @@ fn build_view(
                     }
                 })
             };
-            // Axes to spend. `select_path` picks the shortest covering
-            // template.
+            // The pairing coord goes in only when a template names the pairing
+            // axis. `select_path` errors on a non-canonical coord no template names.
             let mut coords: Vec<crate::load::Coord> = axis_members
                 .iter()
                 .map(|m| crate::load::Coord {
@@ -644,7 +619,6 @@ fn build_view(
                     }
                 }
                 None => {
-                    // `limit` only on unpaginated ungrouped views (feed size).
                     let members: Vec<grackle_db::Key> = match chain.is_empty() {
                         true => cell
                             .rows
@@ -671,10 +645,8 @@ fn build_view(
     Ok(())
 }
 
-/// Conjunction of every `where` along the `from` chain (incl. path globs).
 fn declared_filter(name: &str, q: &Query, schema: &filter::Schema) -> Result<filter::Filter> {
     Ok(match q.predicate() {
-        // Type-check here: Config cannot see positional schema.
         Some(src) => filter::Filter::parse(&src, schema).with_context(|| {
             let note = match q.patched.is_empty() {
                 true => String::new(),
@@ -686,7 +658,8 @@ fn declared_filter(name: &str, q: &Query, schema: &filter::Schema) -> Result<fil
     })
 }
 
-/// Folds with no `from` (sitemap, search index), after other routes exist.
+/// Adds one route per fold with no `from`. `resolve_pool_folds` fills its
+/// members later.
 pub(crate) fn build_pool_folds(cfg: &Config, db: &mut SiteDb) -> Result<()> {
     let route_schema = crate::schema::site_fields(&cfg.schema.decls, "grackle.toml [schema]")?;
     for (name, v) in &cfg.views {
@@ -706,7 +679,8 @@ pub(crate) fn build_pool_folds(cfg: &Config, db: &mut SiteDb) -> Result<()> {
     Ok(())
 }
 
-/// Resolve no-`from` fold members over the final route list.
+/// Fills fold members from the final route list. Runs after
+/// `stamp_media_types`, since a fold `where` may read `media_type`.
 pub(crate) fn resolve_pool_folds(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Result<()> {
     for (name, v) in &cfg.views {
         if !v.reads_all_outputs() {
@@ -723,8 +697,6 @@ pub(crate) fn resolve_pool_folds(cfg: &Config, db: &mut SiteDb, schemas: &Schema
             None => filter::Filter::always(),
         };
         let members = db.routes.select(&pred);
-        // An all-outputs fold sees canonical axis members and queryable
-        // routes only.
         let members: Vec<grackle_db::Key> = members
             .into_iter()
             .filter(|k| {
@@ -761,7 +733,6 @@ mod object_view_tests {
         Config::from_toml(&src).expect("test config parses")
     }
 
-    /// Object views scope with `glob(path, ...)`.
     #[test]
     fn an_object_view_scopes_itself_with_a_path_glob() {
         let c = cfg("[views.g]\nfrom = \"objects\"\n\
@@ -787,7 +758,6 @@ mod posts_order_tests {
             rendered: true,
             ..Row::default()
         };
-        // Pairing axis: fixture needs the canonical value to be visible.
         r.fields
             .insert("locale".into(), grackle_db::Value::Str("en".into()));
         r.fields
@@ -797,10 +767,10 @@ mod posts_order_tests {
 
     fn db() -> SiteDb {
         SiteDb::seed(vec![
-            post("/a/", "2026-01-10", Some(1)), // oldest, pinned first
+            post("/a/", "2026-01-10", Some(1)),
             post("/b/", "2026-03-05", None),
             post("/c/", "2026-06-21", None),
-            post("/d/", "2026-07-19", Some(9)), // newest, pinned last
+            post("/d/", "2026-07-19", Some(9)),
         ])
     }
 
@@ -814,12 +784,8 @@ mod posts_order_tests {
         Config::from_toml(&src).expect("test config parses")
     }
 
-    /// `where` reads declared `.schema.toml` fields, like `order_by`,
-    /// `group_by` and a relation's `rank`. It was the one consumer parsing
-    /// against the bare row schema, so a site could declare a bool, group by
-    /// it, sort by it, and then get `unknown field` from its own filter.
-    ///
-    /// Mutation check: restore `row_schema()` at the parse site.
+    /// `where` parsed against the bare row schema, so a declared bool was
+    /// `unknown field` in a filter while `order_by` and `group_by` took it.
     #[test]
     fn a_where_may_name_a_declared_field() {
         use std::path::Path;
@@ -836,9 +802,9 @@ mod posts_order_tests {
         build_views(&cfg(clauses), &mut db(), &schemas)
             .expect("a declared field is nameable in `where`");
 
-        // Undeclared fields remain a load error.
         let e = build_views(&cfg(clauses), &mut db(), &Schemas::new(row_schema())).unwrap_err();
-        // `{:#}` for the whole chain (top frame is only "view s: filter ...").
+        // `{:#}` prints the context chain. The top frame is only
+        // "view s: filter ...".
         assert!(format!("{e:#}").contains("unknown field"), "{e:#}");
     }
 
@@ -909,7 +875,6 @@ mod grouping_tests {
 
     #[test]
     fn months_sort_numerically_not_lexically() {
-        // Months must sort numerically (params carry unpadded "3").
         let month = |d| key_combos(&post(Some(d), &[]), &["date.month".to_string()]);
         let (march, december) = (month("2022-03-16"), month("2022-12-16"));
         assert!(
@@ -965,7 +930,6 @@ mod grouping_tests {
         p.fields.clear();
         assert!(key_combos(&p, &["course".into()]).is_empty());
 
-        // Undated page absent from year partition, same as undated post.
         assert!(key_combos(&p, &["date.year".into()]).is_empty());
         p.fields.insert(
             "date".into(),
@@ -990,7 +954,6 @@ mod grouping_tests {
     }
 }
 
-/// One adjacency sequence per collection.
 #[cfg(test)]
 mod adjacency_tests {
     use super::*;
@@ -1046,7 +1009,6 @@ mod adjacency_tests {
             .collect()
     }
 
-    /// One sequence per collection: neighbours stay within the corpus.
     #[test]
     fn each_collection_gets_its_own_sequence() {
         let c = cfg("[[collections]]\nname = \"notes\"\n\
@@ -1062,8 +1024,6 @@ mod adjacency_tests {
         assert_eq!(seq(&db, "notes"), ["/notes/apr/", "/notes/feb/"]);
     }
 
-    /// The diagnostic walk includes drafts. Rendered neighbours come from
-    /// relations.
     #[test]
     fn the_diagnostic_walk_is_chronological_and_unfiltered() {
         let c = cfg("");

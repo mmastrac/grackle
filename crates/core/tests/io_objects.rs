@@ -1,12 +1,12 @@
-//! Extension selection is rules: an objects scope claims what its rules claim
-//! (`match = "**/*.{png,jpg}"`), so the mechanism that says where a row lands
-//! also says whether the row is an object. `is_obj` is a glob test.
+//! Objects collections. A collection with no `source` contributes its rule
+//! globs to the loader's image test: a file one of them matches gets a header
+//! read into `width` and `height` and an entry in `db.by_name`. Sourceless
+//! scopes are offered a file before the `source = "."` tree scope, whatever
+//! order the config declares them in, so an objects rule beats a `**/*`
+//! catch-all on every file it matches.
 //!
-//! These build sites rather than loading them, because the subject is what
-//! falls out of membership: an object gets a header read, an index entry and
-//! its scope's routing, while the same file as a tree row gets a byte copy at
-//! an eager URL. A test that asked the loader "is this an object" would pass
-//! against an engine that then published the file anyway.
+//! Each test also reads the published URL set, since an engine could call a
+//! row an image at load and still route it as a tree row.
 
 use grackle_core::model::{Row, SiteDb};
 use std::path::{Path, PathBuf};
@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 mod support;
 use support::{load, render};
 
-/// A 2x3 PNG. The bytes are real because an object gets a header read that
-/// fills `width` and `height`.
+/// A 2 by 3 pixel PNG. The header read fills `width` and `height` from it.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
@@ -24,19 +23,16 @@ const PNG: &[u8] = &[
     0x8b, 0x8f, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// Write a site and hand back its directory.
 fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-objects", who, files)
 }
 
-/// Every URL the build publishes, the set `grackle urls` prints.
 fn published(dir: &Path) -> Vec<String> {
     let mut urls: Vec<String> = render(dir).keys().cloned().collect();
     urls.sort();
     urls
 }
 
-/// The `/gallery/` links the listing at `route` carries.
 fn members(dir: &Path, route: &str) -> Vec<String> {
     let out = render(dir);
     let page = String::from_utf8(
@@ -53,7 +49,6 @@ fn members(dir: &Path, route: &str) -> Vec<String> {
         .collect()
 }
 
-/// The row at `rel`, whatever scope claimed it.
 fn row<'a>(db: &'a SiteDb, rel: &str) -> &'a Row {
     db.rows
         .iter()
@@ -61,10 +56,11 @@ fn row<'a>(db: &'a SiteDb, rel: &str) -> &'a Row {
         .unwrap_or_else(|| panic!("no row at {rel}"))
 }
 
-/// grack.com's shape, minimised: an objects scope claiming images on demand,
-/// and a tree catch-all publishing everything else verbatim at its literal
-/// path. The two rules overlap on every image, so precedence decides, reading
-/// the objects rule's glob.
+/// The objects rule is `on_demand`, so an image it claims is published only
+/// when another output references it. Nothing here references one, so the
+/// tree catch-all claimed any image in `published`. `db.by_name` and
+/// `width`/`height` are set only for rows an objects glob matched, so they
+/// prove the same ownership from the load side.
 fn case_config(glob: &str) -> String {
     format!(
         "extends = \"none\"\n\
@@ -76,25 +72,9 @@ fn case_config(glob: &str) -> String {
     )
 }
 
-/// `assets/2004/06/after-theme-hack.PNG` is the one corpus row that can tell a
-/// case-sensitive glob from a case-insensitive one, and it sits on a published
-/// page of a live site.
-///
-/// Membership once lowercased the extension before comparing, so case never
-/// reached the decision. A glob hands the decision to globset, which is
-/// case-sensitive by default, so rule globs compile `case_insensitive(true)`.
-///
-/// Both halves are asserted because losing either is a different bug: the
-/// upper-cased file must be an object (header read, objects index, its scope's
-/// on-demand routing), so its literal path must stay unpublished, since the
-/// eager tree catch-all would otherwise claim it.
-///
-/// Mutation: drop `.case_insensitive(true)` in `compile_rules` and both halves
-/// fail. The tree claims `UPPER.PNG`, it arrives with no dimensions, and
-/// `/assets/UPPER.PNG` joins the published set. On a real build of grack.com
-/// the same mutation drops that file out of the object set (838 to 837) and
-/// mints `/assets/2004/06/after-theme-hack.PNG` as an eager URL no rule asked
-/// for.
+/// Guards the globset default. Rule globs compile with
+/// `case_insensitive(true)`. Without it the tree catch-all claimed
+/// `UPPER.PNG` and published it at its path with no header read.
 #[test]
 fn an_upper_cased_extension_is_claimed_by_the_same_glob() {
     let dir = site(
@@ -135,12 +115,6 @@ fn an_upper_cased_extension_is_claimed_by_the_same_glob() {
     }
 }
 
-/// The control: an extension the glob does not name is still not an object,
-/// whatever its case. A case-insensitive glob is indifferent to case and to
-/// nothing else.
-///
-/// Mutation: widen the objects rule to `**/*` and `notes.TXT` joins the object
-/// set and stops being published at its own path.
 #[test]
 fn case_insensitivity_widens_nothing_but_the_case() {
     let dir = site(
@@ -157,15 +131,8 @@ fn case_insensitivity_widens_nothing_but_the_case() {
     assert!(published(&dir).contains(&"/notes.TXT".to_string()));
 }
 
-/// One extension leaving a glob empties a gallery. grack.com's
-/// `demos/mindstorms/` is a hundred `.jpg` files claimed by an objects rule
-/// and listed by a view over that scope, minimised here.
-///
-/// Deleting `jpg` from the rule's glob is quiet: the tree's catch-all still
-/// publishes the files, at the same URLs, with the same bytes. Only membership
-/// moves, so only a query over the scope sees it, which is why this asserts
-/// the listing's members. The second half asserts the byte set stays put, so a
-/// reader knows the byte set is no guard.
+/// The jpgs still publish at the same URLs from the tree catch-all, so only
+/// the listing shows the loss.
 #[test]
 fn one_extension_leaving_the_glob_empties_the_gallery() {
     let cfg = |exts: &str| {
@@ -210,8 +177,6 @@ fn one_extension_leaving_the_glob_empties_the_gallery() {
         Vec::<String>::new(),
         "the gallery is empty"
     );
-    // Both files still ship at the same URLs as byte copies, so nothing in the
-    // output says the gallery lost its members.
     let urls = published(&dir);
     for u in ["/gallery/one.jpg", "/gallery/two.jpg"] {
         assert!(urls.contains(&u.to_string()), "{u} still ships: {urls:?}");

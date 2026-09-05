@@ -1,5 +1,3 @@
-//! The CLI. Thin: parse args, load config, call into `grackle_core`.
-
 use grackle_core::{build, config, debug, embed, filter, model, serve, store, urls, views};
 
 use anyhow::{Context, Result};
@@ -10,11 +8,11 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(name = "grackle", about = "A virtual database over the site")]
 struct Cli {
+    /// Path to the site config. The site root resolves relative to its directory.
     #[arg(long, default_value = "grackle.toml", global = true)]
     config: PathBuf,
-    /// Build profile. Absent means the default projection, the
-    /// config exactly as written, which is what publishing uses. `serve`
-    /// defaults to `dev` instead.
+    /// Config profile to project. `serve` defaults to `dev`, which needs no
+    /// `[profiles.dev]` table.
     #[arg(long, global = true)]
     profile: Option<String>,
     #[command(subcommand)]
@@ -23,65 +21,64 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Query the content database.
+    /// Read the site database.
     #[command(subcommand)]
     Query(Query),
-    /// Everything known about one URL, `query explain` under the name the
-    /// docs teach it by.
-    Explain { url: String },
-    /// Show the config the engine actually runs, with per-key provenance.
-    ///
-    /// `--effective` is the name gives it and the only thing
-    /// this subcommand does today, so the bare command prints the same thing;
-    /// the flag exists so the documented spelling works.
+    /// Describe the row or route at a URL. Same as `query explain`.
+    Explain {
+        /// URL of a row or route.
+        url: String,
+    },
+    /// Print the merged config with each key's origin.
     Config {
-        /// Print the merged config: the site's file over the base's, with
-        /// where each value came from.
+        /// Print the merged config. The bare command prints the same thing.
         #[arg(long)]
         effective: bool,
     },
-    /// Dump the whole database as JSON.
+    /// Write the site database as JSON. Indexes are left out.
     Export {
-        /// Write to a file instead of stdout.
+        /// File to write. Absent means stdout.
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Pretty-print.
+        /// Indent the JSON.
         #[arg(long)]
         pretty: bool,
     },
-    /// List, scaffold, and check themes.
+    /// List, create, or check themes. Runs without a site config.
     #[command(subcommand)]
     Theme(ThemeCmd),
     /// Render the site to a directory.
     Build {
+        /// Output directory.
         #[arg(long, default_value = "_site-grackle")]
         out: PathBuf,
     },
-    /// Serve the site from a resident database, rebuilding on change.
+    /// Serve the site on 127.0.0.1 and re-render on change.
     Serve {
+        /// TCP port.
         #[arg(long, default_value_t = 8080)]
         port: u16,
     },
-    /// Check the URL set against a reference build.
+    /// Compare the URLs this build publishes against a reference output tree.
+    /// A URL missing from this build fails the command. Extra URLs are listed.
     Urls {
-        /// Reference site directory: `_site-prod`, or a tree rsynced from prod.
+        /// Directory holding the reference build.
         #[arg(long)]
         against: PathBuf,
-        /// How many URLs to list per category.
+        /// URLs to print per list.
         #[arg(long, default_value_t = 20)]
         limit: usize,
-        /// URL prefixes exempt from parity. The
-        /// configured static dir is always exempt; pass a reference build's
-        /// legacy scheme too, e.g. --exempt /_thumbs/
+        /// URL prefix to ignore on both sides. Repeatable. `/static/` is
+        /// always ignored.
         #[arg(long)]
         exempt: Vec<String>,
     },
-    /// Show the generated routes as a tree.
+    /// Print the route tree.
     Routes {
-        /// Collapse below this depth.
+        /// Levels to expand. Deeper subtrees collapse to a route count.
         #[arg(long, default_value_t = 3)]
         depth: usize,
-        /// Only show routes under this prefix.
+        /// Only routes starting with this prefix.
         #[arg(long)]
         under: Option<String>,
     },
@@ -89,62 +86,79 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum ThemeCmd {
-    /// Installed themes, chains and subthemes.
+    /// List themes with their extends chain and subthemes.
     List,
-    /// Scaffold a derived theme.
+    /// Create a theme directory with a starter manifest.
     New {
+        /// Directory name under `themes/`.
         name: String,
-        /// Parent theme directory name.
+        /// Theme to extend. It must already exist.
         #[arg(long)]
         extends: Option<String>,
     },
-    /// Validate themes and lint resolved chains.
-    Check { name: Option<String> },
+    /// Validate the named theme, or every theme when no name is given.
+    Check {
+        /// Theme name.
+        name: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
 enum Query {
     /// Row counts, index sizes, and load timing.
     Stats,
-    /// Every routable URL, one per line.
+    /// Print every route URL, one per line.
     Urls,
-    /// List posts, newest first.
+    /// List posts newest first. A translated post shows once, on its
+    /// canonical locale.
     Posts {
-        /// Keep rows whose list field contains a value (`field=value`).
+        /// Keep rows whose list field holds a value, as `field=value`.
         #[arg(long = "has")]
         has: Option<String>,
+        /// Keep rows dated in this year on any date field.
         #[arg(long)]
         year: Option<i32>,
+        /// Rows to print.
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
-    /// Values of a list field with row counts (`by_multi_key`).
-    ///
-    /// Absent a field name, every indexed list field is printed. `tags` is a
-    /// visible alias for the same command.
+    /// Count the values of an indexed list field. With no field, every
+    /// indexed list field is printed.
     #[command(visible_alias = "tags")]
     Values {
-        /// List field to dump (e.g. `tags`). Absent = every indexed list field.
+        /// Field name, such as `tags`.
         field: Option<String>,
     },
-    /// Search the TF-IDF index the site ships, same code the browser runs.
+    /// Search a TF-IDF index built here from raw markdown, with the code the
+    /// browser runs.
     Search {
+        /// Query words.
         query: Vec<String>,
+        /// Hits to print.
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
-    /// Posts most similar to a URL, by embedding cosine.
+    /// Rank posts by embedding cosine to the post at a URL. Changed posts are
+    /// embedded first.
     Similar {
+        /// URL of a post.
         url: String,
+        /// Posts to print.
         #[arg(long, default_value_t = 8)]
         limit: usize,
     },
-    /// Monthly archive buckets.
+    /// Post counts per month, for each date field.
     Archives,
-    /// Everything known about one URL.
-    Explain { url: String },
-    /// The graph edges one output stands on, and the work of pulling it.
-    Pull { url: String },
+    /// Describe the row or route at a URL.
+    Explain {
+        /// URL of a row or route.
+        url: String,
+    },
+    /// Print the edges an output depends on and the order a pull walks them.
+    Pull {
+        /// Route URL.
+        url: String,
+    },
 }
 
 fn main() -> Result<()> {
@@ -154,8 +168,9 @@ fn main() -> Result<()> {
         .profile
         .clone()
         .or_else(|| matches!(cli.cmd, Cmd::Serve { .. }).then(|| "dev".to_string()));
-    // Runs before the load: `--effective` must answer for a config the engine
-    // rejects.
+    // Config and theme commands return before the load. `--effective` has to
+    // work on a config the loader rejects, and theme tools accept a missing
+    // config file.
     if let Cmd::Config { .. } = cli.cmd {
         print!(
             "{}",
@@ -163,7 +178,6 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
-    // Theme tooling runs without the database, and `check` without a site.
     if let Cmd::Theme(tc) = &cli.cmd {
         let ctx = grackle_core::theme_tools::ThemeCtx::load(&cli.config, profile.as_deref())?;
         match tc {
@@ -182,7 +196,6 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Query(q) => run_query(q, &cfg, &db, total_ms)?,
         Cmd::Explain { url } => run_query(Query::Explain { url }, &cfg, &db, total_ms)?,
-        // Handled above, before the database load.
         Cmd::Config { .. } | Cmd::Theme(_) => unreachable!(),
         Cmd::Export { out, pretty } => {
             let json = if pretty {
@@ -229,8 +242,8 @@ fn main() -> Result<()> {
             exempt,
         } => {
             let mut prefixes = exempt;
-            // Our own derived output is exempt. The prefix is thumbs.rs's
-            // constant.
+            // Thumbnails publish under `/static/` by content hash, so they
+            // match nothing in a reference tree.
             prefixes.push("/static/".to_string());
             let (out_map, _) = build::render_site(&cfg, &mut db)?;
             let ours = urls::parity_set(out_map.keys().cloned(), &prefixes);
@@ -260,12 +273,9 @@ fn main() -> Result<()> {
 #[derive(Default)]
 struct Node {
     kids: BTreeMap<String, Node>,
-    /// Set when a route terminates here: the view that minted it (if any)
-    /// and its member count.
+    /// `(view, rows)` of the route ending here, copied from `Route`.
     leaf: Option<(Option<String>, Option<usize>)>,
-    /// The route ends in `/`, so it is served as a directory. Tracked
-    /// separately because a childless node would otherwise render without
-    /// its slash.
+    /// The URL ends in `/`. A childless node still prints its slash.
     dir_url: bool,
 }
 
@@ -282,9 +292,6 @@ fn count(n: &Node) -> usize {
     n.leaf.is_some() as usize + n.kids.values().map(count).sum::<usize>()
 }
 
-/// The `[view ...]` annotation `grackle routes` hangs off a trie node.
-/// Returns `None` for a row route, whose URL and source already say what the
-/// output is.
 fn tag(view: &Option<String>, rows: Option<usize>) -> Option<String> {
     let v = view.as_deref()?;
     Some(match rows {
@@ -344,11 +351,12 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
     match q {
         Query::Stats => {
             let dated = db.rows.iter().filter(|r| db.row_date(r).is_some()).count();
+            // `by_name` indexes pictures only, so a row outside it that is not
+            // rendered is a plain static file.
             let pictures: usize = db.by_name.values().map(|v| v.len()).sum();
             let shared: Vec<_> = db.by_slug.iter().filter(|(_, v)| v.len() > 1).collect();
             println!("rows            {}", db.rows.len());
             println!("  dated         {}", dated);
-            // One line per declared bool/list field the site uses.
             for (name, ty) in &db.declared {
                 let n = match ty {
                     filter::Type::Bool => db.rows.iter().filter(|r| r.flag(name)).count(),
@@ -393,9 +401,6 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                 "markers         {}  files found ({:.1}ms scan)",
                 db.stats.markers, db.stats.markers_ms
             );
-            // A sidecar's whole effect lands on another file, so it leaves no
-            // trace in a build's file list. This count is the only way to see
-            // whether the mechanism is in use here.
             println!(
                 "sidecars        {}  files found (on the declaration walk)",
                 db.stats.sidecars
@@ -415,8 +420,8 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
         Query::Posts { has, year, limit } => {
             let has = has.as_deref().map(parse_has).transpose()?;
             let mut n = 0;
-            // Newest first, default locale, the table carries no ordering
-            // index of its own.
+            // Rows off the pairing axis's canonical value are translations of
+            // a canonical row, so the listing keeps the canonical row only.
             let mut ix: Vec<usize> = (0..db.rows.len())
                 .filter(|&i| match cfg.pairing_axis() {
                     Some((n, _)) => cfg.on_canonical(&db.rows[i], n),
@@ -455,8 +460,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             }
         }
         Query::Search { query, limit } => {
-            // The CLI runs no render pass, so raw markdown stands in for the
-            // rendered body.
+            // No render pass runs here, so raw markdown bodies feed the index.
             let docs =
                 build::search_docs(cfg, db, |p| store::read_body(&p.path).unwrap_or_default());
             let (index, _) = grackle_search_core::build_index(&docs);
@@ -468,10 +472,8 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             }
         }
         Query::Similar { url, limit } => {
+            // `fresh` blocks to embed every changed post before ranking.
             let loaded = embed::fresh(db, cfg, &cfg.root().join("_cache/embeddings"))?;
-            // Raw embedding order with no recency shaping: what
-            // `embedding_similarity` sees before a relation's `where`/`rank`
-            // narrows it.
             let policy = embed::RankPolicy {
                 limit,
                 ..Default::default()
@@ -536,7 +538,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                 }
                 let mut months: BTreeMap<(i32, u32), usize> = BTreeMap::new();
                 for (iso, keys) in idx {
-                    // Keys are `iso_date` output (`YYYY-MM-DD`).
+                    // Keys are `iso_date` strings.
                     let Some((y, rest)) = iso.split_once('-') else {
                         continue;
                     };
@@ -578,9 +580,6 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                 };
                 println!("newer       {}", url_of(newer));
                 println!("older       {}", url_of(older));
-                // The other two input-side join fields. `alternates` is this
-                // row's other forms, `viewed_by` the outputs that arrange it.
-                // A citation of this row shows up under `linked_from`.
                 print!("{}", debug::join_list("alternates", &r.alternates));
                 print!("{}", debug::join_list("viewed_by", &r.viewed_by));
                 return Ok(());
@@ -601,26 +600,20 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             if let Some(k) = &r.key {
                 println!("key         {k}");
             }
-            // The join from the output side, for routes no row claims: a
-            // listing, an archive, a fold. Planning edges only, since the
-            // render pass adds the citation half and `explain` runs none.
+            // Load-time inputs only. `render_site` adds citation inputs in its
+            // postpass, and this command never renders.
             print!("{}", debug::join_list("inputs", &r.inputs));
         }
-        // The graph from the standpoint of one output. `explain` answers what
-        // an output is. This answers what it stands on and in what order a
-        // pull would do the work. Planning edges only, since the render pass
-        // adds the citation half and the CLI runs none.
         Query::Pull { url } => {
             let Some(r) = db.routes.iter().find(|r| r.url == url) else {
                 anyhow::bail!("no output at {url} — `grackle query urls` lists them");
             };
+            // The graph reads `Route::inputs`, so the load-time caveat on
+            // `explain` applies here too.
             let g = model::graph::Graph::of(db);
             let node = model::graph::Node::Output(r.id.clone());
             println!("output      {}", r.url);
-            // The edge list, by what it demands: `content` is a row whose
-            // bytes this output reads, `facts` an output this one arranges by
-            // its planning facts alone. The split is why a fold that selects
-            // itself is not a cycle.
+            // A content edge recurses in a pull. A facts edge is a leaf.
             let edges: Vec<String> = g
                 .needs(&node)
                 .map(|e| {
@@ -639,7 +632,6 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
     Ok(())
 }
 
-/// `--has field=value` for `query posts`.
 fn parse_has(spec: &str) -> Result<(String, String)> {
     let Some((field, value)) = spec.split_once('=') else {
         anyhow::bail!("--has expects field=value (e.g. tags=rust), got {spec:?}");

@@ -1,41 +1,55 @@
-//! File patterns (`file = [...]`): capture tokens and spent axes from a path.
-//! Tokens: `{slug}`/`{stem}`, `{order}`, `{field.year|month|day}`,
-//! `{axis:NAME}`.
+//! Patterns from `[files] dirs` and a collection's `file` list. A match
+//! against a source path captures tokens and consumes axes.
 
 use anyhow::{anyhow, bail, Context, Result};
 use regex::Regex;
 use std::collections::BTreeMap;
 
+/// One compiled pattern from `[files] dirs` or a collection's `file` list.
 #[derive(Debug)]
 pub struct FilePattern {
-    /// Pattern with axis tokens stripped, filled in to make the logical path.
+    /// The pattern with each `{axis:..}` token and the `.` or `/` beside it
+    /// removed. Other tokens stay as `{key}` for `fill_logical`.
     logical: String,
     re: Regex,
-    /// Axis name -> regex capture name (`_axis_locale`).
+    /// Pairs of (axis name, regex group name).
     axes: Vec<(String, String)>,
-    /// Regex group name -> capture key (`date.year`, `slug`, ...).
+    /// Pairs of (regex group name, capture key such as `date.year`). The
+    /// tuple order is the reverse of `axes`.
     caps: Vec<(String, String)>,
 }
 
 impl FilePattern {
+    /// Returns the names of the axes this pattern consumes with `{axis:..}`.
     pub fn spent_axes(&self) -> impl Iterator<Item = &str> + '_ {
         self.axes.iter().map(|(n, _)| n.as_str())
     }
 }
 
+/// What one pattern captured from one path.
 #[derive(Debug, Clone, Default)]
 pub struct FileMatch {
+    /// Captured text keyed by token key: `slug`, `stem`, `order`, `date.year`.
     pub captures: BTreeMap<String, String>,
+    /// Axis name to the value the path carried. A path for the canonical
+    /// value carries no token, so it never appears here.
     pub axes: BTreeMap<String, String>,
+    /// The path's identity. If the pattern names `{stem}`, this is the stem
+    /// alone and an `{order}` prefix or a literal is dropped. Otherwise it is
+    /// the pattern with the axis token removed and every other token filled,
+    /// so dates and literals stay in the name.
     pub logical_stem: String,
 }
 
 impl FileMatch {
+    /// Returns the capture for `name`, keyed as in `captures`.
     pub fn get(&self, name: &str) -> Option<&str> {
         self.captures.get(name).map(String::as_str)
     }
 
-    /// Prefer `date.*`, else any `*.part`.
+    /// Returns `date.<part>`, or else the first `<field>.<part>` in key
+    /// order. With two date fields and no `date`, the alphabetically first
+    /// field wins.
     pub fn date_part(&self, part: &str) -> Option<&str> {
         let keyed = format!("date.{part}");
         self.get(&keyed).or_else(|| {
@@ -48,10 +62,23 @@ impl FileMatch {
     }
 }
 
-/// Non-canonical members a spent `{axis:N}` may capture.
+/// Axis name to its declared values. The first value is the canonical one
+/// and its path carries no `{axis:..}` token.
 pub type AxisValues<'a> = BTreeMap<&'a str, &'a [String]>;
 
 impl FilePattern {
+    /// Compiles one pattern. Tokens and what they match:
+    ///
+    /// - `{slug}`: `[^/]+`
+    /// - `{stem}`: `.+`
+    /// - `{order}`: `\d+`
+    /// - `{field.year}`: `\d{4}`
+    /// - `{field.month}`, `{field.day}`: `\d{1,2}`
+    /// - `{axis:name}`: one of the axis's values after the first
+    ///
+    /// Errors on an unclosed brace, an unknown token, a bare `{year}`,
+    /// `{month}` or `{day}`, an axis `axes` does not hold, or an axis with a
+    /// single value.
     pub fn compile(fmt: &str, axes: &AxisValues<'_>) -> Result<Self> {
         let mut re = String::from("^");
         let mut logical = String::new();
@@ -74,6 +101,8 @@ impl FilePattern {
                          axis — declare [axes.{name}] or drop the token"
                     )
                 })?;
+                // The canonical path has no token, so only the other values
+                // can appear in it.
                 let alts: Vec<&str> = values.iter().skip(1).map(String::as_str).collect();
                 if alts.is_empty() {
                     bail!(
@@ -89,6 +118,8 @@ impl FilePattern {
                 re.push(')');
                 axis_caps.push((name.to_string(), cap));
                 let mut next = &rest[close + 1..];
+                // The separator beside the token goes with it, so the logical
+                // stem equals the canonical path's name.
                 if logical.ends_with('.') || logical.ends_with('/') {
                     logical.pop();
                 } else if next.starts_with('.') || next.starts_with('/') {
@@ -101,8 +132,6 @@ impl FilePattern {
             let (key, class) = match token {
                 "slug" => ("slug", "slug"),
                 "stem" => ("stem", "stem"),
-                // Digits only, so `intro-install.md` falls through to the
-                // next pattern.
                 "order" => ("order", "order"),
                 "year" | "month" | "day" => bail!(
                     "file pattern {fmt:?}: {{{token}}} is not a token — write \
@@ -149,6 +178,7 @@ impl FilePattern {
         })
     }
 
+    /// Matches the whole of `subject` and returns its captures.
     pub fn parse(&self, subject: &str) -> Option<FileMatch> {
         let c = self.re.captures(subject)?;
         let mut captures = BTreeMap::new();
@@ -181,6 +211,7 @@ fn fill_logical(template: &str, captures: &BTreeMap<String, String>) -> String {
     let mut rest = template;
     while let Some(open) = rest.find('{') {
         out.push_str(&rest[..open]);
+        // `template` came out of `compile`, which rejected unclosed braces.
         let close = rest[open..].find('}').unwrap() + open;
         let token = &rest[open + 1..close];
         if let Some(v) = captures.get(token) {
@@ -192,11 +223,15 @@ fn fill_logical(template: &str, captures: &BTreeMap<String, String>) -> String {
     out
 }
 
-/// A field's year/month/day capture slices, before assembly.
+/// (year, month, day) captures for one field.
 type DateParts<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
 
-/// `(field, "YYYY-MM-DD")` per field with a year capture. A missing month or
-/// day is `01`.
+/// Groups `<field>.<part>` captures by field and returns each field's date
+/// as `YYYY-MM-DD`. A missing month or day fills to 1. The strings are what
+/// the loader writes through the schema as front matter values.
+///
+/// Errors on a month or day without a year, a part that is not a number, or
+/// a day that does not exist.
 pub fn dates_from_captures(
     captures: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>> {
@@ -238,9 +273,8 @@ pub fn dates_from_captures(
     Ok(out)
 }
 
-/// Compile `[files] dirs = [...]` patterns. A directory component carries a
-/// name and a shelf position, so only `{order}` and `{stem}` mean anything
-/// here. Any other token is an error.
+/// Compiles `[files] dirs` patterns. A directory component accepts `{order}`
+/// and `{stem}` only. Any other token is an error.
 pub fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
     patterns
         .iter()
@@ -266,11 +300,10 @@ pub fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
         .collect()
 }
 
-/// Map a directory path through the `dirs` patterns, component by component.
-/// A matching component's `{stem}` is its logical name, and a component that
-/// matches nothing passes through whole. Returns the logical path and the
-/// last component's `{order}` capture, the shelf position of the immediate
-/// directory.
+/// Maps each component of `dir` through the first pattern that matches it
+/// and returns the result with the last component's `{order}` capture. A
+/// component that matches nothing passes through whole. The loader gives that
+/// order to the directory's own index row.
 pub fn logical_dir(
     patterns: &[FilePattern],
     dir: &std::path::Path,
@@ -293,7 +326,10 @@ pub fn logical_dir(
     (out, last_order)
 }
 
-/// First matching pattern (full path key, then basename).
+/// Returns the first match. Each pattern is tried against the whole
+/// `path_key` and then against its last `/` component before the next
+/// pattern is tried. The whole key goes first so a pattern such as
+/// `{axis:locale}/{stem}` can span a directory.
 pub fn extract(patterns: &[FilePattern], path_key: &str) -> Option<FileMatch> {
     let name = path_key.rsplit('/').next().unwrap_or(path_key);
     patterns.iter().find_map(|f| {
@@ -399,10 +435,6 @@ mod tests {
         assert_eq!(fr.axes.get("locale").map(String::as_str), Some("fr"));
     }
 
-    /// `{order}` fills the shelf position and leaves identity alone: with a
-    /// `{stem}` capture the logical stem is the stem alone, so the prefix
-    /// never reaches URLs, pairing, or theme rules. Renumbering a chapter
-    /// keeps its URL.
     #[test]
     fn order_prefix_extracts_and_strips_from_identity() {
         let axes = BTreeMap::new();
@@ -414,14 +446,11 @@ mod tests {
         assert_eq!(k.get("order"), Some("10"));
         assert_eq!(k.get("stem"), Some("install"));
         assert_eq!(k.logical_stem, "install");
-        // A word prefix is no order, so the bare `{stem}` pattern matches.
         let k = extract(&patterns, "intro-install").unwrap();
         assert!(k.get("order").is_none());
         assert_eq!(k.logical_stem, "intro-install");
     }
 
-    /// Order and the locale suffix compose inside one pattern string. The
-    /// pattern list enumerates the combinations.
     #[test]
     fn order_composes_with_the_locale_suffix_in_one_pattern() {
         let axes = locale_axis();
@@ -435,9 +464,6 @@ mod tests {
         assert_eq!(k.axes.get("locale").map(String::as_str), Some("fr"));
     }
 
-    /// Directory patterns take `{order}` and `{stem}` only, map per
-    /// component, and return the last component's order. A final component
-    /// that matches nothing returns no order.
     #[test]
     fn dirs_patterns_map_components_and_carry_the_immediate_order() {
         let e = compile_dirs(&["{date.year}-{stem}".into()])

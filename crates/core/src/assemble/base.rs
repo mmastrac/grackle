@@ -1,25 +1,20 @@
 //! The base theme, compiled into the binary.
 //!
-//! Themes replace fragments by name; undeclared kinds keep the base. A site
-//! with no `themes/` directory renders with this theme. Fragments exist
-//! because `canonical()` cannot pair a label with a url. The sheet selects
-//! only on engine vocabulary, so it applies to the base, to partial themes,
-//! and to the null fallback.
+//! Every theme is parsed on top of these fragments, and a fragment a theme
+//! leaves undeclared keeps the base's. `Theme::null` is this base alone. The
+//! fragments exist because `parts::canonical` renders a url part as a link
+//! whose text is the url, so a titled link needs markup of its own.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// `(fragment name, source)`. Explicit rather than a directory walk: the list
-/// is the manifest, and a file that goes missing is a compile error.
 const FRAGMENTS: &[(&str, &str)] = &[
     ("root", include_str!("../../assets/base/root.html")),
     ("row", include_str!("../../assets/base/row.html")),
-    // Default member face: titled preview with optional date/tags/note/body.
     (
         "row--card",
         include_str!("../../assets/base/row--card.html"),
     ),
-    // A row that is its picture (hero and gallery members).
     (
         "row--figure",
         include_str!("../../assets/base/row--figure.html"),
@@ -28,26 +23,18 @@ const FRAGMENTS: &[(&str, &str)] = &[
         "row--link",
         include_str!("../../assets/base/row--link.html"),
     ),
-    // Smaller kinds (crumb, tag, page_link, outline_entry, pagination,
-    // relation, axis, axis_member) and the row--neighbor face are inline
-    // under root/row.
+    // The other kinds have no file here. crumb, tag, page_link,
+    // outline_entry, pagination, relation and the row--neighbor face are
+    // inline fragments in row.html. axis and axis_member are inline in
+    // root.html.
 ];
 
-/// Dev-only: read the base from `assets/base/` on disk instead of the bytes
-/// compiled in. `serve` turns this on when the source tree it was built from
-/// still exists, so a one-character edit to the base reaches the preview
-/// without a `cargo build`. Off in every released binary: `option_env!` is
-/// `None` for anything not built from source, and the directory check fails
-/// too.
-///
-/// Each re-read leaks, deliberately. Downstream signatures are `&'static str`
-/// (as `PartMap` keys already are), the leak is bounded by how often a human
-/// saves a file, and the alternative is threading lifetimes through the whole
-/// theme loader for a dev convenience.
 static DEV_SOURCE: OnceLock<Option<PathBuf>> = OnceLock::new();
 
-/// Enable the disk path if this binary was built from a source tree that is
-/// still present. Returns whether it took effect, so `serve` can say so.
+/// Turns on reading the base from `assets/base/` on disk and returns whether
+/// that directory exists. The path is fixed at compile time from
+/// `CARGO_MANIFEST_DIR`, so the check passes on the machine the binary was
+/// built on while that checkout exists. A second call has no effect.
 pub fn enable_dev_source() -> bool {
     let dir = option_env!("CARGO_MANIFEST_DIR")
         .map(|d| Path::new(d).join("assets/base"))
@@ -57,18 +44,23 @@ pub fn enable_dev_source() -> bool {
     on
 }
 
-/// The live base directory when the dev path is on. `serve` watches it, so
-/// editing the base rebuilds the site the same way editing a theme does.
+/// Returns the directory `enable_dev_source` turned on, or `None`. It sits
+/// outside the site root, so `serve` watches it on its own.
 pub fn dev_source() -> Option<&'static Path> {
     DEV_SOURCE.get()?.as_deref()
 }
 
+// The text is leaked so the return type matches the embedded `&'static str`.
+// Each call leaks again.
 fn from_disk(file: &str) -> Option<&'static str> {
     let dir = DEV_SOURCE.get()?.as_ref()?;
     let text = std::fs::read_to_string(dir.join(file)).ok()?;
     Some(Box::leak(text.into_boxed_str()))
 }
 
+/// Returns the base fragments as `(name, source)`. With the dev source on,
+/// each call re-reads every file, keeps the embedded text for a file that
+/// fails to read, and leaks the result.
 pub fn fragments() -> &'static [(&'static str, &'static str)] {
     if DEV_SOURCE.get().is_some_and(Option::is_some) {
         let live: Vec<(&'static str, &'static str)> = FRAGMENTS
@@ -80,8 +72,7 @@ pub fn fragments() -> &'static [(&'static str, &'static str)] {
     FRAGMENTS
 }
 
-/// Base fragments as (name, source, `<base>/{n}.html`) triples. Shared by
-/// schema derivation and theme loading so display names match in errors.
+/// The `<base>/name.html` label is the file name parse errors report.
 pub(crate) fn base_sources() -> Vec<(String, String, String)> {
     fragments()
         .iter()
@@ -89,34 +80,28 @@ pub(crate) fn base_sources() -> Vec<(String, String, String)> {
         .collect()
 }
 
-/// The base theme's own `theme.toml`, its `[subthemes]` declaration, parsed
-/// by the same path a directory theme's is.
 const MANIFEST: &str = include_str!("../../assets/base/theme.toml");
 
 pub(crate) fn manifest() -> &'static str {
     from_disk("theme.toml").unwrap_or(MANIFEST)
 }
 
-/// The base stylesheet's partials, keyed the way `@import "x"` names them, so
-/// the base's own `theme.scss` resolves its imports with no disk underneath.
 const PARTIALS: &[(&str, &str)] = &[
     ("tokens", include_str!("../../assets/base/_tokens.scss")),
     ("base", include_str!("../../assets/base/_base.scss")),
     ("chrome", include_str!("../../assets/base/_chrome.scss")),
     ("search", include_str!("../../assets/base/_search.scss")),
-    // The ladder: always imported by the base's own sheet. Exposed here too
-    // so a theme can re-import it inside its own layer.
     ("type", include_str!("../../assets/base/_type.scss")),
-    // Opt-in: the base's own sheet does not import it. A theme takes the code
-    // panel, blockquote rule and table borders with `@import "skin";`.
+    // theme.scss imports every partial above. skin is opt-in: `css(true)`
+    // splices it in, and a theme takes it with `@import "skin";`.
     ("skin", include_str!("../../assets/base/_skin.scss")),
 ];
 
 const SHEET: &str = include_str!("../../assets/base/theme.scss");
 
-/// A partial by the name an `@import` would use. A theme reaches the base's
-/// partials this way: `@import "base"` in a theme with no `_base.scss` of its
-/// own resolves here, so the theme need not carry a reset it did not write.
+/// Returns the base's `_{name}.scss`, or `None` when the base has no such
+/// partial. A site theme's `@import "name";` resolves here when no
+/// `_name.scss` sits beside the theme (see `shells::css::inline_imports`).
 pub fn partial(name: &str) -> Option<&'static str> {
     if let Some(live) = from_disk(&format!("_{name}.scss")) {
         return Some(live);
@@ -127,8 +112,17 @@ pub fn partial(name: &str) -> Option<&'static str> {
         .map(|(_, src)| *src)
 }
 
-/// Compiled base stylesheet (`@layer base`). The ladder always ships; the
-/// skins ship only when `with_skin` is set.
+/// Returns the compiled base stylesheet. `with_skin` adds `_skin.scss` after
+/// `_type.scss`. The caller decides, since the skin is optional and the sheet
+/// cannot import it itself.
+///
+/// The splice matches the exact text `@import "type";` in theme.scss. If that
+/// line changes, the skin is left out with no error. The compile test checks
+/// for a skin rule when `with_skin` is set.
+///
+/// If the sheet fails to compile, this prints the error and returns an empty
+/// string. The embedded sheet is tested, so only an edit under the dev source
+/// reaches that branch.
 pub fn css(with_skin: bool) -> &'static str {
     static NO_SKIN: OnceLock<String> = OnceLock::new();
     static WITH_SKIN: OnceLock<String> = OnceLock::new();
@@ -141,16 +135,13 @@ pub fn css(with_skin: bool) -> &'static str {
         };
         match grass::from_string(inline(&src), &grass::Options::default()) {
             Ok(css) => css,
-            // A panic here would take down every build, so a base that fails
-            // to compile degrades to an unstyled page and says why.
             Err(e) => {
                 eprintln!("grackle: the base stylesheet failed to compile: {e}");
                 String::new()
             }
         }
     };
-    // Memoized, since the base cannot change under a running build. Under the
-    // dev source tree it can, so recompile and leak.
+    // The dev source can change between calls, so skip the caches and leak.
     if DEV_SOURCE.get().is_some_and(Option::is_some) {
         return Box::leak(compile().into_boxed_str());
     }
@@ -158,8 +149,10 @@ pub fn css(with_skin: bool) -> &'static str {
     slot.get_or_init(compile)
 }
 
-/// Resolve the base sheet's own `@import "x"` lines against `PARTIALS`.
-/// Deliberately the same shape as `build::inline_imports`, minus the disk.
+// Replaces each `@import "name";` line with the partial of that name. The
+// partial is copied in as is, so base partials must import nothing.
+// `shells::css::inline_imports` is the same walk for site themes, with disk
+// files and nested imports.
 fn inline(src: &str) -> String {
     let mut out = String::with_capacity(src.len() * 2);
     for line in src.lines() {
@@ -188,8 +181,6 @@ fn inline(src: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The base is an engine asset, so its failure mode is a compile error or
-    /// a silent empty sheet, neither of which a site build would report.
     #[test]
     fn the_base_stylesheet_compiles() {
         for with_skin in [false, true] {
@@ -212,8 +203,6 @@ mod tests {
         }
     }
 
-    /// Every fragment the base ships must name a real kind and parse. Loading
-    /// it is the assertion; `Fragments::load` errors on anything malformed.
     #[test]
     fn the_base_fragments_load() {
         let schemas = crate::parts::Schemas::engine_only();

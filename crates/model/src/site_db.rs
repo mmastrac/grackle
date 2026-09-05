@@ -1,4 +1,6 @@
-//! Site database: rows, routes, indexes, and load stats.
+//! The loaded site: rows, the indexes built over them, routes, views and
+//! load stats. `grackle export` serializes it. Every `#[serde(skip)]` field
+//! is rebuilt from rows plus config, or is a load diagnostic.
 
 use crate::{date_fields, Key, LoadStats, Relation, Route, Row, ViewRows};
 use anyhow::{bail, Result};
@@ -10,81 +12,98 @@ use std::path::PathBuf;
 
 #[derive(Debug, Default, Serialize)]
 pub struct SiteDb {
-    /// All content rows.
+    /// Every content row.
     pub rows: Table<Row>,
-    /// Site-declared field schema (what filters may name beyond the engine set).
+    /// Fields the site's schemas declare. The built-in row fields are in
+    /// [`crate::row_schema`].
     #[serde(skip)]
     pub declared: filter::Schema,
-    /// Unique `(content-date, slug)` -> row (see [`Self::insert_rows`]).
+    /// Unique `(date, slug)` -> row over the rows [`Self::insert_rows`]
+    /// keeps, with date read from [`Self::primary_date_field`]. Its only
+    /// reader is `grackle query stats`, so the collision error at load is
+    /// what it is for.
     #[serde(skip)]
     pub by_key: HashMap<(Option<NaiveDate>, String), Key>,
-    /// Slug -> rows (not unique).
+    /// Slug -> rows, over the rows [`Self::insert_rows`] keeps.
     #[serde(skip)]
     pub by_slug: BTreeMap<String, Vec<Key>>,
-    /// Declared list field -> value -> rows.
+    /// Declared list field -> one list item -> rows, over the rows
+    /// [`Self::insert_rows`] keeps.
     #[serde(skip)]
     pub by_multi_key: BTreeMap<String, BTreeMap<String, Vec<Key>>>,
-    /// Declared date-typed field -> ISO day (`YYYY-MM-DD`) -> rows.
+    /// Declared date field -> `YYYY-MM-DD` -> rows, over the rows
+    /// [`Self::insert_rows`] keeps.
     #[serde(skip)]
     pub by_date_keys: BTreeMap<String, BTreeMap<String, Vec<Key>>>,
-    /// Canonical URL -> row.
+    /// Non-empty `Row::url` -> row. Two rows at one URL is the route
+    /// collision error.
     #[serde(skip)]
     pub by_url: HashMap<String, Key>,
-    /// Hash address -> rows that share it (identical bytes may share one address).
+    /// `Row::strong_url` -> rows. The address hashes bytes alone, so two
+    /// files with identical bytes share one.
     #[serde(skip)]
     pub by_strong: BTreeMap<String, Vec<Key>>,
-    /// Logical identity -> file-axis twins.
+    /// `Row::logical` -> its rendered rows, the pairing twins of a view's
+    /// `content` path. A byte-copied file cannot be spliced, so it stays out.
     #[serde(skip)]
     pub by_logical: BTreeMap<String, Vec<Key>>,
-    /// Basename -> picture rows (extension fact, may collide).
+    /// File name -> picture rows. Two pictures in different directories
+    /// share a name.
     #[serde(skip)]
     pub by_name: BTreeMap<String, Vec<Key>>,
+    /// Every published route.
     pub routes: Table<Route>,
-    /// Routeless views (named sets, embeds).
+    /// Views with no route of their own, by view name.
     pub views: BTreeMap<String, ViewRows>,
-    /// Directories marked with `.section`.
+    /// Sorted directories holding a `.section` marker.
     pub sections: Vec<PathBuf>,
-    /// Directories carrying a `.style.scss`, outermost first then lexical:
-    /// the compile order of the scoped overlay blocks. Root ("") is the
-    /// unscoped rung-1 sheet.
+    /// Directories holding a `.style.scss`, outermost first then lexical.
+    /// The site overlay compiles them in this order. The root entry ("")
+    /// compiles unscoped, every other one under a `[data-scope]` selector.
     pub style_dirs: Vec<PathBuf>,
-    /// Prev/next sequence per collection.
+    /// Collection name -> its canonical rows, newest first. Its only reader
+    /// is `grackle explain`.
     #[serde(skip)]
     pub adjacency: BTreeMap<String, Vec<Key>>,
-    /// Compiled neighbour queries per collection.
+    /// Collection name -> its compiled `[collections.*.relations]`.
     #[serde(skip)]
     pub relations: BTreeMap<String, Vec<Relation>>,
-    /// Non-fatal load messages.
+    /// Load warnings. Load prints each to stderr and keeps it here.
     #[serde(skip)]
     pub warnings: Vec<String>,
-    /// Profile-forced route fields, kept for routes minted after load.
+    /// The profile's forced fields, typed against the schema. Load applies
+    /// them to the routes it has. Outputs generated later apply them from
+    /// here.
     #[serde(skip)]
     pub forced_fields: BTreeMap<String, filter::Value>,
+    /// Load timings and counts.
     pub stats: LoadStats,
 }
 
 impl SiteDb {
-    /// First declared date-typed field (sorted), when any exist.
+    /// Returns the alphabetically first declared date field.
     pub fn primary_date_field(&self) -> Option<&'static str> {
         date_fields(&self.declared).into_iter().next()
     }
 
-    /// Parsed value of [`Self::primary_date_field`] on a row.
+    /// Returns the parsed [`Self::primary_date_field`] value of `p`.
     pub fn row_date(&self, p: &Row) -> Option<NaiveDate> {
         self.primary_date_field().and_then(|f| p.as_date(f))
     }
 
-    /// Row at a URL, if any.
+    /// Returns the row published at `url`.
     pub fn row_by_url(&self, url: &str) -> Option<&Row> {
         self.by_url.get(url).and_then(|k| self.rows.get(k))
     }
 
-    /// Row for a key, if any.
+    /// Returns the row with key `key`.
     pub fn row(&self, key: &Key) -> Option<&Row> {
         self.rows.get(key)
     }
 
-    /// Test helper: index by URL only, skip uniqueness checks. Prefer [`insert_rows`].
+    /// Builds a db for tests: `by_url` only, with no collision checks.
+    /// Every caller is a test in another crate, which is why this is pub.
+    /// Production load goes through [`Self::insert_rows`].
     pub fn seed(rows: Vec<Row>) -> SiteDb {
         let mut rows = rows;
         for r in rows.iter_mut() {
@@ -104,17 +123,21 @@ impl SiteDb {
         db
     }
 
-    /// Load rows and build indexes.
+    /// Replaces the rows and rebuilds every index. Each row's key becomes
+    /// its `rel` path, so a key the caller set is discarded.
     ///
-    /// `pairing_keep` is `(field, canonical)` for the pairing axis: indexes that
-    /// would otherwise collide on file-axis twins keep only that member. Pass
-    /// `None` when there is no pairing axis.
+    /// `by_key`, `by_slug`, `by_multi_key` and `by_date_keys` keep a row
+    /// only when its collection is in `dated` and, with `pairing_keep`
+    /// set to the pairing axis `(field, canonical value)`, only when the row
+    /// holds the canonical value. Axis twins share a slug and would collide
+    /// otherwise.
     ///
-    /// `dated` names collections whose rows enter `(date, slug)` uniqueness and
-    /// the secondary dated indexes.
+    /// `dated` names the collections with an owned source directory.
+    /// `pictures` holds the keys of rows a sourceless collection's rule
+    /// matched.
     ///
-    /// `pictures` are rows the objects globs matched (extension fact). It
-    /// drives `by_name` even when the header read fails.
+    /// Errors on a duplicate row key, on two rows at the same URL, or on two
+    /// kept rows with the same `(date, slug)`. Each error names both paths.
     pub fn insert_rows(
         &mut self,
         mut rows: Vec<Row>,
@@ -166,7 +189,6 @@ impl SiteDb {
                 }
         };
 
-        // Content-date indexes use the first declared date-typed field (sorted).
         let date_field = date_fields(&self.declared).into_iter().next();
 
         let by_url = self

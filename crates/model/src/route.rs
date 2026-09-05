@@ -1,65 +1,62 @@
-//! One published URL.
-
 use crate::{AxisMember, Key, Rendition};
 use grackle_db::{filter, Keyed};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+/// One published URL: a row's output, a view's materialized page, or an
+/// asset published on demand. Serialization feeds the `db` dump.
 #[derive(Debug, Serialize)]
 pub struct Route {
-    /// Identity: the URL.
     #[serde(skip)]
     pub id: Key,
     pub url: String,
-    /// Hash address when this output is the embed-policy store entry.
+    /// The address the embed policy gave the row's bytes. Copied from the row.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strong_url: Option<String>,
-    /// Whether the source row carried front matter. False for view routes.
     pub front_mattered: bool,
-    /// Source row's collection. Absent on view routes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection: Option<String>,
-    /// Row this route renders, if any (views have none).
     #[serde(skip)]
     pub row: Option<Key>,
-    /// Axis members this route sits on.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub axis: Vec<AxisMember>,
-    /// Landing body claimed by a templated `content` / `default_content`.
+    /// The logical name of the row a view's templated `content` or
+    /// `default_content` resolved to for this route. Untemplated content stays
+    /// on the view config.
     #[serde(skip)]
     pub content: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<PathBuf>,
-    /// View that produced this route, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
-    /// Group key for subdivided views. A paginated view with no grouping puts
-    /// `page {n}` here instead, so this is not empty for page 1.
+    /// The group value. A paginated view with no grouping puts `page {n}` here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// Member count for listing routes.
+    /// `members.len()`, recomputed after claimed rows are removed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rows: Option<usize>,
-    /// 1-based page number when paginated.
+    /// 1-based.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<usize>,
-    /// Group parameters for title / crumb templates.
+    /// `(token, value)` pairs the group value supplies to route, content and
+    /// crumb templates.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<(String, String)>,
-    /// Declared fields copied from the source row (for all-outputs filters).
+    /// The row's fields plus a stamped `shell`, the pairing axis field and any
+    /// profile-forced fields. `shell` and `media_type` filters read from here.
     #[serde(skip)]
     pub fields: BTreeMap<String, filter::Value>,
-    /// Other outputs this one reads facts from (fold members, embedded renditions).
+    /// Route keys: a pool fold's members, and renditions this route cites.
     #[serde(skip)]
     pub route_members: Vec<Key>,
-    /// Input rows this route materializes, in order.
+    /// Row keys a view route lists, in view order.
     #[serde(skip)]
     pub members: Vec<Key>,
-    /// Input rows that feed this output (invalidation / pull edges).
+    /// Every row key this route's bytes depend on. The io graph reads its
+    /// edges from here.
     #[serde(skip)]
     pub inputs: Vec<Key>,
-    /// Transform parameters when this output is a rendition.
     #[serde(skip)]
     pub rendition: Option<Rendition>,
 }
@@ -71,7 +68,7 @@ impl Keyed for Route {
 }
 
 impl Route {
-    /// Minimal route: just the URL.
+    /// Returns a route at `url` with every other field empty.
     pub fn new(url: String) -> Route {
         Route {
             id: Key::new(&url),
@@ -96,12 +93,10 @@ impl Route {
         }
     }
 
-    /// URL ends in `/` (output is an index.html).
     fn is_dir(&self) -> bool {
         self.url.ends_with('/')
     }
 
-    /// Extension of the last URL segment, or empty for directories / extensionless paths.
     fn ext(&self) -> &str {
         if self.is_dir() {
             return "";
@@ -141,7 +136,8 @@ impl filter::Row for Route {
                 .as_deref()
                 .and_then(|p| p.file_stem())
                 .map_or(V::Null, |s| {
-                    // Strip a pairing-axis filename suffix (`index.fr` -> `index`).
+                    // The stem with one axis suffix removed, so `index.fr.md`
+                    // filters as `index`.
                     let s = s.to_string_lossy();
                     let logical = self
                         .fields

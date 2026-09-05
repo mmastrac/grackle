@@ -1,26 +1,26 @@
-//! Dependency graph over inputs and outputs.
-//!
-//! Built from `Route.inputs` (content) and `Route.route_members` (facts). Adds
-//! no facts of its own.
+//! Dependency graph over a site's rows and routes. Content edges run from a
+//! row to the route that reads its bytes. Facts edges run from a route to the
+//! route that lists its address and fields.
 
 pub use crate::{Demand, Edge, Node};
 
 use crate::SiteDb;
 use std::collections::{HashMap, HashSet};
 
-/// Dependency graph of a planned site.
+/// Dependency graph of one site. Every edge runs from the dependency to the
+/// dependent.
 #[derive(Debug, Default)]
 pub struct Graph {
     edges: Vec<Edge>,
-    /// Incoming edges by dependent.
     into: HashMap<Node, Vec<usize>>,
-    /// Outgoing edges by dependency.
     from: HashMap<Node, Vec<usize>>,
     nodes: HashSet<Node>,
 }
 
 impl Graph {
-    /// Graph from a finished `SiteDb`.
+    /// Builds the graph from `Route::inputs` (content) and
+    /// `Route::route_members` (facts). Every row is a node even when no route
+    /// reads it. Every edge ends at an output.
     pub fn of(db: &SiteDb) -> Graph {
         let mut g = Graph::default();
         for row in db.rows.iter() {
@@ -39,7 +39,9 @@ impl Graph {
         g
     }
 
-    /// Graph from an explicit edge list (for tests).
+    /// Builds a graph from `(dependency, dependent, demand)` triples, for
+    /// tests. `check_acyclic` assumes every edge ends at an output, as `of`
+    /// guarantees.
     pub fn from_edges(edges: impl IntoIterator<Item = (Node, Node, Demand)>) -> Graph {
         let mut g = Graph::default();
         for (from, to, demand) in edges {
@@ -57,19 +59,23 @@ impl Graph {
         self.edges.push(Edge { from, to, demand });
     }
 
+    /// Number of nodes, including rows no route reads.
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Number of edges.
     pub fn edge_count(&self) -> usize {
         self.edges.len()
     }
 
+    /// Whether `n` is a node of this graph.
     pub fn has(&self, n: &Node) -> bool {
         self.nodes.contains(n)
     }
 
-    /// Edges this node needs.
+    /// Edges ending at `n`, in insertion order. Each `from` is something `n`
+    /// depends on.
     pub fn needs(&self, n: &Node) -> impl Iterator<Item = &Edge> {
         self.into
             .get(n)
@@ -79,7 +85,7 @@ impl Graph {
             .map(|i| &self.edges[*i])
     }
 
-    /// Edges that need this node.
+    /// Edges starting at `n`, in insertion order. Each `to` depends on `n`.
     pub fn needed_by(&self, n: &Node) -> impl Iterator<Item = &Edge> {
         self.from
             .get(n)
@@ -89,7 +95,10 @@ impl Graph {
             .map(|i| &self.edges[*i])
     }
 
-    /// Outputs whose content may change if `n` changes (content edges only).
+    /// Every node whose bytes can change when `n` changes: the transitive
+    /// dependents over content edges, sorted, without `n` itself. Facts
+    /// edges are skipped because a facts dependent reads only the address
+    /// and fields fixed before the build.
     pub fn fanout(&self, n: &Node) -> Vec<Node> {
         let mut seen: HashSet<Node> = HashSet::new();
         let mut stack = vec![n.clone()];
@@ -108,10 +117,11 @@ impl Graph {
         out
     }
 
-    /// Materialization order for one output: dependencies first, target last.
-    ///
-    /// Content edges recurse. Facts edges are leaves, since planning already
-    /// has them.
+    /// Build order for `target`: each node after everything it depends on,
+    /// `target` last. A facts dependency is listed without its own
+    /// dependencies, and a facts edge back onto the current path is skipped.
+    /// A content cycle makes this loop forever, so the caller runs
+    /// `check_acyclic` first.
     pub fn pull(&self, target: &Node) -> Vec<Node> {
         if !self.has(target) {
             return Vec::new();
@@ -149,9 +159,11 @@ impl Graph {
         out
     }
 
-    /// Error if any content edge forms a cycle. Facts cycles are allowed.
+    /// Checks the content edges for a cycle and returns one as an error.
+    /// Facts cycles are legal and are ignored.
     pub fn check_acyclic(&self) -> Result<(), Vec<Node>> {
-        // Fast path: content edges only leave inputs today.
+        // Fast path: `of` ends every edge at an output, so a content cycle
+        // needs an output as a source.
         if !self
             .edges
             .iter()
@@ -197,6 +209,9 @@ impl Graph {
         Err(self.name_a_cycle(&indeg))
     }
 
+    /// The walk runs against edge direction, so `path[i]` depends on
+    /// `path[i + 1]`. `min()` at each step keeps the error stable across
+    /// runs, since the maps iterate in hash order.
     fn name_a_cycle(&self, indeg: &HashMap<&Node, usize>) -> Vec<Node> {
         let stuck = |n: &Node| indeg.get(n).is_some_and(|d| *d > 0);
         let start = self
@@ -226,7 +241,8 @@ impl Graph {
     }
 }
 
-/// Cycle as a readable sentence for errors.
+/// Formats a cycle for an error message. Each arrow points from a node to
+/// one it depends on, and the first node repeats at the end.
 pub fn describe_cycle(cycle: &[Node]) -> String {
     let mut names: Vec<String> = cycle.iter().map(|n| n.label()).collect();
     if let Some(first) = cycle.first() {
