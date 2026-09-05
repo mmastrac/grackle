@@ -137,6 +137,7 @@ impl FilePattern {
                 re.push_str("(?P<");
                 re.push_str(&cap);
                 re.push('>');
+                let alts: Vec<String> = alts.iter().map(|a| regex::escape(a)).collect();
                 re.push_str(&alts.join("|"));
                 re.push(')');
                 axis_caps.push(Group {
@@ -385,6 +386,20 @@ mod tests {
                 .map(String::as_str),
             Some("2014-12-06")
         );
+    }
+
+    /// Members went in unescaped, so the axis `c++` also matched `c`.
+    #[test]
+    fn an_axis_member_is_literal() {
+        for m in ["c++", "a(b", "a.c", "x|y"] {
+            let vals: &'static [String] =
+                Box::leak(vec!["en".to_string(), m.to_string()].into_boxed_slice());
+            let axes = BTreeMap::from([("k", vals)]);
+            let p = FilePattern::compile("{stem}.{axis:k}", &axes)
+                .unwrap_or_else(|e| panic!("{m:?}: {e}"));
+            assert!(p.parse(&format!("doc.{m}")).is_some(), "{m:?}");
+            assert!(p.parse("a.c").is_none(), "{m:?} matched a.c");
+        }
     }
 
     #[test]
