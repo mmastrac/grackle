@@ -1108,7 +1108,10 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
                                     Some((n, _)) => cfg.same_on(*r, p, n),
                                     None => true,
                                 }
-                                && r.key.is_none()
+                                // Not a group route. An ungrouped paginated
+                                // view keys page 1 "page 1", so `key` cannot
+                                // tell the two apart.
+                                && r.params.is_empty()
                                 && r.page.is_none_or(|n| n == 1)
                         })
                         .map(|r| r.url.clone())

@@ -521,3 +521,60 @@ field = "shell"
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const PAGED: &str = r#"
+extends = "none"
+[site]
+url = "https://example.com"
+title = "Paged"
+author = "Tester"
+
+[schema]
+shell = { type = "string" }
+
+[[collections]]
+name = "entries"
+source = "."
+
+  [[collections.rules]]
+  match = "notes/*.md"
+  route = "/notes/{stem}/"
+  defaults = { shell = "html" }
+
+  [[collections.rules]]
+  match = { pattern = "**/*.md", front_matter = true }
+  route = "/{stem}/"
+  defaults = { shell = "html" }
+
+[views.things]
+paths = ["/things/", "/things/page/{n}/"]
+from = "entries"
+where = 'glob(path, "notes/*.md")'
+paginate = 1
+layout = "card"
+content = "landing.md"
+title = "Things"
+"#;
+
+/// An ungrouped paginated view keys page 1 `page 1`, and the claim lookup
+/// wanted a keyless route, so the claimed row's url came out "".
+#[test]
+fn paginated_claims_keep_their_url() {
+    let dir = site(
+        "paged",
+        &[
+            ("grackle.toml", PAGED.as_bytes()),
+            ("notes/a.md", b"---\ntitle: A\n---\nOne.\n"),
+            ("notes/b.md", b"---\ntitle: B\n---\nTwo.\n"),
+            (
+                "landing.md",
+                b"---\ntitle: Things\n---\nWords.\n\n{% view things %}\n",
+            ),
+        ],
+    );
+    let db = load(&dir);
+    let landing = row(&db, "landing.md");
+    assert!(landing.claimed);
+    assert_eq!(landing.url, "/things/");
+    let _ = std::fs::remove_dir_all(&dir);
+}
