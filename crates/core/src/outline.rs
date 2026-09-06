@@ -163,6 +163,11 @@ pub fn own_toc(row: &grackle_model::Row, doc: Option<&crate::markdown::Doc>) -> 
         .collect()
 }
 
+/// Backslash-escapes `\` and `"` for a CSS string literal.
+fn css_string(id: &str) -> String {
+    id.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 /// Returns a `<style>` block with one rule per heading in `own`. While a
 /// heading's id is the URL fragment, the rule sets `--spy: 1` on that
 /// heading's link inside the `section` slot. The theme's stylesheet decides
@@ -185,9 +190,10 @@ pub fn target_rules(own: &[Node]) -> String {
     let rules: String = list
         .iter()
         .map(|id| {
+            let q = css_string(id);
             format!(
-                "html:has(#{id}:target) [data-slot=\"section\"] \
-                 a[href$=\"#{id}\"]{{--spy:1}}"
+                "html:has([id=\"{q}\"]:target) [data-slot=\"section\"] \
+                 a[href$=\"#{q}\"]{{--spy:1}}"
             )
         })
         .collect();
@@ -262,6 +268,30 @@ pub fn to_parts(nodes: &[Node], current_url: &str) -> Vec<PartMap> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn anchored(id: &str) -> Node {
+        Node {
+            label: "H".into(),
+            url: Some(format!("/p/#{id}")),
+            order: None,
+            heading: true,
+            children: Vec::new(),
+        }
+    }
+
+    /// `#2024-review` is not a valid id selector, so the browser dropped the
+    /// whole rule, and a `"` in a raw heading's id broke the string.
+    #[test]
+    fn a_spy_rule_survives_any_id() {
+        let css = target_rules(&[anchored("2024-review"), anchored("a\"b")]);
+        assert!(
+            css.contains(r##"html:has([id="2024-review"]:target)"##),
+            "{css}"
+        );
+        assert!(css.contains(r##"a[href$="#2024-review"]"##), "{css}");
+        assert!(css.contains(r##"[id="a\"b"]"##), "{css}");
+        assert!(!css.contains("has(#"), "no bare id selector: {css}");
+    }
 
     #[test]
     fn heading_tree_nests_by_level_and_tolerates_jumps() {
