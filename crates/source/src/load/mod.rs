@@ -661,20 +661,24 @@ fn scopes(cfg: &Config) -> Result<Vec<Scope<'_>>> {
             offered: Cell::new(0),
         });
     }
-    // Walk order. `walk_site` takes the first scope that claims a file,
-    // and once an owning scope passes only co-owners of that source
-    // continue. So: owned subtrees deepest first, then objects, then the
-    // tree. Site-written scopes go before inherited ones.
-    out.sort_by_key(|s| {
-        let (class, depth) = match &s.source {
-            Source::Owned(p) => (0u8, p.components().count()),
-            Source::Objects => (1, 0),
-            Source::Tree => (2, 0),
-        };
-        let inherited = !s.rules.is_empty() && s.rules.iter().all(|r| r.inherited);
-        (class, std::cmp::Reverse(depth), inherited, s.name)
-    });
+    out.sort_by(|a, b| walk_order(a).cmp(&walk_order(b)));
     Ok(out)
+}
+
+/// Sort key for the walk. `walk_site` takes the first scope that claims a
+/// file, and once an owning scope passes only co-owners of that source
+/// continue, so the source comes before the tie-breakers: two collections
+/// over one directory have to sit together. Owned subtrees go deepest
+/// first, then objects, then the tree, and site-written scopes go before
+/// inherited ones.
+fn walk_order<'s>(s: &'s Scope) -> (u8, std::cmp::Reverse<usize>, &'s Path, bool, &'s str) {
+    let (class, depth, path) = match &s.source {
+        Source::Owned(p) => (0u8, p.components().count(), p.as_path()),
+        Source::Objects => (1, 0, Path::new("")),
+        Source::Tree => (2, 0, Path::new("")),
+    };
+    let inherited = !s.rules.is_empty() && s.rules.iter().all(|r| r.inherited);
+    (class, std::cmp::Reverse(depth), path, inherited, s.name)
 }
 
 // File pattern regexes are anchored over the stem, so the extension goes.

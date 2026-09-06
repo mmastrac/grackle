@@ -176,6 +176,36 @@ fn a_source_beats_the_root_whatever_order_the_config_declared() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The scope sort ignored the source, so a third collection could sort
+/// between two sharing one directory and end the walk before the second.
+#[test]
+fn co_owners_of_a_source_sit_together() {
+    const APPLES: &str = "[[collections]]\nname = \"apples\"\nsource = \"_posts\"\n\
+         \n  [[collections.rules]]\n  match = \"*.apple.md\"\n  \
+         route = \"/apple/{stem}/\"\n  defaults = { shell = \"html\" }\n\n";
+    const MID: &str = "[[collections]]\nname = \"mid\"\nsource = \"_notes\"\n\
+         \n  [[collections.rules]]\n  match = \"**/*.md\"\n  \
+         route = \"/note/{stem}/\"\n  defaults = { shell = \"html\" }\n\n";
+    const ZEBRAS: &str = "[[collections]]\nname = \"zebras\"\nsource = \"_posts\"\n\
+         \n  [[collections.rules]]\n  match = \"*.zebra.md\"\n  \
+         route = \"/zebra/{stem}/\"\n  defaults = { shell = \"html\" }\n\n";
+    let dir = site(
+        "co-owners",
+        &config(&[APPLES, MID, ZEBRAS]),
+        &[
+            ("_posts/one.apple.md", b"---\ntitle: A\n---\n\nA.\n"),
+            ("_notes/n.md", b"---\ntitle: N\n---\n\nN.\n"),
+            ("_posts/two.zebra.md", b"---\ntitle: Z\n---\n\nZ.\n"),
+        ],
+    );
+    let urls = published(&dir);
+    assert!(
+        urls.iter().any(|u| u == "/zebra/two.zebra/"),
+        "the second owner of _posts never saw the file: {urls:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_declared_source_punches_through_the_underscore_skip_and_nothing_else_does() {
     let dir = site(
