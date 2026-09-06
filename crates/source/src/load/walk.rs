@@ -529,7 +529,10 @@ pub(crate) fn read_front_matter(path: &Path) -> Result<(store::FrontMatter, usiz
 /// root-relative path. A value with a URL scheme or a `//` prefix passes.
 pub(crate) fn resolve_image_fields(db: &SiteDb, schemas: &Schemas) -> Result<()> {
     for row in db.rows.iter() {
-        let dir = row.rel.parent().unwrap_or(Path::new("")).to_path_buf();
+        // `load` registers a `.schema.toml` under its logical directory, so
+        // a `[files] dirs` rename moves the scope off `row.rel`.
+        let logical = Path::new(&row.logical);
+        let dir = logical.parent().unwrap_or(Path::new("")).to_path_buf();
         let declared = schemas.resolve(&row.collection, &dir);
         for (name, ty) in &declared {
             if *ty != crate::schema::FieldType::Image {

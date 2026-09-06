@@ -1,0 +1,22 @@
+# The mutation oracle for image-field resolution under `dirs`: the
+# .schema.toml inside the PREFIXED directory declares `banner` through the
+# LOGICAL name, and `banner` is the site's own field, so the base cannot
+# supply it. Resolving that scope by the physical path finds no image field,
+# the dangling `banner` below reaches the renderer, and the build dies there
+# naming `{% image %}` for a page that writes no image tag.
+[site]
+url = "https://example.com"
+title = "Governed images"
+author = "Tester"
+
+[files]
+dirs = ["{order}-{stem}"]
+
+[[collections]]
+name = "pages"
+source = "."
+file = ["{order}-{stem}", "{stem}"]
+
+  [[collections.rules]]
+  match = { pattern = "**/*.{html,md}", front_matter = true }
+  route = "/{dir}/{stem}/"
