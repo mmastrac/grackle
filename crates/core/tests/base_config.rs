@@ -74,6 +74,36 @@ fn an_inherited_route_with_nothing_to_show_does_not_materialize() {
     }
 }
 
+/// A site `[schema.fields]` replaced the base table, so `queryable = '!hidden'`
+/// went with it and every hidden row published.
+#[test]
+fn a_site_field_joins_the_base_fields() {
+    let dir = tmp_site(
+        "schema-fields",
+        &[
+            ("grackle.toml", "[schema.fields]\nlede = 'title'\n"),
+            ("about.md", "---\ntitle: About\n---\n\nHi.\n"),
+            (
+                "secret.md",
+                "---\ntitle: Secret\nhidden: true\n---\n\nShh.\n",
+            ),
+        ],
+    );
+    let cfg = grackle_source::config::Config::load(&dir.join("grackle.toml")).unwrap();
+    let names: Vec<&str> = cfg.schema.fields.keys().map(String::as_str).collect();
+    assert_eq!(
+        names,
+        ["embedding", "hero", "lede", "outline", "queryable"],
+        "the site's field joins the base's"
+    );
+    let out = grackle_core::build::render_site(&cfg, &mut grackle_source::load(&cfg).unwrap())
+        .unwrap()
+        .0;
+    let map = String::from_utf8_lossy(out.get("/sitemap.xml").expect("a sitemap")).to_string();
+    assert!(!map.contains("/secret/"), "a hidden row published: {map}");
+    let _ = std::fs::remove_dir_all(dir.join("_cache"));
+}
+
 /// The base's `[schema]` declares `draft`. A `where` filter is checked against
 /// the schema when the db loads, so `Config::load` accepts the bare site and
 /// `grackle_source::load` refuses it. The bare site has no rows and the check

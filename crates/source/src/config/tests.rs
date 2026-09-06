@@ -777,7 +777,7 @@ fn merge_depths_fall_out_of_the_types() {
     assert_eq!(law("site"), Law::Descend(1));
     assert_eq!(law("axes"), Law::Descend(1));
     assert_eq!(law("links"), Law::Descend(1));
-    assert_eq!(law("schema"), Law::Descend(1));
+    assert_eq!(law("schema"), Law::Descend(2));
     assert_eq!(law("records"), Law::Descend(2));
     assert_eq!(law("i18n"), Law::Descend(2));
     assert_eq!(law("html"), Law::Descend(3));

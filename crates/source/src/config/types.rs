@@ -1092,9 +1092,12 @@ impl<'de> serde::Deserialize<'de> for IndexEntry {
     }
 }
 
-impl crate::shape::Shaped for SchemaBag {
-    fn shape() -> crate::shape::Shape {
-        crate::shape::Shape::Map(Box::new(crate::shape::Shape::Atom))
+/// `[schema]` is two levels of table: `fields.<name>`, `search.<part>`, and
+/// a declaration's own `<name>.type`. Merging one level in lets a site add a
+/// computed field without dropping the base's.
+impl Shaped for SchemaBag {
+    fn shape() -> Shape {
+        Shape::Map(Box::new(Shape::Map(Box::new(Shape::Atom))))
     }
 }
 
