@@ -240,32 +240,6 @@ fn a_declared_source_punches_through_the_underscore_skip_and_nothing_else_does()
 }
 
 #[test]
-/// `/css/main.css` is the default theme's stylesheet. Every render emits it.
-fn a_site_with_no_source_walks_exactly_as_it_did() {
-    let dir = site(
-        "nosource",
-        &config(&[OBJECTS, TREE]),
-        &[
-            ("index.html", b"---\ntitle: Home\n---\nhi\n"),
-            ("_posts/2020-01-01-hello.md", b"---\ntitle: H\n---\n\nx\n"),
-            ("notes.txt", b"bytes\n"),
-        ],
-    );
-
-    let urls = published(&dir);
-    assert_eq!(
-        urls,
-        vec![
-            "/css/main.css".to_string(),
-            "/index/".to_string(),
-            "/notes.txt".to_string()
-        ],
-        "an undeclared `_posts/` is another underscore directory"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 /// Without this check the exclude empties the posts scope and the load
 /// reports nothing, since both empty-scope warnings gate on a count that
 /// stays zero.

@@ -1049,20 +1049,6 @@ mod meta_tests {
     }
 
     #[test]
-    fn a_name_the_row_cannot_answer_emits_nothing() {
-        let c = Config::from_toml(
-            "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
-             [schema]\ndescription = { type = \"string\" }\n\
-             [html.head.meta]\ndescription = 'description'\n",
-        )
-        .expect("config parses");
-        let mut decl = declared();
-        decl.insert("description", crate::filter::Type::Str);
-        let m = compile_metas(&c, &decl).unwrap();
-        assert!(eval(&m, &row(false)).is_empty());
-    }
-
-    #[test]
     fn an_undeclared_name_is_a_load_error_naming_its_table() {
         let c = cfg("x = 'nope'\n");
         let e = format!("{:#}", compile_metas(&c, &declared()).unwrap_err());

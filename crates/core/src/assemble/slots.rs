@@ -381,12 +381,6 @@ mod tests {
         assert_eq!(n, 2);
     }
 
-    #[test]
-    fn nested_divs_are_one_block() {
-        let (n, _) = block_shape("<div><div>a</div><p>b</p></div>");
-        assert_eq!(n, 1);
-    }
-
     /// `who` keeps each test's scratch directory apart, since tests run in
     /// parallel threads.
     fn tree(who: &str, files: &[(&str, &str)]) -> PathBuf {

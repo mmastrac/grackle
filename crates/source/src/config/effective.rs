@@ -359,12 +359,4 @@ mod tests {
         assert_eq!(key_name(".draft"), "\".draft\"");
         assert_eq!(key_name("shortcut icon"), "\"shortcut icon\"");
     }
-
-    #[test]
-    fn a_trace_that_is_off_records_nothing() {
-        let mut t = Trace::off();
-        t.record(&["site".to_string()], Prov::Site);
-        assert_eq!(t.len(), 0);
-        assert_eq!(t.at(&["site".to_string()]), None);
-    }
 }

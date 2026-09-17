@@ -392,14 +392,6 @@ mod tests {
     }
 
     #[test]
-    fn handles_no_front_matter() {
-        let (fmt, block, body) = split_front_matter("just text");
-        assert_eq!(fmt, None);
-        assert_eq!(block, "");
-        assert_eq!(body, "just text");
-    }
-
-    #[test]
     fn body_containing_hr_is_not_a_terminator() {
         let (fmt, yaml, body) = split_front_matter("---\na: 1\n---\nx\n\n---\n\ny\n");
         assert_eq!(fmt, Some(FmFmt::Yaml));

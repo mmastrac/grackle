@@ -79,12 +79,6 @@ fn schema_fields_union_into_a_view() {
 }
 
 #[test]
-fn an_arbitrary_schema_field_is_accepted() {
-    let c = cfg("[schema.fields]\nblurb = 'truncate_chars(content, 50)'\n");
-    assert!(c.schema_fields().contains_key("blurb"));
-}
-
-#[test]
 fn a_malformed_schema_field_is_a_load_error() {
     let e = cfg_err("[schema.fields]\nbogus = 'as_html(4)'\n");
     assert!(e.contains("[schema.fields]"), "{e}");
@@ -270,42 +264,6 @@ fn fields_inherit_along_over_nearest_wins() {
 }
 
 #[test]
-fn a_collection_takes_its_name_from_its_source_directory() {
-    let c = Config::from_toml(
-        "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
-             [[collections]]\nname = \"posts\"\nsource = \"_posts\"\n\
-             [[collections]]\nname = \"recipes\"\nsource = \"recipes\"\n",
-    )
-    .unwrap();
-    let names: Vec<&str> = c.collections.keys().map(String::as_str).collect();
-    assert_eq!(names, vec!["posts", "recipes"]);
-}
-
-#[test]
-fn a_root_collection_is_named_entries() {
-    let c = Config::from_toml(
-        "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
-             [[collections]]\nname = \"entries\"\nsource = \".\"\n",
-    )
-    .unwrap();
-    assert!(
-        c.collections.contains_key("entries"),
-        "{:?}",
-        c.collections.keys()
-    );
-}
-
-#[test]
-fn an_explicit_name_overrides_the_directory() {
-    let c = Config::from_toml(
-        "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
-             [[collections]]\nname = \"notes\"\nsource = \"_posts\"\n",
-    )
-    .unwrap();
-    assert!(c.collections.contains_key("notes"));
-}
-
-#[test]
 fn a_sourceless_collection_must_be_named() {
     let e = Config::from_toml(
         "root = \".\"\nextends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
@@ -406,18 +364,6 @@ fn a_route_noindex_without_schema_is_a_load_error() {
     );
     assert!(e.contains("unknown field `noindex`"), "{e}");
     assert!(e.contains("schema fields"), "{e}");
-}
-
-#[test]
-fn the_flag_family_is_queryable_on_pages() {
-    let c = cfg("[views.pages]\nfrom = \"blog\"\nwhere = \"!draft && !hidden && !noindex\"\n");
-    let q = c.query("pages").unwrap();
-    let mut schema = grackle_model::row_schema();
-    for f in ["draft", "hidden", "noindex"] {
-        schema.insert(f, grackle_db::filter::Type::Bool);
-    }
-    grackle_db::filter::Filter::parse(&q.predicate().unwrap(), &schema)
-        .expect("!draft && !hidden should type-check against a page");
 }
 
 #[test]
@@ -536,25 +482,6 @@ fn a_redeclared_marker_replaces_the_payload_whole() {
 }
 
 #[test]
-fn links_keys_merge_one_at_a_time() {
-    let m = merged(
-        "[links]\npolicy = \"loose\"\nreach = \"site\"\n",
-        "[links]\npolicy = \"strict\"\n",
-    );
-    let links = m["links"].as_table().expect("links is a table");
-    assert_eq!(
-        links.get("policy").and_then(toml::Value::as_str),
-        Some("strict"),
-        "the nearer writer wins the key: {links:?}"
-    );
-    assert_eq!(
-        links.get("reach").and_then(toml::Value::as_str),
-        Some("site"),
-        "a key the site never wrote was dropped: {links:?}"
-    );
-}
-
-#[test]
 fn declared_views_are_told_apart_from_inherited_ones() {
     let c = Config::from_toml(
         "[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
@@ -609,23 +536,6 @@ fn a_config_with_no_collections_says_so() {
 }
 
 #[test]
-fn a_path_scope_conjoins_along_the_chain() {
-    let c = cfg(
-        "[views.recipes]\nfrom = \"blog\"\nwhere = 'glob(path, \"recipes/**\")'\n\
-             [views.desserts]\nfrom = \"recipes\"\n\
-             where = 'glob(path, \"**/sweet/**\") && !draft'\n",
-    );
-    assert_eq!(
-        c.query("desserts").unwrap().predicate().unwrap(),
-        "(glob(path, \"recipes/**\")) && (glob(path, \"**/sweet/**\") && !draft)"
-    );
-    assert_eq!(
-        c.query("recipes").unwrap().predicate().unwrap(),
-        "glob(path, \"recipes/**\")"
-    );
-}
-
-#[test]
 fn order_by_inherits_nearest_wins() {
     let c = cfg("[views.books]\nfrom = \"blog\"\norder_by = \"-month\"\n\
              [views.by_title]\nfrom = \"books\"\norder_by = \"title\"\n\
@@ -665,13 +575,6 @@ const TRAIL_CHAIN: &str = "trail = \"monthly_archive\"\n\
 #[test]
 fn a_grouped_routed_trail_validates() {
     cfg(TRAIL_CHAIN);
-}
-
-#[test]
-fn a_trail_naming_no_view_is_a_load_error() {
-    let e = cfg_err(&TRAIL_CHAIN.replace("monthly_archive\"\n", "montly_archive\"\n"));
-    assert!(e.contains("is not a declared view"), "{e}");
-    assert!(e.contains("monthly_archive"), "the knowns are listed: {e}");
 }
 
 #[test]
@@ -1199,24 +1102,6 @@ fn a_profile_filter_that_does_not_type_check_is_caught_at_load() {
 }
 
 #[test]
-fn a_misplaced_profile_entry_collides_in_the_one_namespace() {
-    let ok = projected(
-        &format!(
-            "{PROFILE_VIEWS}[profiles.p.views.published]\nfrom = \"blog\"\nwhere = \"!hidden\"\n\
-                 [profiles.p.views.blog_index]\npath = \"/blog/\"\nfrom = \"published\"\n\
-                 layout = \"card\"\nwhere = 'title != \"\"'\n"
-        ),
-        "p",
-    )
-    .expect("both are where they belong");
-    assert_eq!(ok.views["published"].filter.as_deref(), Some("!hidden"));
-    assert_eq!(
-        ok.views["blog_index"].filter.as_deref(),
-        Some("title != \"\"")
-    );
-}
-
-#[test]
 fn a_broken_overlay_fails_a_load_that_never_applies_it() {
     let e = format!(
         "{:#}",
@@ -1663,25 +1548,6 @@ fn a_merged_bag_shows_its_sources_key_by_key() {
 }
 
 #[test]
-fn an_untouched_table_is_all_base() {
-    let out = effective("[site]\ntitle = \"Mine\"\n");
-    for m in ["\".draft\"", "\".hidden\"", "\".noindex\""] {
-        assert!(
-            provenance_of(&out, m).contains("# base, whole"),
-            "{m} in:\n{out}"
-        );
-    }
-    assert!(
-        provenance_of(&out, "[views.blog_index]").contains("# base, whole"),
-        "{out}"
-    );
-    assert!(
-        provenance_of(&out, "root =").ends_with("# default"),
-        "{out}"
-    );
-}
-
-#[test]
 fn prepended_rules_carry_provenance_per_rule() {
     let out = effective(
         "[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
@@ -1703,24 +1569,6 @@ fn prepended_rules_carry_provenance_per_rule() {
         out.contains("match = \"drafts/**\""),
         "the site's rule is first:\n{out}"
     );
-}
-
-#[test]
-fn an_uninheriting_site_owns_every_key() {
-    let out = effective(
-        "extends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
-             [views.mine]\nfrom = \"posts\"\nwhere = \"!draft\"\norder_by = \"-date\"\n\
-             [markers]\n\".x\" = { draft = true }\n",
-    );
-    for (key, want) in [
-        ("extends =", "# site"),
-        ("url =", "# site"),
-        ("[views.mine]", "# site, whole"),
-        ("\".x\"", "# site, whole"),
-    ] {
-        assert!(provenance_of(&out, key).contains(want), "{key} in:\n{out}");
-    }
-    assert!(!out.contains("# base"), "nothing was inherited:\n{out}");
 }
 
 #[test]

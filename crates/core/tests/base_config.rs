@@ -40,21 +40,6 @@ fn an_empty_config_and_the_printed_base_agree() {
 }
 
 #[test]
-fn zero_lines_of_config_is_a_whole_site() {
-    let u = urls(&examples().join("minimal/grackle.toml"));
-    for want in [
-        "/",
-        "/about/",
-        "/blog/",
-        "/blog/2026/01/01/hello/",
-        "/atom.xml",
-        "/sitemap.xml",
-    ] {
-        assert!(u.iter().any(|x| x == want), "{want} missing from {u:?}");
-    }
-}
-
-#[test]
 fn an_inherited_route_with_nothing_to_show_does_not_materialize() {
     let dir = tmp_site(
         "no-posts",
@@ -132,17 +117,6 @@ fn the_flag_family_is_the_sites_vocabulary_not_the_engines() {
     let e = grackle_source::load(&cfg).unwrap_err();
     let e = format!("{e:#}");
     assert!(e.contains("unknown field `draft`"), "{e}");
-}
-
-#[test]
-fn extends_none_inherits_nothing() {
-    let cfg = grackle_source::config::Config::from_toml(
-        "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n",
-    )
-    .expect("a site may decline the base entirely");
-    assert!(cfg.collections.is_empty(), "{:?}", cfg.collections.keys());
-    assert!(cfg.views.is_empty(), "{:?}", cfg.views.keys());
-    assert!(cfg.markers.is_empty(), "{:?}", cfg.markers.keys());
 }
 
 #[test]

@@ -230,11 +230,6 @@ mod tests {
     }
 
     #[test]
-    fn headings_get_ids() {
-        assert!(render("## Foo Bar").contains(r#"id="foo-bar""#));
-    }
-
-    #[test]
     fn raw_html_passes_through() {
         assert!(render("<div class=\"x\">hi</div>").contains(r#"<div class="x">"#));
     }

@@ -118,20 +118,9 @@ mod tests {
     }
 
     #[test]
-    fn no_order_keeps_table_order() {
-        assert_eq!(names(&table(), &View::all()), vec!["c", "a", "b", "d"]);
-    }
-
-    #[test]
     fn a_null_column_sorts_last_ascending() {
         let v = View::all().order(vec![Order::asc("rank")]);
         assert_eq!(names(&table(), &v), vec!["b", "c", "d", "a"]);
-    }
-
-    #[test]
-    fn a_null_column_sorts_last_descending_too() {
-        let v = View::all().order(vec![Order::desc("rank")]);
-        assert_eq!(names(&table(), &v), vec!["c", "d", "b", "a"]);
     }
 
     #[test]

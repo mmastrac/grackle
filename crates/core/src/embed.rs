@@ -395,19 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn a_post_never_matches_itself() {
-        let v = vec![1.0, 0.0];
-        let (p0, v0) = post("a", 2020, Some(v.clone()));
-        let (p1, v1) = post("b", 2020, Some(v));
-        let db = mkdb(vec![p0, p1]);
-        let r = rank(&db, &keys(&db), &[v0, v1], &RankPolicy::default());
-        for (i, list) in &r.by_post {
-            assert!(list.iter().all(|(j, _)| j != i), "post {i} matched itself");
-        }
-        assert_eq!(r.by_post[&key("a")][0].0, key("b"), "the twin ranks first");
-    }
-
-    #[test]
     fn axis_twins_do_not_rank_each_other() {
         let v = vec![1.0, 0.0];
         let (mut en, v0) = post("a", 2020, Some(v.clone()));

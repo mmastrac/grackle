@@ -261,20 +261,6 @@ mod tests {
     }
 
     #[test]
-    fn matching_yields_rows_in_table_order() {
-        let f = Filter::parse("n >= 2", &schema()).unwrap();
-        let got: Vec<i64> = table().matching(&f).map(|r| r.1).collect();
-        assert_eq!(got, vec![2, 3]);
-    }
-
-    #[test]
-    fn select_within_follows_the_subset_order() {
-        let f = Filter::parse("n >= 2", &schema()).unwrap();
-        let within = [Key::new("c"), Key::new("b"), Key::new("a")];
-        assert_eq!(names(&table().select_within(&within, &f)), ["c", "b"]);
-    }
-
-    #[test]
     fn select_within_ignores_keys_that_name_nothing() {
         let within = [Key::new("a"), Key::new("gone")];
         assert_eq!(

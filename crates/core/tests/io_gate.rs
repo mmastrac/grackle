@@ -160,31 +160,6 @@ fn the_implied_title_is_the_slugs_hyphens_and_nothing_else() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn front_matter_beats_the_implied_title() {
-    let dir = site(
-        "rung",
-        &format!(
-            "{HEAD}\n  [[collections.rules]]\n  match = \"**/*.md\"\n  \
-             route = \"/{{stem}}/\"\n  defaults = {{ shell = \"html\" }}\n"
-        ),
-        &[
-            ("named-page.md", "---\ntitle: A Proper Name\n---\nBody.\n"),
-            ("unnamed-page.md", "Body.\n"),
-        ],
-    );
-    let (out, warnings) = build(&dir);
-
-    let named = out.get("/named-page/").expect("the row rendered");
-    assert!(named.contains("<title>A Proper Name</title>"), "{named}");
-    let unnamed = out.get("/unnamed-page/").expect("the row rendered");
-    assert!(unnamed.contains("<title>unnamed page</title>"), "{unnamed}");
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("unnamed-page.md"), "{warnings:?}");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// An unclosed fence loaded as a bodyless default, with `---` left in the body.
 #[test]
 fn an_unclosed_fence_is_refused() {

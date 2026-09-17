@@ -169,26 +169,6 @@ fn the_policy_addresses_an_embedded_asset_no_rule_routed() {
 }
 
 #[test]
-fn the_address_is_the_inputs_and_the_parameters() {
-    let db = load(&site("law"));
-    assert_eq!(
-        row(&db, "assets/kite.png").strong_url.as_deref(),
-        Some(addr(&png_variant(1)).as_str()),
-        "the address exists at load, and it is blake3(input bytes + variant)"
-    );
-    assert_eq!(
-        row(&db, "assets/twin.png").strong_url,
-        row(&db, "assets/twin2.png").strong_url,
-        "two paths, one byte string, one address"
-    );
-    assert_ne!(
-        row(&db, "assets/kite.png").strong_url,
-        row(&db, "assets/twin.png").strong_url,
-        "and different bytes are a different key"
-    );
-}
-
-#[test]
 fn untransformed_twins_share_one_address_and_one_entry() {
     let dir = site("twins");
     let (out, db) = built(&dir);

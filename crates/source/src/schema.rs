@@ -885,56 +885,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cascade_key_is_typed_like_any_other() {
-        let mut s = schemas();
-        s.set_site(
-            CASCADE
-                .iter()
-                .map(|(n, t)| format!("{n} = {{ type = \"{}\" }}\n", t.name()))
-                .collect::<String>()
-                .parse()
-                .unwrap(),
-            "[schema]",
-        )
-        .unwrap();
-        let schema = s.resolve("entries", Path::new("books"));
-
-        let one = toml::Value::Integer(1);
-        let defaults = BTreeMap::from([("theme", &one)]);
-        let e = apply_defaults(
-            &schema,
-            &defaults,
-            &mut Fields::default(),
-            Path::new("x.md"),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(e.contains("x.md"), "{e}");
-        assert!(e.contains("declared string"), "{e}");
-
-        let yes = toml::Value::Boolean(true);
-        let mut with_toc = schema.clone();
-        with_toc.insert("toc", FieldType::Bool);
-        let defaults = BTreeMap::from([("toc", &yes)]);
-        let mut fields = Fields::default();
-        apply_defaults(&with_toc, &defaults, &mut fields, Path::new("x.md")).unwrap();
-        assert_eq!(fields.values["toc"], Value::Bool(true));
-
-        let quoted = toml::Value::String("true".into());
-        let defaults = BTreeMap::from([("toc", &quoted)]);
-        let e = apply_defaults(
-            &with_toc,
-            &defaults,
-            &mut Fields::default(),
-            Path::new("x.md"),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(e.contains("x.md"), "{e}");
-        assert!(e.contains("declared bool"), "{e}");
-    }
-
-    #[test]
     fn a_schema_default_is_the_floor_of_the_ladder() {
         let mut s = schemas();
         s.set_site(

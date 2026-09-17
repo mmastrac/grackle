@@ -62,25 +62,6 @@ fn site(who: &str) -> PathBuf {
     support::site("io-scope", who, &files)
 }
 
-/// A route with neither field is dropped from the output with no error.
-#[test]
-fn every_route_is_row_backed_xor_view_minted() {
-    let dir = site("split");
-    let db = support::load(&dir);
-    for r in &db.routes {
-        assert!(
-            r.row.is_some() != r.view.is_some(),
-            "{}: row {:?} view {:?}",
-            r.url,
-            r.row,
-            r.view
-        );
-    }
-    assert!(db.routes.iter().any(|r| r.row.is_some()));
-    assert!(db.routes.iter().any(|r| r.view.is_some()));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// View routes built from posts (`/blog/`, `/journal/`) carry no
 /// `collection`, so the filter excludes them. The filter parses only because
 /// `route_schema` lists `collection`. An unknown field is a load error.

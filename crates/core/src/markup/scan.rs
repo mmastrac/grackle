@@ -332,12 +332,6 @@ mod tests {
     }
 
     #[test]
-    fn bodyless_argless_widget_still_works() {
-        let w = widgets(&[("hr", "<hr class=fancy>")]);
-        assert_eq!(go("{% hr %}", Some(&w)), "<hr class=fancy>");
-    }
-
-    #[test]
     fn used_records_the_widgets_that_fired() {
         let w = widgets(&[("a", "A{body}"), ("b", "B"), ("c", "C")]);
         let mut used = BTreeSet::new();

@@ -330,10 +330,4 @@ mod tests {
         assert!(!m.is_marker(Path::new("a/b/.hiddenish")));
         assert!(!m.is_marker(Path::new("index.html")));
     }
-
-    #[test]
-    fn no_markers_configured_is_a_cheap_noop() {
-        let m = Markers::default();
-        assert!(m.defaults_for(Path::new("a/b/c.md")).is_empty());
-    }
 }

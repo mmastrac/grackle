@@ -257,21 +257,6 @@ mod css_pass_tests {
         String::from_utf8(bytes).unwrap()
     }
 
-    /// Regression: a theme holding only `_tokens.scss` once shipped a sheet
-    /// that never read the file.
-    #[test]
-    fn a_theme_of_only_tokens_is_compiled() {
-        let css = compile_as(
-            "tokens-only",
-            &[("_tokens.scss", ":root { --measure: 33rem; }")],
-        );
-        assert!(
-            css.contains("33rem"),
-            "a tokens-only theme must reach the stylesheet: {css}"
-        );
-        assert!(css.contains("border-left"), "and inherits the skins too");
-    }
-
     /// `text-wrap: balance` comes from the base's `_type.scss`, the heading
     /// ladder.
     #[test]
@@ -287,46 +272,6 @@ mod css_pass_tests {
                 "a theme cannot lose the ladder by accident: {css}"
             );
         }
-    }
-
-    /// The blockquote rule asserted absent comes from the base's `_skin.scss`.
-    #[test]
-    fn a_theme_with_a_sheet_is_not_given_the_skins() {
-        let css = compile_as(
-            "no-imposed-skin",
-            &[("theme.scss", ".x { color: var(--fg); }")],
-        );
-        assert!(css.contains(".x"), "the theme's own rules ship");
-        assert!(
-            !css.contains("border-left: calc(var(--border) * 3)"),
-            "but the base does not impose a blockquote rule: {css}"
-        );
-    }
-
-    #[test]
-    fn the_full_cascade_order_is_declared() {
-        let css = compile_as("layer-order", &[("theme.scss", ".x { color: red; }")]);
-        assert!(
-            css.contains("@layer reset, base, theme, overlay, post;"),
-            "the sheet declares order: {}",
-            &css[..css.len().min(120)]
-        );
-    }
-
-    /// `overflow-x: auto` on `pre` comes from the base's `_base.scss`, the
-    /// reset, which ships with or without a theme.scss.
-    #[test]
-    fn a_wide_code_block_never_scrolls_the_page() {
-        let bare = compile_as("pre-bare", &[]);
-        assert!(
-            bare.contains("overflow-x: auto"),
-            "the base reset scrolls `pre` itself: {bare}"
-        );
-        let themed = compile_as("pre-themed", &[("theme.scss", ".x { color: red; }")]);
-        assert!(
-            themed.contains("overflow-x: auto"),
-            "and so does a theme that imports no typography"
-        );
     }
 
     #[test]

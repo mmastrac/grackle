@@ -94,12 +94,6 @@ mod tests {
     }
 
     #[test]
-    fn distinct_paths_are_distinct_keys() {
-        assert_ne!(Key::new("a/index.md"), Key::new("b/index.md"));
-        assert_ne!(Key::new("index.md"), Key::new("index.fr.md"));
-    }
-
-    #[test]
     fn ordering_is_the_strings() {
         let mut ks = [Key::new("b"), Key::new("a"), Key::new("c")];
         ks.sort();

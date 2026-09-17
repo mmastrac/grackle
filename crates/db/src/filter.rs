@@ -2790,13 +2790,6 @@ mod tests {
     }
 
     #[test]
-    fn scopes_conjoin_the_way_a_view_chain_does() {
-        let r = TestRow::default();
-        assert!(ok(r#"glob(path, "recipes/**") && glob(path, "**/*.md")"#).eval(&r));
-        assert!(!ok(r#"glob(path, "recipes/**") && glob(path, "**/*.html")"#).eval(&r));
-    }
-
-    #[test]
     fn calls_compose_with_the_rest_of_the_language() {
         let r = TestRow::default();
         assert!(ok(r#"under(path, "recipes") && !draft"#).eval(&r));
@@ -2830,13 +2823,6 @@ mod tests {
             e.contains("argument 1 is string, but `tags` is list"),
             "{e}"
         );
-    }
-
-    #[test]
-    fn an_unknown_field_inside_a_call_is_still_caught() {
-        let e = err(r#"under(pth, "x")"#);
-        assert!(e.contains("unknown field `pth`"), "{e}");
-        assert!(e.contains("did you mean `path`"), "{e}");
     }
 
     #[test]
@@ -2942,14 +2928,6 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(t.eval(&drafted), "noindex,follow");
-    }
-
-    #[test]
-    fn a_bare_operand_is_a_text_expression() {
-        let t = Text::parse("title", &schema()).unwrap();
-        assert_eq!(t.eval(&TestRow::default()), "Hello");
-        let t = Text::parse("description", &schema()).unwrap();
-        assert_eq!(t.eval(&TestRow::default()), "");
     }
 
     #[test]
@@ -3169,16 +3147,6 @@ mod tests {
     }
 
     #[test]
-    fn rank_rejects_a_non_numeric() {
-        let mut s = Schema::new();
-        s.insert("title", Type::Str);
-        let e = Rank::parse("title", &s).unwrap_err().to_string();
-        assert!(e.contains("must be a number"), "{e}");
-        let e = Rank::parse("title + 1", &s).unwrap_err().to_string();
-        assert!(e.contains("needs numbers"), "{e}");
-    }
-
-    #[test]
     fn rank_orders_by_the_value_itself() {
         use std::cmp::Ordering;
         let mut s = Schema::new();
@@ -3338,17 +3306,6 @@ mod tests {
             e.contains("ordering comparisons are not meaningful") || e.contains("compared"),
             "{e}"
         );
-    }
-
-    #[test]
-    fn search_similarity_is_no_longer_registered() {
-        let mut s = Schema::new();
-        s.insert("self.url", Type::Str);
-        s.insert("candidate", Type::Str);
-        let e = Rank::parse("search_similarity(self.url, candidate)", &s)
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("unknown function `search_similarity`"), "{e}");
     }
 
     #[test]

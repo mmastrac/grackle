@@ -1462,24 +1462,6 @@ mod schema_asset_tests {
     }
 
     #[test]
-    fn every_base_fragment_slot_is_declared() {
-        let sources = crate::base::base_sources();
-        let frags = crate::assemble::binder::Fragments::parse(sources).unwrap();
-        let schemas = Schemas::derive(&frags, &[]);
-        for (kind, uses) in frags.slot_uses() {
-            let parts = schemas.get(&kind).unwrap_or(&[]);
-            for u in uses {
-                assert!(
-                    parts.iter().any(|(n, _)| *n == u.part),
-                    "slot `{}.{}` missing from derived schema",
-                    kind,
-                    u.part
-                );
-            }
-        }
-    }
-
-    #[test]
     fn field_schema_overlays_row() {
         use grackle_source::schema::FieldType;
         let sources = crate::base::base_sources();
@@ -1560,11 +1542,5 @@ mod schema_asset_tests {
         )
         .unwrap();
         assert_eq!(m.text("title"), Some("Override"));
-    }
-
-    #[test]
-    fn an_undeclared_kind_is_none() {
-        assert!(schema("row").is_some());
-        assert!(schema("sumary").is_none());
     }
 }

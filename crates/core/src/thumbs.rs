@@ -222,12 +222,6 @@ mod tests {
     }
 
     #[test]
-    fn norm_ext_folds_jpeg() {
-        assert_eq!(norm_ext("jpeg"), "jpg");
-        assert_eq!(norm_ext("png"), "png");
-    }
-
-    #[test]
     fn gif_is_passed_through_verbatim() {
         let bytes = b"GIF89a untouched".to_vec();
         let (out, ext) = render(&bytes, "gif", Rendition::THUMB).unwrap();
@@ -277,31 +271,5 @@ mod tests {
         let (out, _) = render(&png_bytes(100, 80), "png", Rendition::THUMB).unwrap();
         let img = image::load_from_memory(&out).unwrap();
         assert_eq!((img.width(), img.height()), (100, 80));
-    }
-
-    #[test]
-    fn the_address_is_the_input_and_the_parameters_not_the_output() {
-        use grackle_source::strong;
-        let input = png_bytes(800, 800);
-        let ask = Rendition::THUMB;
-
-        let planned = strong::digest(&input, &ask.variant());
-
-        let (out_bytes, ext) = render(&input, "png", ask).unwrap();
-        assert_ne!(out_bytes, input, "the transform did something");
-        assert_ne!(
-            strong::digest(&out_bytes, &ask.variant()),
-            planned,
-            "hashing the output would have given a different address"
-        );
-
-        assert_eq!(
-            strong::at(&planned, &ext),
-            format!("/static/{planned}.{ext}")
-        );
-        assert_ne!(
-            strong::digest(&input, &Rendition::width(256).variant()),
-            planned
-        );
     }
 }

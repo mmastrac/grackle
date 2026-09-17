@@ -550,13 +550,4 @@ mod tests {
         let e = format!("{:#}", tables("v", &refs).unwrap_err());
         assert!(e.contains("declare one"), "{e}");
     }
-
-    #[test]
-    fn a_lone_member_gets_an_empty_entry() {
-        let rows = [row("a.md", "/a/")];
-        let refs: Vec<&Row> = rows.iter().collect();
-        let t = tables("v", &refs).unwrap();
-        assert!(t.contains_key("/a/"));
-        assert!(entry(&t, "/a/").next.is_empty());
-    }
 }

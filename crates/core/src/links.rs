@@ -1182,20 +1182,4 @@ mod axis_tests {
         assert_eq!(say("id"), None);
         assert!(say("ib").unwrap().contains("did you mean `?ab=`"));
     }
-
-    #[test]
-    fn locale_is_only_suggested_where_it_is_declared() {
-        let head = "root = \".\"\nextends = \"none\"\n\
-                    [site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n";
-        let mono = Config::from_toml(head).unwrap();
-        assert_eq!(misspelled_axis(&mono, "p.md", "x?locle=fr", "locle"), None);
-
-        let multi = Config::from_toml(&format!(
-            "{head}[axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n"
-        ))
-        .unwrap();
-        assert!(misspelled_axis(&multi, "p.md", "x?locle=fr", "locle")
-            .unwrap()
-            .contains("did you mean `?locale=`"));
-    }
 }

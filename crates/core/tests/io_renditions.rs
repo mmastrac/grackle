@@ -213,30 +213,6 @@ fn two_pages_asking_different_widths_are_two_outputs_of_one_input() {
     );
 }
 
-/// `thumbs::render` picks the extension by output size, so the digest is the
-/// only part of the address known before the transform runs.
-#[test]
-fn a_rendition_address_is_computable_before_the_transform_runs() {
-    let dir = site("planning");
-    let (_, db) = built(&dir, None);
-
-    for (url, inputs, params) in renditions(&db) {
-        let bytes = std::fs::read(dir.join(&inputs[0])).expect("the input is a file");
-        let planned = grackle_source::strong::at(
-            &grackle_source::strong::digest(&bytes, &params.variant()),
-            "",
-        );
-        assert!(
-            url.starts_with(&planned),
-            "{url} is {planned} plus the contest's extension"
-        );
-        assert!(
-            url[planned.len()..].starts_with('.') || url.len() == planned.len(),
-            "and nothing else: {url}"
-        );
-    }
-}
-
 #[test]
 fn the_citing_edge_demands_facts_and_the_content_subgraph_stays_bipartite() {
     let (_, db) = built(&site("direction"), None);

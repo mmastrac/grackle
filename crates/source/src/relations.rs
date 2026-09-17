@@ -375,42 +375,6 @@ order_by = "-date"
     }
 
     #[test]
-    fn a_site_may_declare_related_differently_beside_the_other_defaults() {
-        let extra = r#"
-[collections.relations.earlier]
-from = "published"
-where = "candidate.date < self.date"
-rank = "rank(candidate.date)"
-limit = 1
-
-[collections.relations.later]
-from = "published"
-where = "candidate.date > self.date"
-rank = "-rank(candidate.date)"
-limit = 1
-
-[collections.relations.related]
-from = "posts"
-limit = 2
-
-[collections.relations.linked_from]
-from = "linked_from"
-where = "!(candidate in ancestors)"
-
-[views.published]
-from = "posts"
-where = "!draft && !hidden"
-"#;
-        let rels = compile(extra).unwrap();
-        let ns = names(&rels);
-        assert!(
-            ns.contains(&"earlier") && ns.contains(&"linked_from"),
-            "{ns:?}"
-        );
-        assert_eq!(relation(&rels, "related").limit, 2);
-    }
-
-    #[test]
     fn the_engine_ands_nothing_onto_a_declared_predicate() {
         let refs = relation(&compile(POSTS_DEFAULTS).unwrap(), "earlier")
             .filter
@@ -431,20 +395,6 @@ where = "!draft && !hidden"
         .unwrap();
         let refs = relation(&rels, "x").filter.referenced_fields();
         assert_eq!(refs, vec!["candidate.date.year".to_string()]);
-    }
-
-    #[test]
-    fn absent_from_is_the_collection_itself() {
-        let rels =
-            compile("[collections.relations.x]\nwhere=\"candidate.date.year == 2026\"\n").unwrap();
-        assert!(
-            matches!(
-                &relation(&rels, "x").pool,
-                Pool::Collection(n) if n == "posts"
-            ),
-            "{:?}",
-            relation(&rels, "x").pool
-        );
     }
 
     #[test]

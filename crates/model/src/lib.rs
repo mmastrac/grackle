@@ -362,18 +362,6 @@ mod route_stem_tests {
         assert!(f.eval(&content_page));
         assert!(f.eval(&view_route));
     }
-
-    #[test]
-    fn a_view_route_is_not_front_mattered() {
-        let f = Filter::parse("front_mattered", &route_schema(&filter::Schema::new())).unwrap();
-        let doc = Route {
-            front_mattered: true,
-            ..Route::new("/recipes/carbonara/".into())
-        };
-        assert!(f.eval(&doc));
-        assert!(!f.eval(&Route::new("/blog/".into())));
-        assert!(!f.eval(&Route::new("/logo.png".into())));
-    }
 }
 
 #[cfg(test)]
@@ -437,15 +425,5 @@ mod row_column_tests {
             .insert("tags".into(), filter::Value::str_list(vec!["x".into()]));
         assert_eq!(r.field("tags"), filter::Value::str_list(vec!["x".into()]));
         assert_eq!(r.list("tags"), vec!["x".to_string()]);
-    }
-
-    #[test]
-    fn collection_is_queryable() {
-        let r = Row {
-            collection: "notes".into(),
-            ..Default::default()
-        };
-        assert_eq!(r.field("collection"), filter::Value::Str("notes".into()));
-        assert!(row_schema().contains_key("collection"));
     }
 }

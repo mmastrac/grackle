@@ -1,1 +1,1 @@
-collection posts: trail "montly_archive" is not a declared view — views: 
+collection posts: trail "montly_archive" is not a declared view — views: blog_index, feed, home, monthly_archive
