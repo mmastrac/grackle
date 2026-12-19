@@ -35,3 +35,9 @@ opt-level = 3
 # Small wasm: the search blob ships to browsers, so it optimizes for size.
 [profile.release.package.grackle-search-wasm]
 opt-level = "z"
+
+[profile.dev.package]
+fdeflate = { opt-level = 3 }
+image = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+png = { opt-level = 3 }

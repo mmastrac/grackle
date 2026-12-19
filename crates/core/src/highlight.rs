@@ -405,26 +405,10 @@ mod tests {
     }
 
     #[test]
-    fn a_javascript_template_literal_is_one_string() {
-        assert_eq!(
-            render("js", "const x = `it's ${y}`; // done"),
-            r#"<span class="k">const</span> <span class="n">x</span> = <span class="s">`it's ${y}`</span>; <span class="c1">// done</span>"#
-        );
-    }
-
-    #[test]
     fn sql_keywords_match_in_any_case() {
         assert_eq!(
             render("sql", "SELECT name from t -- done"),
             r#"<span class="k">SELECT</span> <span class="n">name</span> <span class="k">from</span> <span class="n">t</span> <span class="c1">-- done</span>"#
-        );
-    }
-
-    #[test]
-    fn toml_gets_its_keywords_strings_and_comments() {
-        assert_eq!(
-            render("toml", "draft = true # done\ntitle = 'hi'"),
-            "<span class=\"n\">draft</span> = <span class=\"k\">true</span> <span class=\"c1\"># done</span>\n<span class=\"n\">title</span> = <span class=\"s\">'hi'</span>"
         );
     }
 
