@@ -12,6 +12,7 @@ use std::sync::Mutex;
 
 use crate::config::{Config, LinkPolicy};
 use crate::model::SiteDb;
+use crate::util::decode_url;
 use grackle_source::load::{select_path, spends, Coord};
 
 /// Which form of citation is asking. `Link` demands a route and fails the
@@ -88,7 +89,7 @@ impl LinkSpace {
     /// Returns true when `url` is a route or an on-demand row's URL. The body
     /// passes use it to leave `{% view %}` output alone.
     pub fn is_route(&self, url: &str) -> bool {
-        self.routes.contains(url)
+        self.routes.contains(&decode_url(url))
     }
 
     /// Drains the axis-selector warnings, sorted and deduplicated.

@@ -8,6 +8,7 @@ use crate::config::Config;
 use crate::markdown::Doc;
 use crate::model::{Route, SiteDb};
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
+use crate::util::decode_url;
 
 /// The profile's forced fields, applied wherever a route is minted. Minting an
 /// output is the graph event, so both minting seams here call this pair rather
@@ -401,8 +402,9 @@ pub(crate) fn cited_urls(text: &str, base_url: &str, site_url: &str) -> Vec<Stri
         if u.is_empty() || u.starts_with("//") || u.contains("://") || u.starts_with("data:") {
             return;
         }
+        let u = decode_url(u);
         let abs = if u.starts_with('/') {
-            u.to_string()
+            u
         } else {
             format!("{dir}{u}")
         };

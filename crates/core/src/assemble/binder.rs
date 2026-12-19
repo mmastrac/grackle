@@ -12,6 +12,7 @@ use std::path::Path;
 
 use super::parts::{Part, PartMap, PartType};
 use crate::render::esc;
+use crate::util::encode_url;
 
 #[derive(Debug)]
 enum Node {
@@ -615,7 +616,11 @@ impl Fragments {
                 Attr::Slot(attr, pname) => {
                     if let Some(Part::Text(v)) = m.get(pname) {
                         if !v.is_empty() {
-                            let _ = write!(out, " {attr}=\"{}\"", esc(v));
+                            let v = match attr.as_str() {
+                                "href" | "src" => encode_url(v),
+                                _ => v.clone(),
+                            };
+                            let _ = write!(out, " {attr}=\"{}\"", esc(&v));
                         }
                     }
                 }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::model::SiteDb;
 use crate::parts::{Part, PartMap};
+use crate::util::encode_url;
 use grackle_model::Heading;
 
 pub use grackle_model::OutlineNode as Node;
@@ -191,9 +192,10 @@ pub fn target_rules(own: &[Node]) -> String {
         .iter()
         .map(|id| {
             let q = css_string(id);
+            let href = css_string(&encode_url(id));
             format!(
                 "html:has([id=\"{q}\"]:target) [data-slot=\"section\"] \
-                 a[href$=\"#{q}\"]{{--spy:1}}"
+                 a[href$=\"#{href}\"]{{--spy:1}}"
             )
         })
         .collect();
