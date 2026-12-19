@@ -9,6 +9,15 @@ struct Lang {
     block: Option<(&'static str, &'static str)>,
     strings: &'static [char],
     keywords: &'static [&'static str],
+    ignore_case: bool,
+}
+
+impl Lang {
+    fn is_keyword(&self, word: &str) -> bool {
+        self.keywords
+            .iter()
+            .any(|k| *k == word || self.ignore_case && k.eq_ignore_ascii_case(word))
+    }
 }
 
 fn lang(name: &str) -> Option<Lang> {
@@ -24,6 +33,7 @@ fn lang(name: &str) -> Option<Lang> {
                 "mod", "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct",
                 "super", "trait", "true", "type", "unsafe", "use", "where", "while",
             ],
+            ignore_case: false,
         },
         "c" => Lang {
             line: &["//"],
@@ -36,6 +46,7 @@ fn lang(name: &str) -> Option<Lang> {
                 "switch", "typedef", "union", "unsigned", "void", "volatile", "while", "bool",
                 "true", "false",
             ],
+            ignore_case: false,
         },
         "java" => Lang {
             line: &["//"],
@@ -92,6 +103,7 @@ fn lang(name: &str) -> Option<Lang> {
                 "false",
                 "null",
             ],
+            ignore_case: false,
         },
         "nasm" | "asm" => Lang {
             line: &[";"],
@@ -105,6 +117,7 @@ fn lang(name: &str) -> Option<Lang> {
                 "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "eax", "ebx", "ecx", "edx", "esi", "edi",
                 "al", "bl", "cl", "dl",
             ],
+            ignore_case: false,
         },
         "bash" | "sh" | "shell" => Lang {
             line: &["#"],
@@ -115,6 +128,7 @@ fn lang(name: &str) -> Option<Lang> {
                 "esac", "in", "function", "return", "local", "export", "echo", "read", "set",
                 "unset", "source", "exit", "true", "false",
             ],
+            ignore_case: false,
         },
         "python" | "py" => Lang {
             line: &["#"],
@@ -126,6 +140,7 @@ fn lang(name: &str) -> Option<Lang> {
                 "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass",
                 "raise", "return", "try", "while", "with", "yield",
             ],
+            ignore_case: false,
         },
         "yaml" | "yml" => Lang {
             line: &["#"],
@@ -133,12 +148,138 @@ fn lang(name: &str) -> Option<Lang> {
             strings: &['"', '\''],
             // yes, no, on and off are YAML 1.1 booleans.
             keywords: &["true", "false", "null", "yes", "no", "on", "off"],
+            ignore_case: false,
         },
         "json" => Lang {
             line: &[],
             block: None,
             strings: &['"'],
             keywords: &["true", "false", "null"],
+            ignore_case: false,
+        },
+        "javascript" | "js" => Lang {
+            line: &["//"],
+            block: Some(("/*", "*/")),
+            strings: &['"', '\'', '`'],
+            keywords: &[
+                "async",
+                "await",
+                "break",
+                "case",
+                "catch",
+                "class",
+                "const",
+                "continue",
+                "debugger",
+                "default",
+                "delete",
+                "do",
+                "else",
+                "export",
+                "extends",
+                "false",
+                "finally",
+                "for",
+                "function",
+                "if",
+                "import",
+                "in",
+                "instanceof",
+                "let",
+                "new",
+                "null",
+                "of",
+                "return",
+                "static",
+                "super",
+                "switch",
+                "this",
+                "throw",
+                "true",
+                "try",
+                "typeof",
+                "undefined",
+                "var",
+                "void",
+                "while",
+                "yield",
+            ],
+            ignore_case: false,
+        },
+        "sql" => Lang {
+            line: &["--"],
+            block: Some(("/*", "*/")),
+            strings: &['\''],
+            keywords: &[
+                "ALL",
+                "ALTER",
+                "AND",
+                "AS",
+                "ASC",
+                "BEGIN",
+                "BETWEEN",
+                "BY",
+                "CASE",
+                "COMMIT",
+                "CREATE",
+                "CROSS",
+                "DELETE",
+                "DESC",
+                "DISTINCT",
+                "DROP",
+                "ELSE",
+                "END",
+                "EXCEPT",
+                "EXISTS",
+                "FALSE",
+                "FROM",
+                "FULL",
+                "GROUP",
+                "HAVING",
+                "IN",
+                "INNER",
+                "INSERT",
+                "INTERSECT",
+                "INTO",
+                "IS",
+                "JOIN",
+                "LEFT",
+                "LIKE",
+                "LIMIT",
+                "NOT",
+                "NULL",
+                "OFFSET",
+                "ON",
+                "OR",
+                "ORDER",
+                "OUTER",
+                "OVER",
+                "PARTITION",
+                "REPLACE",
+                "RIGHT",
+                "ROLLBACK",
+                "SELECT",
+                "SET",
+                "TABLE",
+                "THEN",
+                "TRUE",
+                "UNION",
+                "UPDATE",
+                "USING",
+                "VALUES",
+                "VIEW",
+                "WHEN",
+                "WHERE",
+                "WITH",
+            ],
+            ignore_case: true,
+        },
+        "toml" => Lang {
+            line: &["#"],
+            block: None,
+            strings: &['"', '\''],
+            keywords: &["true", "false", "inf", "nan"],
+            ignore_case: false,
         },
         _ => return None,
     };
@@ -191,11 +332,7 @@ pub fn render(name: &str, code: &str) -> String {
                 j += 1;
             }
             let word = &code[i..j];
-            span(
-                &mut out,
-                if l.keywords.contains(&word) { "k" } else { "n" },
-                word,
-            );
+            span(&mut out, if l.is_keyword(word) { "k" } else { "n" }, word);
             i = j;
             continue;
         }
@@ -264,6 +401,14 @@ mod tests {
         assert_eq!(
             render("python", "return 'hi' # done"),
             r#"<span class="k">return</span> <span class="s">'hi'</span> <span class="c1"># done</span>"#
+        );
+    }
+
+    #[test]
+    fn sql_keywords_match_in_any_case() {
+        assert_eq!(
+            render("sql", "SELECT name from t -- done"),
+            r#"<span class="k">SELECT</span> <span class="n">name</span> <span class="k">from</span> <span class="n">t</span> <span class="c1">-- done</span>"#
         );
     }
 
