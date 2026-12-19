@@ -1261,6 +1261,7 @@ dependencies = [
  "keepcalm",
  "lol_html",
  "notify",
+ "percent-encoding",
  "rayon",
  "regex",
  "serde",

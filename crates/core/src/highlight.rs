@@ -116,6 +116,17 @@ fn lang(name: &str) -> Option<Lang> {
                 "unset", "source", "exit", "true", "false",
             ],
         },
+        "python" | "py" => Lang {
+            line: &["#"],
+            block: None,
+            strings: &['"', '\''],
+            keywords: &[
+                "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
+                "continue", "def", "del", "elif", "else", "except", "finally", "for", "from",
+                "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass",
+                "raise", "return", "try", "while", "with", "yield",
+            ],
+        },
         "yaml" | "yml" => Lang {
             line: &["#"],
             block: None,
@@ -246,6 +257,14 @@ mod tests {
         assert!(out.contains(r#"<span class="n">x</span>"#), "{out}");
         assert!(out.contains(r#"<span class="s">"hi"</span>"#), "{out}");
         assert!(out.contains(r#"<span class="c1">// done</span>"#), "{out}");
+    }
+
+    #[test]
+    fn python_gets_its_keywords_strings_and_comments() {
+        assert_eq!(
+            render("python", "return 'hi' # done"),
+            r#"<span class="k">return</span> <span class="s">'hi'</span> <span class="c1"># done</span>"#
+        );
     }
 
     #[test]

@@ -35,7 +35,7 @@ use grackle_source::store::NotContent;
 /// What the render worker answers a request with.
 enum Reply {
     Bytes(Vec<u8>),
-    Redirect(String),
+    MissingSlash,
     NotFound,
     /// The last reload failed and the cache has no answer. Carries the
     /// build error.
@@ -337,7 +337,7 @@ fn respond(
     if !path.ends_with('/') {
         let slashed = format!("{path}/");
         if facts.urls.contains(&slashed) {
-            return Reply::Redirect(slashed);
+            return Reply::MissingSlash;
         }
     }
     Reply::NotFound
@@ -387,7 +387,7 @@ async fn handle(
     version: Arc<AtomicU64>,
     ctx: Arc<OverrideCtx>,
 ) -> Result<Response<Full<Bytes>>, std::convert::Infallible> {
-    let path = req.uri().path().to_string();
+    let path = decode_path(req.uri().path());
     let theme_q = req
         .uri()
         .query()
@@ -439,9 +439,9 @@ async fn handle(
     };
     Ok(match answer {
         Some(Reply::Bytes(bytes)) => page(&path, &bytes),
-        Some(Reply::Redirect(to)) => Response::builder()
+        Some(Reply::MissingSlash) => Response::builder()
             .status(StatusCode::FOUND)
-            .header(LOCATION, to)
+            .header(LOCATION, format!("{}/", req.uri().path()))
             .body(Full::new(Bytes::new()))
             .unwrap(),
         Some(Reply::Failed(msg)) => reply(
@@ -470,6 +470,12 @@ async fn handle(
             b"render worker exited".to_vec(),
         ),
     })
+}
+
+fn decode_path(path: &str) -> String {
+    percent_encoding::percent_decode_str(path)
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 /// One page through a forced theme.
@@ -736,5 +742,19 @@ fn inject_reload(bytes: &[u8]) -> Vec<u8> {
             v.extend_from_slice(RELOAD_SCRIPT.as_bytes());
             v
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_path;
+
+    #[test]
+    fn an_encoded_path_decodes_to_the_route_spelling() {
+        assert_eq!(
+            decode_path("/tags/MD%20Simulations/"),
+            "/tags/MD Simulations/"
+        );
+        assert_eq!(decode_path("/tags/Ci%C3%AAncia/"), "/tags/Ci\u{ea}ncia/");
     }
 }
