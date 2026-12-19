@@ -7,11 +7,12 @@
 use anyhow::Result;
 use lol_html::{element, rewrite_str, RewriteStrSettings};
 
+use crate::util::encode_url;
+
 /// Rewrites `href` on `<a>` and `src` on `<img>`, `<iframe>`, `<video>`,
 /// `<audio>` and `<source>` through `resolve`.
 ///
-/// If `resolve` returns `Ok(None)`, the attribute is left as written. The
-/// first `Err` from `resolve` is returned after the whole string has been
+/// The first `Err` from `resolve` is returned after the whole string has been
 /// rewritten. Untouched markup comes back byte for byte.
 pub fn resolve_links(
     html: &str,
@@ -25,12 +26,15 @@ pub fn resolve_links(
             return;
         };
         match resolve(form, &v) {
-            Ok(Some(url)) => {
+            Ok(resolved) => {
+                let url = encode_url(resolved.as_deref().unwrap_or(&v));
+                if url == v {
+                    return;
+                }
                 // set_attribute fails only on a bad attribute name. `attr` is
                 // a literal here.
                 let _ = el.set_attribute(attr, &url);
             }
-            Ok(None) => {}
             Err(e) => {
                 failure.borrow_mut().get_or_insert(e);
             }

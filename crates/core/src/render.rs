@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 
 use crate::config::Config;
 use crate::model::Row;
+use crate::util::encode_url;
 use std::fmt::Write as _;
 
 pub use grackle_model::{Alternate, Tag};
@@ -112,7 +113,7 @@ impl<'a> Site<'a> {
             return path.to_string();
         }
         let base = self.base();
-        format!("{base}/{}", path.trim_start_matches('/'))
+        format!("{base}/{}", encode_url(path.trim_start_matches('/')))
     }
 }
 

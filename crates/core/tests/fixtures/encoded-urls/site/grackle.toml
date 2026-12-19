@@ -1,0 +1,19 @@
+[site]
+url = "https://example.com"
+title = "A Fixture"
+author = "Tester"
+
+[[collections]]
+name = "photos"
+source = "photos"
+
+  [[collections.rules]]
+  match = "**/*.png"
+  route = "/photos/{path}"
+  on_demand = true
+  defaults = { shell = "raw" }
+
+[views.tagged]
+from = "posts"
+where = '"MD Simulations" in tags'
+layout = "card"

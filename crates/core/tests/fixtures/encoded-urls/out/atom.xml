@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+	<feed xmlns="http://www.w3.org/2005/Atom">
+	<title><![CDATA[A Fixture]]></title>
+	<link href="https://example.com/atom.xml" rel="self"/>
+	<link href="https://example.com/"/>
+	<updated>2026-01-01T00:00:00+00:00</updated>
+	<id>https://example.com/</id>
+	<author>
+		<name><![CDATA[Tester]]></name>
+	</author>
+	<generator uri="http://jekyllrb.com/">Jekyll</generator>
+	<entry>
+		<title type="html"><![CDATA[Hello]]></title>
+		<link href="https://example.com/blog/2026/01/01/hello/"/>
+		<updated>2026-01-01T00:00:00+00:00</updated>
+		<id>https://example.com/blog/2026/01/01/hello</id>
+		<content type="html"><![CDATA[<p><a href="https://example.com/blog/tags/MD%20Simulations/">The tag</a></p>
+<p><img src="https://example.com/photos/first%20photo.png" alt="First photo" /></p>
+<img src="https://example.com/photos/second%20photo.png" alt="Second photo">
+]]></content>
+	</entry>
+</feed>

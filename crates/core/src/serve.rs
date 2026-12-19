@@ -387,7 +387,7 @@ async fn handle(
     version: Arc<AtomicU64>,
     ctx: Arc<OverrideCtx>,
 ) -> Result<Response<Full<Bytes>>, std::convert::Infallible> {
-    let path = decode_path(req.uri().path());
+    let path = crate::util::decode_url(req.uri().path());
     let theme_q = req
         .uri()
         .query()
@@ -470,12 +470,6 @@ async fn handle(
             b"render worker exited".to_vec(),
         ),
     })
-}
-
-fn decode_path(path: &str) -> String {
-    percent_encoding::percent_decode_str(path)
-        .decode_utf8_lossy()
-        .into_owned()
 }
 
 /// One page through a forced theme.
@@ -742,19 +736,5 @@ fn inject_reload(bytes: &[u8]) -> Vec<u8> {
             v.extend_from_slice(RELOAD_SCRIPT.as_bytes());
             v
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::decode_path;
-
-    #[test]
-    fn an_encoded_path_decodes_to_the_route_spelling() {
-        assert_eq!(
-            decode_path("/tags/MD%20Simulations/"),
-            "/tags/MD Simulations/"
-        );
-        assert_eq!(decode_path("/tags/Ci%C3%AAncia/"), "/tags/Ci\u{ea}ncia/");
     }
 }

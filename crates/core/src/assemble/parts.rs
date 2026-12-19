@@ -549,8 +549,9 @@ fn canonical_into(m: &PartMap, out: &mut String) {
         match p {
             Part::Text(v) => {
                 if part_type(m.kind, n) == Some(PartType::Url) {
-                    let e = crate::render::esc(v);
-                    let _ = writeln!(out, "<a data-slot=\"{n}\" href=\"{e}\">{e}</a>");
+                    let href = crate::render::esc(&crate::util::encode_url(v));
+                    let text = crate::render::esc(v);
+                    let _ = writeln!(out, "<a data-slot=\"{n}\" href=\"{href}\">{text}</a>");
                 } else {
                     let _ = writeln!(
                         out,
@@ -1304,7 +1305,7 @@ mod tests {
         m.set("title", Part::Text("A & B".into()));
         m.set("url", Part::Text("/x/".into()));
         m.set("tree", Part::Flag(true));
-        m.set("hero", Part::Text("/static/x.jpg".into()));
+        m.set("hero", Part::Text("/static/x y.jpg".into()));
         m.set("width", Part::Text("320".into()));
         m.set("height", Part::Text("200".into()));
         m.set("content", Part::Html("<p>hi</p>".into()));
@@ -1322,7 +1323,7 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains(r#"<a data-slot="hero" href="/static/x.jpg">"#),
+            out.contains(r#"<a data-slot="hero" href="/static/x%20y.jpg">/static/x y.jpg</a>"#),
             "{out}"
         );
         assert!(
