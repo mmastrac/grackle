@@ -7,7 +7,6 @@ edition = "2021"
 # where rows come from, and Cargo is what keeps it that way.
 [dependencies]
 anyhow = { workspace = true }
-chrono = { workspace = true }
 comrak = "0.54"
 globset = { workspace = true }
 serde = { workspace = true }

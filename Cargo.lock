@@ -1276,7 +1276,6 @@ name = "grackle-db"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "comrak",
  "globset",
  "serde",
