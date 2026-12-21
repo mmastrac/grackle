@@ -1,9 +1,3 @@
-//! Rendition routes: one output per distinct ask against one image.
-//!
-//! Every test renders the site. The prepass reads asks out of `{% image %}`
-//! tags and the postpass reads citations out of finished output bytes, so
-//! a load alone makes no rendition route.
-
 use grackle_core::model::graph::{Demand, Graph, Node};
 use grackle_core::model::{Key, Rendition, SiteDb};
 use std::path::PathBuf;
@@ -11,8 +5,6 @@ use std::path::PathBuf;
 mod support;
 use support::render_profile as built;
 
-/// `salt` keeps the fixture images from sharing bytes. Two images with one
-/// byte string and one ask share one rendition route.
 fn png_bytes(w: u32, h: u32, salt: u8) -> Vec<u8> {
     let mut img = image::RgbImage::new(w, h);
     for (i, px) in img.pixels_mut().enumerate() {
@@ -29,11 +21,6 @@ fn png_bytes(w: u32, h: u32, salt: u8) -> Vec<u8> {
     buf
 }
 
-/// `wide.png` is cited at widths 256 and 512, `cover.png` only through the
-/// featured card's hero, and `lonely.png` by nothing.
-///
-/// `extends = "none"` keeps the base config's `/atom.xml` out. With no dated
-/// entry its `<updated>` is the build clock, and one test diffs two builds.
 const SITE: &str = r#"
 extends = "none"
 [site]
@@ -139,8 +126,6 @@ fn a_rendition_is_an_output_of_its_input_with_the_parameters_it_was_made_with() 
     let (out_map, db) = built(&dir, None);
 
     let made = renditions(&db);
-    // wide.png at 256 and at 512, and cover.png at Rendition::THUMB for the
-    // featured card's hero.
     assert_eq!(made.len(), 3, "{made:#?}");
 
     for (url, inputs, params) in &made {
@@ -223,24 +208,18 @@ fn the_citing_edge_demands_facts_and_the_content_subgraph_stays_bipartite() {
         .find(|(_, ins, p)| ins == &["pics/wide.png".to_string()] && *p == Rendition::width(256))
         .expect("the 256 ask has an output");
 
-    // The page embeds the rendition's address, which `strong::digest` fixes
-    // from the input bytes and the ask, so the page needs no rendition bytes.
     let demand = g
         .needs(&out("/small/"))
         .find(|e| e.from == out(&rendition))
         .map(|e| e.demand);
     assert_eq!(demand, Some(Demand::Facts), "the citing edge");
 
-    // `{% image %}` also links the full image beside the rendition, so this
-    // edge exists with or without `join_renditions`. The card test below is
-    // the one that proves `join_renditions` adds it.
     assert!(
         g.needs(&out("/small/"))
             .any(|e| e.demand == Demand::Content && e.from == inp("pics/wide.png")),
         "the citing output stands on the input behind the rendition"
     );
 
-    // The predicate `check_acyclic` returns early on.
     for r in db.routes.iter() {
         for e in g.needed_by(&out(&r.url)) {
             assert_ne!(
@@ -256,13 +235,6 @@ fn the_citing_edge_demands_facts_and_the_content_subgraph_stays_bipartite() {
     assert!(g.check_acyclic().is_ok());
 }
 
-/// A rendition address is neither a row url nor a strong url, so a citation
-/// of it once resolved to nothing. A card that shows an image only through
-/// its rendition then lost the image from `inputs`, and an edit to the image
-/// moved the card's bytes outside the fanout.
-///
-/// The card is the probe because a post's `{% image %}` also links the full
-/// image, which puts the image in `inputs` on its own.
 #[test]
 fn an_output_that_only_shows_a_rendition_still_depends_on_the_image() {
     let dir = site("fanout");
@@ -293,8 +265,6 @@ fn an_output_that_only_shows_a_rendition_still_depends_on_the_image() {
         .collect();
     assert!(!moved.is_empty(), "the edit moved something");
     for u in &moved {
-        // The edit moves the rendition's address, so `after` holds a URL the
-        // first graph never had and `fan` cannot name.
         if before.contains_key(*u) {
             assert!(
                 fan.contains(u),
@@ -305,10 +275,6 @@ fn an_output_that_only_shows_a_rendition_still_depends_on_the_image() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Rendition routes are made in `join_renditions` after load, so the
-/// loader's per-row force does not reach them and `join_renditions` applies
-/// `db.forced_fields` itself. io_graph.rs checks the same for routes made by
-/// `materialize_referenced`.
 #[test]
 fn a_rendition_minted_at_build_sees_rung_zero() {
     let (_, db) = built(&site("rung0"), Some("hide"));

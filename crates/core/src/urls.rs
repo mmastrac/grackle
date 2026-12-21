@@ -1,14 +1,7 @@
-//! URL parity between a build and a directory holding a reference build.
-//!
-//! A reference URL the build lacks fails the `urls` command. A URL only the
-//! build publishes is printed and passes.
-
 use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Inverse of `pipeline::out_path`, so reference URLs take the same form as
-/// `SiteOutput` keys.
 fn url_of(rel: &Path) -> Option<String> {
     let s = rel.to_str()?.replace('\\', "/");
     if s.starts_with('.') || s.contains("/.") {
@@ -20,14 +13,10 @@ fn url_of(rel: &Path) -> Option<String> {
     })
 }
 
-/// Returns true if `url` starts with any of `prefixes`.
 pub fn exempt(url: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|p| url.starts_with(p.as_str()))
 }
 
-/// Filters `urls` to the ones the comparison counts. Exempt prefixes and
-/// dotfile basenames drop. Both sides pass through here, so a dotfile or an
-/// exempt URL counts the same on each.
 pub fn parity_set<I: IntoIterator<Item = String>>(
     urls: I,
     exempt_prefixes: &[String],
@@ -39,9 +28,6 @@ pub fn parity_set<I: IntoIterator<Item = String>>(
         .collect()
 }
 
-/// Returns every URL a server would answer from the built output under `root`.
-///
-/// Unreadable entries and non-UTF-8 paths are skipped.
 pub fn urls_in_dir(root: &Path) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
     for e in walkdir::WalkDir::new(root)
@@ -62,18 +48,13 @@ pub fn urls_in_dir(root: &Path) -> Result<BTreeSet<String>> {
     Ok(out)
 }
 
-/// The result of comparing a build's URL set against a reference set.
 pub struct Parity {
-    /// URLs in the reference that the build lacks.
     pub missing: Vec<String>,
-    /// URLs the build publishes that the reference lacks.
     pub extra: Vec<String>,
-    /// Count of URLs in both.
     pub shared: usize,
 }
 
 impl Parity {
-    /// Splits `ours` and `reference` into missing, extra and shared.
     pub fn compare(ours: &BTreeSet<String>, reference: &BTreeSet<String>) -> Parity {
         Parity {
             missing: reference.difference(ours).cloned().collect(),
@@ -82,12 +63,10 @@ impl Parity {
         }
     }
 
-    /// Returns true if `missing` is empty. `extra` has no effect on the result.
     pub fn ok(&self) -> bool {
         self.missing.is_empty()
     }
 
-    /// Prints the counts and up to `limit` URLs from each list to stdout.
     pub fn report(&self, limit: usize) {
         println!("  shared    {}", self.shared);
         print_capped(

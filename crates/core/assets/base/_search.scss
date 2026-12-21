@@ -1,5 +1,3 @@
-// search.js writes these class names.
-
 .search-overlay {
 	display: none;
 	position: fixed;
@@ -45,7 +43,6 @@
 	margin-top: var(--space-sm);
 }
 
-// Same date | title geometry as a neighbour row, from the same token.
 .search-hit {
 	display: grid;
 	grid-template-columns: var(--date-col) minmax(0, 1fr);

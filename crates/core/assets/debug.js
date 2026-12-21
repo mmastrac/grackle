@@ -13,15 +13,10 @@ var scrollMem = {};
 
 var $ = function (s, r) { return (r || document).querySelector(s); };
 
-/* `/blog/page/10/` sorts after `/blog/page/2/`. The engine's own route order
-   is lexical and deliberately so (determinism), and archives look right only
-   because `{month:02}` is zero-padded — pagination isn't, and shouldn't be. */
 function natCmp(a, b) {
 	return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
 }
 
-/* Panes are rebuilt wholesale on every draw, so their scroll offsets have to
-   survive outside the DOM or every click jumps the reader back to the top. */
 function saveScroll() {
 	document.querySelectorAll("[data-scroll]").forEach(function (n) {
 		scrollMem[n.dataset.scroll] = n.scrollTop;
@@ -39,8 +34,6 @@ var el = function (tag, cls, txt) {
 	if (txt != null) n.textContent = txt;
 	return n;
 };
-
-/* ---- indexes: everything the lenses join on ------------------------- */
 
 function index(db) {
 	var ix = {
@@ -67,8 +60,6 @@ function index(db) {
 	return ix;
 }
 
-/* A row's route: matched on source path, because a claimed row's URL is
-   its landing's and would otherwise look like it owns a route it doesn't. */
 function routeOf(row) {
 	if (row.claimed) return null;
 	var byPath = IX.routeBySource.get(row.path);
@@ -103,8 +94,6 @@ function flagSpan(f) {
 	var s = el("span", "flag" + (f[1] ? " " + f[1] : ""), f[0]);
 	return s;
 }
-
-/* ---- trees ---------------------------------------------------------- */
 
 function buildTree(items, keyFn) {
 	var root = { name: "", kids: new Map(), n: 0, item: null };
@@ -143,11 +132,6 @@ function renderTree(root, which, onPick) {
 			n.dataset.node = k.path;
 			n.style.paddingLeft = 12 + depth * 13 + "px";
 
-			// A node can be both: `/blog/` is blog_index's own route AND the
-			// parent of every archive under it. Conflating "has children"
-			// with "is a folder" made every landing — the most interesting
-			// routes on the site — unselectable, so the twisty owns
-			// expansion and the label owns selection.
 			var tw = el("span", "tw", isDir ? (isOpen ? "\u2212" : "+") : "");
 			if (isDir) {
 				tw.onclick = function (e) {
@@ -228,10 +212,6 @@ function lensTree() {
 
 	b1.onscroll = drawGutter;
 	b2.onscroll = drawGutter;
-	// Wheel anywhere between the trees drives the nearer one. The handler
-	// belongs on the container, not the gutter: the grid gaps flanking it
-	// are 10px of no element at all, and a wheel just right of the left
-	// scrollbar landed in one of them and did nothing.
 	panes.onwheel = function (e) {
 		if (b1.contains(e.target) || b2.contains(e.target)) return;
 		var gap = function (el2) {
@@ -248,11 +228,6 @@ function lensTree() {
 	return host;
 }
 
-/* ---- the gutter: where the selection lives on both sides ------------ */
-
-/* A tree only renders what is expanded, so a target inside a collapsed
-   branch has no element. Walking up to the nearest rendered ancestor is the
-   honest answer: it points at the folder to open, not at nothing. */
 function nodeFor(pane, path) {
 	var parts = path.split("/").filter(Boolean);
 	while (parts.length) {
@@ -267,7 +242,6 @@ function treePath(url) {
 	return String(url).split("/").filter(Boolean).join("/");
 }
 
-/* Which (source, url) pairs does the current selection imply? */
 function gutterPairs() {
 	if (!sel) return [];
 	if (sel.kind === "row") {
@@ -328,8 +302,6 @@ function drawGutter() {
 			var x = a[0], s2 = a[1], dir = a[2];
 			var tri = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
 			var pts;
-			// An offscreen target gets an up/down head instead: the arrow
-            // stops meaning "over there" and starts meaning "scroll".
 			if (s2.off < 0) pts = (x) + "," + (s2.y - 5) + " " + (x - 4) + "," + (s2.y + 3) + " " + (x + 4) + "," + (s2.y + 3);
 			else if (s2.off > 0) pts = (x) + "," + (s2.y + 5) + " " + (x - 4) + "," + (s2.y - 3) + " " + (x + 4) + "," + (s2.y - 3);
 			else if (dir < 0) pts = (x - 5) + "," + s2.y + " " + (x + 3) + "," + (s2.y - 4) + " " + (x + 3) + "," + (s2.y + 4);
@@ -341,8 +313,6 @@ function drawGutter() {
 	});
 	gut.appendChild(svg);
 }
-
-/* ---- rows ----------------------------------------------------------- */
 
 var COLS = {
 	posts: ["url", "title", "date", "path", "tags", "flags"],
@@ -441,8 +411,6 @@ function lensRows() {
 	return host;
 }
 
-/* ---- views ---------------------------------------------------------- */
-
 function lensViews() {
 	var host = el("div", "lens-host");
 	var pane = el("div", "pane");
@@ -475,8 +443,6 @@ function lensViews() {
 	return host;
 }
 
-/* ---- diagnose: the lens that answers "why isn't this here" ----------- */
-
 function findings() {
 	var out = [];
 	IX.allRows.forEach(function (r) {
@@ -492,10 +458,6 @@ function findings() {
 			out.push({ row: r, why: "no title — listings and search will show a bare URL" });
 		}
 		if (r.draft) out.push({ row: r, why: "draft — routed and rendered, but every view's !draft filter excludes it" });
-		// Undated is the DEFINED state for a draft (it gets its date when it
-		// publishes), so only a publishable row is a finding here. For one,
-		// the cost is silent: no year/month archive membership, a trail that
-		// stops at the collection, and last place in every ordering.
 		if (r.table === "posts" && !r.draft && !r.date)
 			out.push({ row: r, why: "no date — absent from year and month archives, no date trail, sorts last" });
 		if (r.hidden) out.push({ row: r, why: "hidden — served, but out of listings, sitemap and search" });
@@ -532,8 +494,6 @@ function lensDiag() {
 	host.appendChild(wrap);
 	return host;
 }
-
-/* ---- detail: provenance --------------------------------------------- */
 
 function chain() {
 	var c = el("div", "chain");
@@ -697,8 +657,6 @@ function detailView(v) {
 			return IX.routeByUrl.get(u) || { url: u };
 		});
 		var tree = buildTree(routes, function (r) { return r.url; });
-		// A detail tree is already a filtered answer, so open it: collapsed
-		// to a single `blog/` node it hides the very thing that was asked for.
 		var key = "view:" + v.name;
 		if (!expanded[key]) {
 			expanded[key] = new Set();
@@ -716,8 +674,6 @@ function detailView(v) {
 	}
 	return d;
 }
-
-/* ---- shell ---------------------------------------------------------- */
 
 var LEGEND = {
 	tree: "The same corpus in its two shapes: the filesystem's on the left, the URL space's on the right. " +
@@ -782,9 +738,6 @@ function draw() {
 	drawGutter();
 }
 
-/* Re-resolve the selection against a fresh payload: the object identity is
-   gone after a rebuild, but the key survives, so the pane keeps its place
-   through an edit. */
 function reselect() {
 	if (!sel) return;
 	if (sel.kind === "row") {
@@ -818,8 +771,6 @@ function load(first) {
 		});
 }
 
-/* The inspector rides the same version the live-reload script polls, so it
-   refreshes with the site instead of going stale beside it. */
 function watch() {
 	var last = null;
 	setInterval(function () {

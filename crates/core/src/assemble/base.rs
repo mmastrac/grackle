@@ -1,10 +1,3 @@
-//! The base theme, compiled into the binary.
-//!
-//! Every theme is parsed on top of these fragments, and a fragment a theme
-//! leaves undeclared keeps the base's. `Theme::null` is this base alone. The
-//! fragments exist because `parts::canonical` renders a url part as a link
-//! whose text is the url, so a titled link needs markup of its own.
-
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -25,18 +18,10 @@ const FRAGMENTS: &[(&str, &str)] = &[
         "row--link",
         include_str!("../../assets/base/row--link.html"),
     ),
-    // The other kinds have no file here. crumb, tag, page_link,
-    // outline_entry, pagination, relation and the row--neighbor face are
-    // inline fragments in row.html. axis and axis_member are inline in
-    // root.html.
 ];
 
 static DEV_SOURCE: OnceLock<Option<PathBuf>> = OnceLock::new();
 
-/// Turns on reading the base from `assets/base/` on disk and returns whether
-/// that directory exists. The path is fixed at compile time from
-/// `CARGO_MANIFEST_DIR`, so the check passes on the machine the binary was
-/// built on while that checkout exists. A second call has no effect.
 pub fn enable_dev_source() -> bool {
     let dir = option_env!("CARGO_MANIFEST_DIR")
         .map(|d| Path::new(d).join("assets/base"))
@@ -46,23 +31,16 @@ pub fn enable_dev_source() -> bool {
     on
 }
 
-/// Returns the directory `enable_dev_source` turned on, or `None`. It sits
-/// outside the site root, so `serve` watches it on its own.
 pub fn dev_source() -> Option<&'static Path> {
     DEV_SOURCE.get()?.as_deref()
 }
 
-// The text is leaked so the return type matches the embedded `&'static str`.
-// Each call leaks again.
 fn from_disk(file: &str) -> Option<&'static str> {
     let dir = dev_source()?;
     let text = std::fs::read_to_string(dir.join(file)).ok()?;
     Some(Box::leak(text.into_boxed_str()))
 }
 
-/// Returns the base fragments as `(name, source)`. With the dev source on,
-/// each call re-reads every file, keeps the embedded text for a file that
-/// fails to read, and leaks the result.
 pub fn fragments() -> &'static [(&'static str, &'static str)] {
     if dev_source().is_some() {
         let live: Vec<(&'static str, &'static str)> = FRAGMENTS
@@ -74,7 +52,6 @@ pub fn fragments() -> &'static [(&'static str, &'static str)] {
     FRAGMENTS
 }
 
-/// The `<base>/name.html` label is the file name parse errors report.
 pub(crate) fn base_sources() -> Vec<Source> {
     fragments()
         .iter()
@@ -98,16 +75,11 @@ const PARTIALS: &[(&str, &str)] = &[
     ("chrome", include_str!("../../assets/base/_chrome.scss")),
     ("search", include_str!("../../assets/base/_search.scss")),
     ("type", include_str!("../../assets/base/_type.scss")),
-    // theme.scss imports every partial above. skin is opt-in: `css(true)`
-    // splices it in, and a theme takes it with `@import "skin";`.
     ("skin", include_str!("../../assets/base/_skin.scss")),
 ];
 
 const SHEET: &str = include_str!("../../assets/base/theme.scss");
 
-/// Returns the base's `_{name}.scss`, or `None` when the base has no such
-/// partial. A site theme's `@import "name";` resolves here when no
-/// `_name.scss` sits beside the theme (see `shells::css::inline_imports`).
 pub fn partial(name: &str) -> Option<&'static str> {
     if let Some(live) = from_disk(&format!("_{name}.scss")) {
         return Some(live);
@@ -118,17 +90,6 @@ pub fn partial(name: &str) -> Option<&'static str> {
         .map(|(_, src)| *src)
 }
 
-/// Returns the compiled base stylesheet. `with_skin` adds `_skin.scss` after
-/// `_type.scss`. The caller decides, since the skin is optional and the sheet
-/// cannot import it itself.
-///
-/// The splice matches the exact text `@import "type";` in theme.scss. If that
-/// line changes, the skin is left out with no error. The compile test checks
-/// for a skin rule when `with_skin` is set.
-///
-/// If the sheet fails to compile, this prints the error and returns an empty
-/// string. The embedded sheet is tested, so only an edit under the dev source
-/// reaches that branch.
 pub fn css(with_skin: bool) -> &'static str {
     static NO_SKIN: OnceLock<String> = OnceLock::new();
     static WITH_SKIN: OnceLock<String> = OnceLock::new();
@@ -147,7 +108,6 @@ pub fn css(with_skin: bool) -> &'static str {
             }
         }
     };
-    // The dev source can change between calls, so skip the caches and leak.
     if dev_source().is_some() {
         return Box::leak(compile().into_boxed_str());
     }
@@ -155,10 +115,6 @@ pub fn css(with_skin: bool) -> &'static str {
     slot.get_or_init(compile)
 }
 
-// Replaces each `@import "name";` line with the partial of that name. The
-// partial is copied in as is, so base partials must import nothing.
-// `shells::css::inline_imports` is the same walk for site themes, with disk
-// files and nested imports.
 fn inline(src: &str) -> String {
     let mut out = String::with_capacity(src.len() * 2);
     for line in src.lines() {

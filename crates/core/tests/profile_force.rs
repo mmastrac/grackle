@@ -1,12 +1,3 @@
-//! `[profiles.<name>.force]` is applied at two seams in `load`. `schema::force`
-//! in `load/walk.rs` writes each value onto a row over its front matter, and
-//! `force_route_fields` in `load/mod.rs` writes it onto every route. Each test
-//! pair here probes both seams, once through the head and once through a view
-//! filter.
-//!
-//! These build under `Config::load_profile`. `fixtures.rs` builds every
-//! fixture with `Config::load` and can select no profile.
-
 use std::path::{Path, PathBuf};
 
 mod support;
@@ -34,14 +25,8 @@ fn build(dir: &Path, profile: Option<&str>) -> (String, String) {
     two(dir, profile, "/blog/2020/01/01/hello/", "/blog/")
 }
 
-// What the base config's `[html.head.meta] robots` expression emits for a row
-// or route with `noindex = true`.
 const ROBOTS: &str = r#"<meta name="robots" content="noindex,follow">"#;
 
-/// A document's head evaluates the robots expression against its row and a
-/// listing's head against its route. The first assertion needs the
-/// `schema::force` call in `load/walk.rs`. The second needs the
-/// `force_route_fields` call in `load/mod.rs`.
 #[test]
 fn a_forced_field_reaches_documents_and_listings() {
     let dir = site("both");
@@ -56,8 +41,6 @@ fn a_forced_field_reaches_documents_and_listings() {
     );
 }
 
-/// The listing route has no `noindex`, so the robots expression comes out
-/// empty and `eval_metas` drops the tag.
 #[test]
 fn without_the_profile_the_row_keeps_its_own_answer() {
     let dir = site("control");
@@ -66,8 +49,6 @@ fn without_the_profile_the_row_keeps_its_own_answer() {
     assert!(!listing.contains("robots"), "{listing}");
 }
 
-/// `row_probe` has a `from`, so its `where` selects rows. `pool_probe` has
-/// none, so `resolve_pool_folds` selects its members from `db.routes`.
 fn pools_site(who: &str) -> PathBuf {
     let config = format!(
         "{HEAD}\n\
@@ -90,10 +71,6 @@ fn build_pools(dir: &Path, profile: Option<&str>) -> (String, String) {
     two(dir, profile, "/row-probe/", "/pool-probe.xml")
 }
 
-/// The route assertion depends on load order: `force_route_fields` runs after
-/// the view and fold routes exist and before `resolve_pool_folds`, the only
-/// `db.routes.select` caller. The row assertion needs the `schema::force` call
-/// in `load/walk.rs`.
 #[test]
 fn a_forced_field_is_read_by_both_pools_filters() {
     let dir = pools_site("under");
@@ -108,8 +85,6 @@ fn a_forced_field_is_read_by_both_pools_filters() {
     );
 }
 
-/// The test above asserts only absence, so this one proves the filters admit
-/// members when nothing is forced.
 #[test]
 fn without_the_profile_both_pools_admit_everything() {
     let dir = pools_site("control");

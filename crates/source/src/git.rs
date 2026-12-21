@@ -1,29 +1,16 @@
-//! Last commit per file, read from `git log` and cached by HEAD.
-//!
-//! `git log` output is a function of HEAD, so an equal HEAD means an equal
-//! map. Builds between commits read the cache and skip the history walk.
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The last non-merge commit that touched one file. The loader copies each
-/// field onto the row as `git.<field>` when the site config has
-/// `metadata = ["git"]`.
 #[derive(Clone, Debug)]
 pub struct GitMeta {
-    /// Full commit hash.
     pub commit: String,
-    /// Committer date as `YYYY-MM-DD`. An amend or rebase moves it.
     pub lastmod: String,
-    /// Author name.
     pub author: String,
-    /// First line of the commit message.
     pub comment: String,
 }
 
-/// Field separator in the cache file and in the `git log` format (`%x1f`).
 const SEP: char = '\u{1f}';
 
 impl GitMeta {
@@ -41,9 +28,6 @@ impl GitMeta {
     }
 }
 
-/// Returns [`last_commits`] for `root`, reading `cache_dir/git.txt` when the
-/// HEAD recorded there matches the current one. If `root` has no HEAD, this
-/// runs `git log` and writes no cache.
 pub fn last_commits_cached(root: &Path, cache_dir: &Path) -> HashMap<PathBuf, GitMeta> {
     let Some(head) = head(root) else {
         return last_commits(root);
@@ -68,8 +52,6 @@ fn cache_file(dir: &Path) -> PathBuf {
     dir.join("git.txt")
 }
 
-// Cache file: the HEAD hash on line 1, then one line per path: the path and
-// the `GitMeta` fields, split on `SEP`.
 fn read_cache(dir: &Path) -> Option<(String, HashMap<PathBuf, GitMeta>)> {
     let text = std::fs::read_to_string(cache_file(dir)).ok()?;
     let mut lines = text.lines();
@@ -99,13 +81,6 @@ fn write_cache(dir: &Path, head: &str, map: &HashMap<PathBuf, GitMeta>) {
     let _ = std::fs::write(cache_file(dir), out);
 }
 
-/// Runs `git log` under `root` and returns the last non-merge commit for each
-/// path, keyed relative to `root`. If git is missing or `root` is outside a
-/// repository, this returns an empty map.
-///
-/// A shallow clone also returns an empty map, with a warning on stderr. Its
-/// boundary commit has no parent, so `git log` reports it as the commit that
-/// added every file present there, and older files would get its date.
 pub fn last_commits(root: &Path) -> HashMap<PathBuf, GitMeta> {
     if is_shallow(root) {
         eprintln!(
@@ -115,11 +90,7 @@ pub fn last_commits(root: &Path) -> HashMap<PathBuf, GitMeta> {
         );
         return HashMap::new();
     }
-    // `--relative` drops commits outside `root` and prints paths relative to
-    // it, which is how `row.rel` is keyed. `root` may sit below the repository
-    // root.
     let args = [
-        // `--name-only` octal-quotes a non-ASCII path without this.
         "-c",
         "core.quotePath=false",
         "log",
@@ -131,8 +102,6 @@ pub fn last_commits(root: &Path) -> HashMap<PathBuf, GitMeta> {
     run(root, &args).map(|out| parse(&out)).unwrap_or_default()
 }
 
-// `git log` lists newest first, so the first record naming a path is its
-// last commit. `or_insert_with` keeps that one.
 fn parse(out: &str) -> HashMap<PathBuf, GitMeta> {
     let mut map = HashMap::new();
     for rec in out.split('\u{1e}') {
@@ -184,7 +153,6 @@ mod tests {
         assert_eq!(m[&PathBuf::from("b.md")].lastmod, "2026-07-20");
     }
 
-    /// A quoted path never matched `row.rel`, so those rows had no `git.*`.
     #[test]
     fn a_non_ascii_path_keys_the_map() {
         let dir = std::env::temp_dir().join("grackle-git-non-ascii");

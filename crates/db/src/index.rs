@@ -3,9 +3,6 @@ use std::hash::Hash;
 
 use crate::key::{Key, Keyed};
 
-/// Two rows claiming one key. `first` is the row already indexed and `second`
-/// is the row that arrived after it. Both are reported so a caller can name
-/// both source files.
 #[derive(Debug)]
 pub struct Collision<K> {
     pub key: K,
@@ -31,13 +28,6 @@ pub fn unique<R: Keyed, K: Eq + Hash + Clone>(
     Ok(out)
 }
 
-/// Rows joined to every key they yield. A `BTreeMap` because a caller
-/// enumerates a whole index (every value of `tags`, the stats dump), and that
-/// enumeration must come out in key order.
-///
-/// One function covers both arities because `Option<K>` and `Vec<K>` are both
-/// `IntoIterator`: a single-keyed index returns `Some(k)`, a list-valued one
-/// (tags) returns the list, and a row that belongs nowhere returns `None`.
 pub fn multi<R: Keyed, K: Ord, I: IntoIterator<Item = K>>(
     rows: &[R],
     keys: impl Fn(&R) -> I,

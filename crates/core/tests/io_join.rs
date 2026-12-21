@@ -1,8 +1,3 @@
-//! The fields the row/route join writes: `output`, `output.url`, `alternates`
-//! and `viewed_by` on a row, `inputs` on a route. `join_outputs` and
-//! `join_arrangement` write them at load. `join_citations` adds the cited rows
-//! to `inputs` after a render.
-
 use grackle_core::filter::{Filter, Row as _, Value};
 use grackle_core::model::SiteDb;
 use std::path::PathBuf;
@@ -97,7 +92,6 @@ fn shapes_site(who: &str) -> PathBuf {
                 "landing.md",
                 b"---\ntitle: Things\n---\nThe landing's own words.\n\n{% view things %}\n",
             ),
-            // The external link checks that a citation off-site adds no input.
             (
                 "gallery.md",
                 b"---\ntitle: Gallery\n---\n![kite](/pics/kite.png)\n\nSee [elsewhere](https://example.org/away).\n",
@@ -113,8 +107,6 @@ fn shapes_site(who: &str) -> PathBuf {
     )
 }
 
-/// An on-demand row's `output` is false in the loaded database and true in the
-/// database a build hands back, once a rendered output cited the file.
 #[test]
 fn every_row_shape_answers_output() {
     let dir = shapes_site("shapes");
@@ -173,9 +165,6 @@ fn every_row_shape_answers_output() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The literal claim settles at load and the templated claim after the group
-/// routes exist. `!output` selects both. The site has no on-demand or
-/// embed-addressed rows, so the selection is the claimed rows alone.
 #[test]
 fn not_output_is_the_landings_exclusion() {
     let dir = site(
@@ -397,8 +386,6 @@ title = "Blog"
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Citations are read off rendered bytes, so `inputs` holds a cited row only
-/// after a build.
 #[test]
 fn inputs_closes_over_citations() {
     let dir = shapes_site("closure");
@@ -556,8 +543,6 @@ content = "landing.md"
 title = "Things"
 "#;
 
-/// An ungrouped paginated view keys page 1 `page 1`, and the claim lookup
-/// wanted a keyless route, so the claimed row's url came out "".
 #[test]
 fn paginated_claims_keep_their_url() {
     let dir = site(

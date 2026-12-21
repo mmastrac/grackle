@@ -3,9 +3,6 @@ use std::path::PathBuf;
 mod support;
 use support::sitemap_urls as urls;
 
-/// The base `pages` collection claims an html or md file only when it has a
-/// front-matter block, and no base rule matches `.txt`. The `entries` rule
-/// gives `legacy.html` and `notes.txt` a route so they reach a sitemap.
 fn site(who: &str) -> PathBuf {
     let files = [
         (
@@ -31,9 +28,6 @@ fn site(who: &str) -> PathBuf {
     support::site("io-facts", who, &files)
 }
 
-/// The loader sets the value from the file's opening bytes or a sidecar,
-/// before any rule or shell applies, so a post with an html shell and no block
-/// stays false.
 #[test]
 fn front_mattered_is_identity_not_parsing() {
     let dir = site("identity");

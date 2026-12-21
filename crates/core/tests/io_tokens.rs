@@ -1,7 +1,3 @@
-//! Route template tokens: `{dir}` and `{stem}` from the path, `{year}` and
-//! `{slug}` from a `file` pattern, and the load error for a token nothing
-//! supplies.
-
 use std::path::{Path, PathBuf};
 
 mod support;
@@ -31,9 +27,6 @@ fn url_of(routes: &[(String, String)], rel: &str) -> String {
         .clone()
 }
 
-/// Defect guarded: dated rows had a token supplier of their own with no path
-/// tokens, so `/{dir}/{stem}/` on a posts rule failed with "references
-/// unknown token {dir}".
 #[test]
 fn a_posts_scope_routes_by_path_tokens() {
     let dir = site(
@@ -54,8 +47,6 @@ fn a_posts_scope_routes_by_path_tokens() {
     );
     let r = routes(&dir);
     assert_eq!(url_of(&r, "_posts/rust/hello.md"), "/rust/hello/");
-    // The dated row matches no site rule and falls to the base config's
-    // posts rule.
     assert_eq!(
         url_of(&r, "_posts/2020-01-01-dated.md"),
         "/blog/2020/01/01/dated/"
@@ -63,8 +54,6 @@ fn a_posts_scope_routes_by_path_tokens() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `{dir}` is a path token and `{year}` a `file` capture, and one template
-/// reads both.
 #[test]
 fn one_template_spends_both_suppliers_and_the_rule_owns_the_extractor() {
     let dir = site(
@@ -104,8 +93,6 @@ fn one_template_spends_both_suppliers_and_the_rule_owns_the_extractor() {
         url_of(&r, "_posts/legacy/12-06-2014-old.md"),
         "/legacy/2014/old/"
     );
-    // Neither site rule matches, so the base config's posts rule routes it
-    // with the collection's `file`.
     assert_eq!(
         url_of(&r, "_posts/2020-01-01-dated.md"),
         "/blog/2020/01/01/dated/"
@@ -113,7 +100,6 @@ fn one_template_spends_both_suppliers_and_the_rule_owns_the_extractor() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The rule's `file` also stamps `slug` and `date` on the row.
 #[test]
 fn an_extractor_reaches_a_tree_rule() {
     let dir = site(
@@ -143,14 +129,10 @@ fn an_extractor_reaches_a_tree_rule() {
         row.as_date("date").map(|d| d.to_string()).as_deref(),
         Some("2020-01-02")
     );
-    // Outside `notes/**`, so the base config's pages scope routes it.
     assert_eq!(url_of(&r, "about.md"), "/about/");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The asserts pin the wording. Without `RouteTokens::check` the load still
-/// fails, from `template::render`, with only "references unknown token
-/// {year}".
 #[test]
 fn an_undated_row_under_a_dated_template_names_the_file_and_the_rule() {
     let dir = site(
@@ -201,10 +183,6 @@ fn a_token_nothing_supplies_lists_what_a_route_may_spend() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Defect guarded: a posts collection with no `file` was refused at config
-/// load ("kind=posts but no filename_formats") before any route asked for a
-/// date. `extends = "none"` keeps the base config's `file` off this
-/// collection.
 #[test]
 fn a_posts_scope_needs_no_extractor_when_no_route_spends_a_date() {
     let dir = site(

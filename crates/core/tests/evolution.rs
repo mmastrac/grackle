@@ -1,8 +1,3 @@
-//! Each test edits one site tree step by step. A step rebuilds and asserts
-//! the exact set of URLs the edit added, removed or modified against the
-//! previous build. Both builds run the same engine, so a markup change moves
-//! no expectation.
-
 mod support;
 use support::try_render;
 
@@ -38,8 +33,6 @@ struct Want {
     added: Vec<&'static str>,
     removed: Vec<&'static str>,
     modified: Vec<&'static str>,
-    // Naming a hashed address would pin the base theme's css bytes, so only
-    // the count is checked.
     added_hashed_css: Option<usize>,
 }
 
@@ -175,9 +168,6 @@ fn copy_tree(src: &Path, dst: &Path) {
     }
 }
 
-/// An empty site builds to `/sitemap.xml` and `/css/main.css`. A view with
-/// no members has no route, so `/`, `/atom.xml` and `/blog/` appear with the
-/// first post.
 #[test]
 fn posts_evolution() {
     let mut ev = Evo::seed("posts", &[("grackle.toml", "")]);
@@ -190,7 +180,6 @@ fn posts_evolution() {
             .edit(&["/sitemap.xml"]),
     );
 
-    // The base `earlier` and `later` relations link adjacent posts.
     ev.step(
         "add a second post",
         write("_posts/2026-02-01-world.md", post("World")),
@@ -245,10 +234,6 @@ fn assets_evolution() {
 
 const TOKENS: &str = ":root { --accent: hotpink; }\n";
 
-/// A theme directory holding only `_tokens.scss` is a complete theme, and
-/// its `/css/<name>.css` is emitted before any row names it. A row's own
-/// `theme` and `[site] theme` render the same bytes, and `/css/main.css`
-/// stays published under either.
 #[test]
 fn themes_evolution() {
     let mut ev = Evo::seed(
@@ -302,7 +287,6 @@ fn config_evolution() {
         ],
     );
 
-    // No base fragment has a `lede` slot, so the field renders nowhere.
     ev.step(
         "declare a computed `lede` field",
         write(
@@ -312,10 +296,6 @@ fn config_evolution() {
         nothing(),
     );
 
-    // A true bool field becomes a `data-<field>` attribute on the row's root
-    // element in every fragment that renders the row: its own page, its card
-    // on each listing, and the neighbor link on the other post. The feed and
-    // sitemap keep the post.
     ev.step(
         "one post goes noindex",
         write(
@@ -330,8 +310,6 @@ fn config_evolution() {
         ]),
     );
 
-    // Head meta values are expressions. The inner quotes make a string
-    // literal.
     ev.step(
         "add a global head meta",
         append(

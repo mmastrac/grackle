@@ -1,25 +1,3 @@
-//! Fixture tests. Each directory under `tests/fixtures/` is one site rendered
-//! through the same loader and renderer `grackle build` runs. A test of one
-//! function belongs in a unit test.
-//!
-//! Layout of `tests/fixtures/<name>/`:
-//! - `site/`: the input, `grackle.toml` plus content.
-//! - `out/`: the rendered tree the build must match byte for byte.
-//! - `expected-error`: a substring of the error the build must fail with.
-//!
-//! If `expected-error` exists, the build must fail and `out/` is never read.
-//! The error is the whole context chain in `{:#}` form. Config load, source
-//! load and render errors all take this path. Bless never writes this file.
-//!
-//! To add or update an output fixture, create `site/` and run
-//! `UPDATE_EXPECT=1 cargo test --test fixtures`. That replaces every `out/`
-//! whole, so files the build stopped producing disappear. The `blessed`
-//! lines print only under `--nocapture`.
-//!
-//! Output must be the same bytes on every run. The one clock read in the
-//! renderer is the atom feed's `<updated>` when the feed has no dated entry,
-//! so a fixture with a feed needs a dated post.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -31,8 +9,6 @@ fn fixtures_dir() -> PathBuf {
 
 fn render(site: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let out = support::try_render(site).map_err(|e| format!("{e:#}"))?;
-    // Copy of the private `out_path` in `crates/core/src/pipeline/mod.rs`, which
-    // is how `build` writes a `SiteOutput` to disk. The two must agree.
     Ok(out
         .into_iter()
         .map(|(url, bytes)| (url_to_path(&url), bytes))
@@ -126,8 +102,6 @@ fn first_line_diff(want: &str, got: &str) -> String {
     loop {
         n += 1;
         match (w.next(), g.next()) {
-            // `str::lines` treats `\r\n` as `\n` and drops a final terminator, so
-            // bytes that differ only there compare line-equal.
             (None, None) => return " (whitespace only)".to_string(),
             (a, b) if a == b => continue,
             (a, b) => {

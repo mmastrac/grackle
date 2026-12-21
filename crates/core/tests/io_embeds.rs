@@ -1,6 +1,3 @@
-//! `embed = true` rules and the `/static/` content addresses the `[embeds]`
-//! policy gives their rows.
-
 use grackle_core::model::graph::Graph;
 use grackle_core::model::Key;
 use grackle_source::strong;
@@ -15,16 +12,10 @@ fn png_variant(tag: u8) -> Vec<u8> {
     v
 }
 
-/// The policy's address for untransformed bytes:
-/// `/static/<32 hex chars of blake3(bytes + variant)>.png`.
 fn addr(bytes: &[u8]) -> String {
     strong::address(bytes, strong::IDENTITY, "png")
 }
 
-/// `extends = "none"` because the base config's own png rule is `embed = true`.
-/// The first matching rule fixes a file's address and later rules only add
-/// defaults, so `pics/**/*.png` has to come before `**/*.png` for plate.png
-/// to be routed.
 const SITE: &str = r#"
 extends = "none"
 [site]
@@ -77,8 +68,6 @@ fn files() -> Vec<(String, Vec<u8>)> {
                 .to_vec(),
         ),
         (
-            // An HTML source skips comrak. Its `src` attributes resolve through the
-            // lol_html rewriter alone, whose selector includes `iframe[src]`.
             "d.html".into(),
             b"---\ntitle: Dee\n---\n<p><img src=\"/assets/kite.png\" alt=\"\">\
               <iframe src=\"assets/kite.png\"></iframe></p>\n"
@@ -92,7 +81,6 @@ fn files() -> Vec<(String, Vec<u8>)> {
             "c.md".into(),
             b"---\ntitle: Cee\n---\n\nThe other twin: ![twin](/assets/twin2.png)\n".to_vec(),
         ),
-        // Gives the `**/*` rule a row. A rule governing no rows is a load warning.
         ("notes.txt".into(), b"Bytes, verbatim.\n".to_vec()),
         ("assets/kite.png".into(), png_variant(1)),
         ("assets/unseen.png".into(), png_variant(2)),
@@ -113,9 +101,6 @@ fn site_with(who: &str, config: &str) -> PathBuf {
     support::site("io-embeds", who, &refs)
 }
 
-/// Unlike `support::load_err`, this also catches a `Config::load` failure.
-/// The rule address checks run there. The `[embeds]` reachability checks run
-/// in `grackle_source::load`.
 fn load_err(dir: &Path) -> String {
     let cfg = grackle_core::config::Config::load(&dir.join("grackle.toml"));
     match cfg {
@@ -213,9 +198,6 @@ fn untransformed_twins_share_one_address_and_one_entry() {
     );
 }
 
-/// `db.by_url` holds canonical URLs only, so `resolve_citation` falls back to
-/// `by_strong` for a `/static/` citation. Without that fallback the page's
-/// `inputs` loses the asset and an incremental rebuild ships the page stale.
 #[test]
 fn a_strong_citation_produces_the_inputs_edge() {
     let dir = site("edge");
@@ -298,8 +280,6 @@ fn the_policy_off_or_narrowed_is_a_load_error_naming_the_asset() {
     assert!(out.contains_key(&addr(&png_variant(1))));
 }
 
-/// `on_demand` beside `embed = true` is refused too. It defers a route, and an
-/// embed rule has none.
 #[test]
 fn a_rule_may_not_declare_two_addresses() {
     let both = SITE.replace(
@@ -320,10 +300,6 @@ fn a_rule_may_not_declare_two_addresses() {
     assert!(e.contains("configures nothing"), "the dead key: {e}");
 }
 
-/// `{hash}` is the bare 32 hex digest, computed with the same identity variant
-/// the policy uses, so the route spells `.{ext}` itself and `digest` below
-/// carries the `.png`. The rule names one file: routing both twins by `{hash}`
-/// would give two rows the same URL, and the load refuses that as a collision.
 #[test]
 fn a_route_may_spend_the_content_hash() {
     let hashed = SITE.replace(
@@ -359,7 +335,6 @@ fn a_route_may_spend_the_content_hash() {
     );
 }
 
-/// A rule that only contributes defaults has to say `partial = true`.
 #[test]
 fn a_rule_that_declares_no_address_at_all_still_fails() {
     let silent = SITE.replace(

@@ -1,6 +1,3 @@
-//! Renditions: resized copies of source images, cached under a directory
-//! the caller names and published at `/static/{digest}.{ext}`.
-
 use anyhow::{Context, Result};
 use grackle_model::Rendition;
 
@@ -9,50 +6,26 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-// `Rendition::variant` names this value as `jpg85` and it is part of the
-// digest. Change both together, or a warm cache keeps serving outputs made
-// with the old quality.
 const JPEG_QUALITY: u8 = 85;
 
-/// One [`Thumb`] per distinct [`Ask`] a build made.
 pub type Renditions = HashMap<Ask, Thumb>;
 
-/// Returns the rendition made with `Rendition::THUMB` for `src`, if the build
-/// asked for one.
-///
-/// Parts, listings and previews place a picture without an ask of their own,
-/// so they look the default up here.
 pub fn default_of<'a>(r: &'a Renditions, src: &str) -> Option<&'a Thumb> {
     r.get(&Ask::thumb(src))
 }
 
-/// One rendered output: its cache file, its published address, and the
-/// parameters it was made with.
 pub struct Thumb {
-    /// `{cache_dir}/{digest}.{ext}`, or `{cache_dir}/{digest}` when the
-    /// extension is empty.
     pub cache_path: PathBuf,
-    /// `/static/{digest}.{ext}`. `url` adds the baseurl.
     pub address: String,
-    /// `baseurl` plus `address`.
     pub url: String,
-    /// Read from the cache file's header. `None` when the cached bytes do not
-    /// decode.
     pub dims: Option<(u32, u32)>,
-    /// The parameters this output was made with.
     pub rendition: Rendition,
 }
 
-/// Renders every distinct ask in parallel and returns one [`Thumb`] per ask.
-///
-/// Creates `cache_dir` and reuses any cached output whose digest matches.
-/// Returns an error when a source file is missing or an encoder fails.
 pub fn generate(root: &Path, cache_dir: &Path, baseurl: &str, asks: &[Ask]) -> Result<Renditions> {
     std::fs::create_dir_all(cache_dir)
         .with_context(|| format!("creating thumb cache {}", cache_dir.display()))?;
 
-    // `render` chooses the output extension, so a cache hit is found by digest
-    // alone and the file name supplies the extension.
     let mut existing: HashMap<String, String> = HashMap::new();
     if let Ok(rd) = std::fs::read_dir(cache_dir) {
         for e in rd.flatten() {
@@ -94,9 +67,6 @@ fn one(
     let bytes = std::fs::read(&source_path)
         .with_context(|| format!("{{% image %}} source not found: {}", source_path.display()))?;
 
-    // The digest covers the source bytes and the variant, so a route can
-    // compute the address before the transform runs. Two sources with
-    // identical bytes and one ask share one address.
     let variant = rendition.variant();
     let hash = grackle_source::strong::digest(&bytes, &variant);
 
@@ -134,17 +104,6 @@ fn one(
     Ok(make(&ext, cache_path))
 }
 
-/// Returns the output bytes and their extension for `orig` under `r`.
-///
-/// The function is pure in its inputs, so a rendition can be rebuilt from the
-/// source bytes and its [`Rendition`] alone. The output is:
-///
-///  * `orig` unchanged, when `src_ext` is `gif`. `image::load_from_memory`
-///    decodes one frame of a GIF, so a resize would drop animation.
-///  * `orig` unchanged with the source extension, when the bytes fail to
-///    decode.
-///  * otherwise the smallest of `orig`, a PNG and a JPEG of the fitted image.
-///    JPEG has no alpha channel, so an image with alpha skips it.
 pub fn render(orig: &[u8], src_ext: &str, r: Rendition) -> Result<(Vec<u8>, String)> {
     if src_ext == "gif" {
         return Ok((orig.to_vec(), "gif".into()));
@@ -180,8 +139,6 @@ fn norm_ext(ext: &str) -> String {
     }
 }
 
-// `CompressionType::Best` is the `pngbest` in `Rendition::variant`. Change
-// both together.
 fn encode_png(img: &image::DynamicImage) -> Result<Vec<u8>> {
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     use image::ImageEncoder;
@@ -199,8 +156,6 @@ fn encode_png(img: &image::DynamicImage) -> Result<Vec<u8>> {
 fn encode_jpg(img: &image::DynamicImage) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, JPEG_QUALITY);
-    // `encode_image` writes every color type other than Rgb8 and Rgba8 as
-    // grayscale, so a 16-bit source is converted first.
     enc.encode_image(&img.to_rgb8())?;
     Ok(buf)
 }

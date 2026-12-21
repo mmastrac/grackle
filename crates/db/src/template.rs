@@ -1,9 +1,3 @@
-//! String templates for routes, content paths and crumb labels.
-//!
-//! `{name}` is a token the caller fills. `{name:NN}` pads the value with
-//! leading zeros to a minimum width of NN. `{{` and `}}` are literal braces.
-//! There is no other syntax.
-
 use anyhow::{anyhow, bail, Result};
 
 enum Piece<'a> {
@@ -29,8 +23,6 @@ fn scan(tmpl: &str, mut emit: impl FnMut(Piece<'_>) -> Result<()>) -> Result<()>
             .ok_or_else(|| anyhow!("unclosed '{{' in template {tmpl:?}"))?
             + open;
         let body = &rest[open + 1..close];
-        // A token name can carry a namespace with a colon (`group:month`), so
-        // the pad is the last colon segment, and only when it is all digits.
         let (name, pad) = match body.rsplit_once(':') {
             Some((n, spec)) if !spec.is_empty() && spec.bytes().all(|b| b.is_ascii_digit()) => {
                 let width: usize = spec
@@ -49,12 +41,6 @@ fn scan(tmpl: &str, mut emit: impl FnMut(Piece<'_>) -> Result<()>) -> Result<()>
     emit(Piece::Literal(rest))
 }
 
-/// Renders `tmpl`, asking `get` for the value of each token.
-///
-/// `get` receives the token name with any pad removed: `{month:02}` asks for
-/// `month`. If `get` returns None, this returns an error naming the token.
-/// A pad zero-fills a shorter value to its width, counted in bytes, and
-/// leaves a longer value whole.
 pub fn render(tmpl: &str, get: impl Fn(&str) -> Option<String>) -> Result<String> {
     let mut out = String::with_capacity(tmpl.len() + 16);
     scan(tmpl, |piece| {
@@ -75,11 +61,6 @@ pub fn render(tmpl: &str, get: impl Fn(&str) -> Option<String>) -> Result<String
     Ok(out)
 }
 
-/// Returns the token names in `tmpl` in template order, with pads removed.
-///
-/// Every mention stays, so a name used twice appears twice. This fails on the
-/// same templates `render` fails on. Load-time checks use it to find tokens
-/// they cannot fill before rendering.
 pub fn tokens(tmpl: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     scan(tmpl, |piece| {
@@ -91,18 +72,10 @@ pub fn tokens(tmpl: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// Returns the value paired with `k` in `params`.
-///
-/// If `k` appears more than once, this returns the first value.
 pub fn param(params: &[(String, String)], k: &str) -> Option<String> {
     params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
 }
 
-/// Splits a token name at its first colon into a namespace and a bare name.
-///
-/// `"axis:theme"` gives `(Some("axis"), "theme")` and `"year"` gives
-/// `(None, "year")`. Callers recognise the namespaces `axis` and `group` and
-/// treat any other namespace as unknown.
 pub fn classify(name: &str) -> (Option<&str>, &str) {
     match name.split_once(':') {
         Some((ns, bare)) => (Some(ns), bare),

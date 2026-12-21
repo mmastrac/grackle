@@ -1,5 +1,3 @@
-//! Body prepass: render post and page bodies before emit.
-
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -15,8 +13,6 @@ use crate::store::split_front_matter;
 use crate::tags;
 use crate::theme;
 
-/// The head fragments of the widgets a body used, in name order, deduped by
-/// content so a widget used twice contributes its head once.
 fn widget_heads(cfg: &Config, used: &std::collections::BTreeSet<String>) -> Vec<String> {
     let mut heads = Vec::new();
     for name in used {
@@ -29,10 +25,6 @@ fn widget_heads(cfg: &Config, used: &std::collections::BTreeSet<String>) -> Vec<
     heads
 }
 
-/// One render per post. Expand and parse once: the same parse yields the whole
-/// document (posts, feed) and the block sequence each listing view projects its
-/// summaries from. The Doc is kept whole because truncation is view policy
-/// (`summary = { max_blocks, max_chars }`).
 pub(crate) fn render_bodies(
     cfg: &Config,
     db: &SiteDb,
@@ -40,8 +32,6 @@ pub(crate) fn render_bodies(
     linkspace: &crate::links::LinkSpace,
 ) -> Result<HashMap<grackle_db::Key, Doc>> {
     let root = cfg.root();
-    // Keyed by row: a body is a property of the row, and a row need not have
-    // a URL.
     let held: Vec<&Row> = db.rows.iter().filter(|p| cfg.body_held(p)).collect();
     held.into_par_iter()
         .map(|p| -> Result<(grackle_db::Key, Doc)> {
@@ -61,18 +51,12 @@ pub(crate) fn render_bodies(
             )?;
             let mut used = std::collections::BTreeSet::new();
             let expanded = tags::expand_used(&body, &cx, &mut used)?;
-            // row/view links resolve against the database, relative to this
-            // post's source directory.
             let dir = p
                 .path
                 .strip_prefix(&root)
                 .ok()
                 .and_then(|r| r.parent().map(Path::to_path_buf))
                 .unwrap_or_default();
-            // The AST walk descends into raw-HTML blocks (markdown.rs), so a
-            // `{% view %}` splice's engine-derived route URLs meet the resolver
-            // here. Leave an already-materialized route alone rather than
-            // answering it with strict's "link the source instead".
             let embeds = body.contains("{% view");
             let doc = crate::markdown::render_doc_with(&expanded, &|form, href| {
                 if embeds && linkspace.is_route(href) {
@@ -116,7 +100,6 @@ pub(crate) fn render_page_bodies(
         {
             continue;
         }
-        // Non-tree documents already live in the row body store.
         if r.row
             .as_ref()
             .is_some_and(|k| db.rows.get(k).is_some_and(|p| cfg.body_held(p)))
@@ -124,21 +107,15 @@ pub(crate) fn render_page_bodies(
             continue;
         }
         let Some(src) = &r.source else { continue };
-        // scss compiles in its own pass and has no body to render.
         if src.extension().is_some_and(|e| e == "scss" || e == "sass") {
             continue;
         }
         let text =
             std::fs::read_to_string(src).with_context(|| format!("reading {}", src.display()))?;
         let (_, _, body) = split_front_matter(&text);
-        // The expander renders an embed with the row's theme, so a `{% view %}`
-        // in a themed page's body arranges its rows the way that page's theme
-        // says, as the landing path does.
         let row = r.row.as_ref().and_then(|k| db.rows.get(k));
         let row_thm =
             themes.get(resolve_theme(themes, r, row.and_then(|p| p.theme.as_deref())).0)?;
-        // Expand first, then decide: most pages that look unsupported use
-        // only constructs the expander already handles.
         let cx = tags::Ctx {
             includes: Some(cfg.root().join("_includes")),
             site: Some(site),
@@ -168,9 +145,6 @@ pub(crate) fn render_page_bodies(
             );
             continue;
         }
-        // Both source shapes resolve links through the same closure. They
-        // differ only in what walks the document: comrak's AST for markdown,
-        // lol_html for raw HTML.
         let dir = row
             .map(|p| p.rel.parent().map(Path::to_path_buf).unwrap_or_default())
             .unwrap_or_default();
@@ -182,12 +156,6 @@ pub(crate) fn render_page_bodies(
         let resolve = |form: crate::links::Cite, href: &str| {
             crate::links::resolve(cfg, linkspace, &dir, &r.url, locale, &rel, form, href)
         };
-        // A `{% view %}` splice expands engine-derived URLs into the body, and
-        // the resolver cannot tell them from authored ones, so a URL already
-        // naming a materialized route is left alone instead of being answered
-        // with strict's "link the source instead". A page with no embed is all
-        // authored and gets strict whole. Either way a link matching nothing at
-        // all still fails the build.
         let embeds = body.contains("{% view");
         let guarded = |form: crate::links::Cite, href: &str| {
             if embeds && linkspace.is_route(href) {
@@ -216,7 +184,6 @@ pub(crate) fn render_page_bodies(
     Ok(out)
 }
 
-/// Post body if held, else non-skipped page body.
 pub(crate) fn row_body_html<'a>(
     p: &Row,
     bodies: &'a HashMap<grackle_model::Key, Doc>,

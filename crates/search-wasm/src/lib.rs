@@ -1,19 +1,3 @@
-//! The browser side of search: `grackle-search-core` compiled to
-//! WebAssembly behind a hand-written raw ABI. `search.js` is the ~60-line
-//! loader that talks to it.
-//!
-//! Protocol (all pointers are offsets into the module's linear memory):
-//!
-//!   alloc(len) -> ptr          caller-owned scratch to write into
-//!   init(ptr, len) -> 0 | -1   parse /search.bin (postcard) into state
-//!   search(ptr, len) -> u64    query in, (ptr << 32 | len) out, pointing at
-//!                              a JSON array of [url, title, date] read from
-//!                              the store map
-//!
-//! Each search result buffer is leaked, then reclaimed on the next call.
-//! One query is in flight at a time on a single thread, so the previous
-//! buffer is dead once a new query arrives.
-
 use grackle_search_core::Index;
 use std::sync::Mutex;
 
@@ -29,7 +13,7 @@ pub extern "C" fn alloc(len: usize) -> *mut u8 {
 }
 
 /// # Safety
-/// `ptr..ptr+len` must be a live allocation from `alloc` holding the index.
+/// `ptr..ptr+len` must be from `alloc` and hold the index.
 #[no_mangle]
 pub unsafe extern "C" fn init(ptr: *const u8, len: usize) -> i32 {
     let bytes = std::slice::from_raw_parts(ptr, len);
@@ -43,10 +27,9 @@ pub unsafe extern "C" fn init(ptr: *const u8, len: usize) -> i32 {
 }
 
 /// # Safety
-/// `ptr..ptr+len` must be a live allocation from `alloc` holding UTF-8.
+/// `ptr..ptr+len` must be from `alloc` and hold UTF-8.
 #[no_mangle]
 pub unsafe extern "C" fn search(ptr: *const u8, len: usize) -> u64 {
-    // Reclaim the previous result buffer (dead once a new query arrives).
     if let Some((p, l)) = LAST_RESULT.lock().unwrap().take() {
         drop(Vec::from_raw_parts(p as *mut u8, l, l));
     }
@@ -85,8 +68,6 @@ pub unsafe extern "C" fn search(ptr: *const u8, len: usize) -> u64 {
     ((out_ptr as u64) << 32) | out_len as u64
 }
 
-/// Minimal JSON string escaping, enough for titles that contain quotes,
-/// backslashes or control characters.
 fn json_str(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {

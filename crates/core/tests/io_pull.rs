@@ -1,10 +1,3 @@
-//! The pull consumer: every URL a full `render_site` produces, the pull
-//! side (`pull::route`, the prepass base map, or `on_demand`) reproduces
-//! byte for byte, a body-only edit invalidates the changed input's fanout
-//! and nothing else, a planning-visible change invalidates everything, and
-//! a recorded citation invalidates its citer, which the planning graph
-//! alone would miss.
-
 use grackle_core::build::{self, pull};
 use grackle_core::config::Config;
 use grackle_core::model::{Key, SiteDb};
@@ -14,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 mod support;
 
-/// A 2x3 PNG, so an image row carries real image bytes.
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x08, 0x02, 0x00, 0x00, 0x00, 0x36, 0x88, 0x49,
@@ -23,8 +15,6 @@ const PNG: &[u8] = &[
     0x8b, 0x8f, 0x82, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-/// `io_graph.rs`'s site with dates added, so the feed's `<updated>` is a pure
-/// function of the rows and two renders agree byte for byte.
 const SITE: &str = r#"
 extends = "none"
 [site]
@@ -92,8 +82,6 @@ fn site(who: &str) -> PathBuf {
         ("grackle.toml", SITE.as_bytes()),
         ("a.md", A_MD),
         ("b.md", B_MD),
-        // The landing body: `/list/` renders through the landing arm and its
-        // spliced arrangement leaves view markers for the strip to remove.
         (
             "index.md",
             b"---\ntitle: Home\n---\nAll entries:\n\n{% view list %}\n",
@@ -105,7 +93,6 @@ fn site(who: &str) -> PathBuf {
     support::site("io-pull", who, files)
 }
 
-/// Load and run the prepasses without emitting any route.
 fn prepped(dir: &Path) -> (Config, SiteDb, build::Prep) {
     let cfg = Config::load(&dir.join("grackle.toml")).expect("the config loads");
     let mut db = grackle_source::load(&cfg).expect("the site loads");
@@ -125,11 +112,6 @@ fn urls_of(inv: pull::Invalidate) -> std::collections::BTreeSet<String> {
     }
 }
 
-/// Every URL the build produces, the pull reproduces byte for byte. The full
-/// map is the oracle: a route materialized alone must not see different
-/// prepass state than one materialized in company. Mutation, red and
-/// restored: empty `pull`'s `stripped` and `/list/` ships its view markers,
-/// which the build's `strip_view_markers` removes.
 #[test]
 fn a_pulled_route_matches_the_full_build() {
     let dir = site("parity");
@@ -166,12 +148,6 @@ fn a_pulled_route_matches_the_full_build() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A body-only edit keeps every planning fact, so the fanout is the whole
-/// invalidation: the post, the listing that arranges it, and the folds whose
-/// content edges reach it. `/a/` stays cached. Mutations, each red and each
-/// restored: stop masking `version` in `row_print` and the edit reads as a
-/// planning change (everything invalidates). Drop `invalidation`'s fanout
-/// loop and the edit ships a stale `/b/`.
 #[test]
 fn a_body_edit_invalidates_the_fanout_and_nothing_else() {
     let dir = site("body-edit");
@@ -192,10 +168,6 @@ fn a_body_edit_invalidates_the_fanout_and_nothing_else() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A title is a planning fact: a listing card, a feed entry, or a trail can
-/// carry it, so the edit invalidates everything. Mutation, red and restored:
-/// drop the `old.prints != new.prints` term and the rename is treated as a
-/// body edit.
 #[test]
 fn a_title_edit_invalidates_everything() {
     let dir = site("title-edit");
@@ -213,9 +185,6 @@ fn a_title_edit_invalidates_everything() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A changed file that is not a row (config, a theme, a slot fill) has no
-/// input node to fan out from, so everything goes. An empty change set (the
-/// re-embed poke) does the same.
 #[test]
 fn a_change_outside_the_rows_invalidates_everything() {
     let dir = site("typed-keys");
@@ -234,11 +203,6 @@ fn a_change_outside_the_rows_invalidates_everything() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A citation is an edge planning never sees: `/a/` embeds the kite and the
-/// planning graph gives `/a/` no input edge to it. The record `serve` keeps
-/// per materialized URL supplies the edge, so the image edit still
-/// invalidates its citer. Mutation, red and restored: drop `invalidation`'s
-/// cited loop and `/a/` stays cached with the old image.
 #[test]
 fn a_recorded_citation_invalidates_its_citer() {
     let dir = site("cited");
@@ -246,7 +210,6 @@ fn a_recorded_citation_invalidates_its_citer() {
     let new = planned(&dir);
     let kite = Key::new("pics/kite.png");
 
-    // The control: without the record, the planning fanout misses `/a/`.
     let bare = urls_of(pull::invalidation(
         &old,
         &new,
@@ -268,9 +231,6 @@ fn a_recorded_citation_invalidates_its_citer() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `cited_keys` resolves what a materialized page cites, so the record above
-/// is derivable from bytes alone: the kite resolves, the external link and
-/// the unpublished twin do not appear.
 #[test]
 fn cited_keys_resolve_from_finished_bytes() {
     let dir = site("cited-keys");
@@ -289,8 +249,6 @@ fn cited_keys_resolve_from_finished_bytes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A watched path outside the root has no row key, and `serve` reads `None`
-/// as "invalidate everything".
 #[test]
 fn a_path_outside_the_root_has_no_key() {
     assert_eq!(

@@ -1,16 +1,7 @@
-// Chrome primitives: structural tier, always on.
-
-// The cluster is a grouping for the PART layer, not for layout: its
-// children join the header's flow as if the wrapper were not there, so a
-// theme's header rules see the same flex/grid items whether its root
-// places the cluster or the slots individually.
 [data-slot="chrome"] {
 	display: contents;
 }
 
-// The skip link: first focusable thing on the page, invisible until a
-// keyboard reaches it, then a small floating chip. Off-screen rather than
-// display:none so it stays in the tab order.
 [data-chrome~="skip"] {
 	position: absolute;
 	inset-inline-start: -100vw;
@@ -25,9 +16,6 @@
 	}
 }
 
-// A widget button: icon or short label, inline with its neighbours. The
-// reset only — a theme's own button rules outrank this by layer, and the
-// skin adds the decoration where nobody else will.
 [data-chrome~="button"] {
 	display: inline-flex;
 	align-items: center;
@@ -41,10 +29,6 @@
 	text-decoration: none;
 }
 
-// A dropdown floats its panel instead of reflowing the page. The panel is
-// whatever sits beside the summary; background and a hairline are
-// structure here, because a floating panel without them is unreadable over
-// whatever it happens to open across.
 [data-chrome~="dropdown"] {
 	position: relative;
 

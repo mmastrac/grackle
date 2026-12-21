@@ -1,6 +1,3 @@
-//! Compiles each collection's `[collections.relations.*]` into `db.relations`
-//! at load. Core evaluates them per row at build.
-
 use anyhow::{bail, Context, Result};
 use std::collections::{BTreeMap, HashMap};
 
@@ -12,9 +9,6 @@ use grackle_model::{
 use crate::config::{Config, LocalizedStr, RelationCfg};
 use crate::schema::Schemas;
 
-/// The caller must run `build_views` first, since a `from` may name a view.
-/// Each vector is in dependency order, so a `where` that names a sibling
-/// relation reads a finished list.
 pub(crate) fn build_relations(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Result<()> {
     let mut out: BTreeMap<String, Vec<Relation>> = BTreeMap::new();
     for (cname, c) in &cfg.collections {
@@ -30,8 +24,6 @@ pub(crate) fn build_relations(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) 
         let mut compiled: HashMap<String, Relation> = HashMap::new();
         for (name, rc) in specs {
             let who = format!("collection {cname}: relation {name}");
-            // A `where` resolves a walk name before a relation name, so a
-            // relation named `next` could never be read.
             if WALK_RELATIONS.contains(&name.as_str()) {
                 bail!(
                     "{who}: {name} is a derived walk name (next/prev/…, computed \
@@ -90,8 +82,6 @@ fn compile_one(
              (rank(...)) — drop min_rank, or rank by a score"
         );
     }
-    // Core matches the glob against the row's source path relative to the
-    // content root.
     let scope = match rc.scope.as_deref() {
         Some(g) => Some(
             globset::Glob::new(g)
@@ -112,7 +102,6 @@ fn compile_one(
     })
 }
 
-// A view and a collection sharing a name resolve to the view.
 fn resolve_pool(cfg: &Config, db: &SiteDb, cname: &str, from: Option<&str>) -> Result<Pool> {
     let Some(name) = from else {
         return Ok(Pool::Collection(cname.to_string()));
@@ -143,7 +132,6 @@ fn resolve_label(label: Option<&LocalizedStr>, name: &str) -> RelLabel {
             Some(key) => RelLabel::Key(key.to_string()),
             None => match l {
                 LocalizedStr::One(s) => {
-                    // `@@` is the escape for a literal leading `@`.
                     RelLabel::Text(s.strip_prefix('@').unwrap_or(s).to_string())
                 }
                 LocalizedStr::PerMember(m) => RelLabel::PerMember(m.clone()),
@@ -172,8 +160,6 @@ fn order_by_dependency(
             .collect()
     };
 
-    // The seed only breaks ties between relations that do not depend on
-    // each other. Core sorts groups again for display.
     let mut initial: Vec<String> = Vec::new();
     for d in ["earlier", "later", "related", "linked_from"] {
         if compiled.contains_key(d) {
@@ -271,8 +257,6 @@ order_by = "-date"
         rels.iter().map(|r| r.name.as_str()).collect()
     }
 
-    /// `{:#}` prints the whole anyhow chain, so a root cause under the
-    /// `collection ... relation ...` context still matches.
     fn err(extra: &str) -> String {
         format!("{:#}", compile(extra).unwrap_err())
     }

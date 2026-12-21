@@ -1,73 +1,33 @@
-# The base config — compiled into the binary.
-#
-# Every `grackle.toml` inherits this unless it says `extends = "none"`.
-#
-# Two rules govern what may live here.
-#
-#   1. It must be what a site would otherwise have to re-derive. If a site
-#      would have to UNDO it, it belongs in the site's own file. (The base
-#      theme's re-derive/undo test, same words.)
-#   2. It may not mint a URL the author did not ask for, unless the absence of
-#      that URL would be a bug on any site. `/atom.xml` and `/sitemap.xml`
-#      qualify. Tag pages do not — plenty of sites never tag. `/search.*` does
-#      not — it is a real payload.
-
 [site]
-# Placeholders.
 url = "http://localhost:8080"
 title = "A grackle site"
 author = ""
 
-# Global schema for all rows.
 [schema]
 draft = { type = "bool" }
 hidden = { type = "bool" }
 noindex = { type = "bool" }
 toc = { type = "bool" }
 tags = { type = "list" }
-# Optional blurb for meta / previews.
 description = { type = "string" }
-# Content date (`YYYY-MM-DD`).
 date = { type = "date" }
-# Optional hero sources.
 cover = { type = "image" }
 image = { type = "image" }
-# Optional locale.
 locale = { type = "string" }
-# Walk-shape overrides, "just in case" escape hatches forcing a row's
-# place in a walked view's tree where URL nesting lies. The value is
-# another member's SOURCE PATH in the body-link reference form (never a
-# URL): resolved against this row's directory first, then the root; a
-# leading `/` forces the root form. `parent` reparents the row;
-# `prev_sibling` moves it to directly after the named row (adopting that
-# row's parent). A shape that loops is a build error.
 parent = { type = "string" }
 prev_sibling = { type = "string" }
 
-# Fields the engine still reads off a row BY NAME.
 theme = { type = "string" }
 shell = { type = "string" }
 slot = { type = "string" }
-# ★ Engine-read: routed, but in no query — no pool, fold, or backlink index.
 queryable = { type = "bool" }
 
-# Computed columns.
 [schema.fields]
 hero = 'cover ? cover : image ? image : images(content)[0]'
 outline = 'toc ? outline(content, 3) : outline(content, 0)'
-# ★ `hidden` is the authored word; `queryable` is what the engine reads.
 queryable = '!hidden'
-# What each row embeds as, for `embedding_similarity` ranking. A computed
-# field like any other; `embed()` wraps the text, and the engine's embed
-# pass owns the text -> vector cache behind it. A Null side of `+` reads
-# as empty, so an untitled or untagged row still embeds.
 embedding = 'embed("title: " + title + " tags: " + join(tags) + " body: " + plain(content))'
 
-# The search doc's shape. Streams are text expressions over the row
-# (`content` is the rendered body); a bigger boost ranks a match in that
-# stream higher. Store entries are what a hit displays; empty stores
-# nothing, so the date line guards — an unguarded concat would store the
-# bare suffix on an undated row.
 [schema.search.index]
 title = { text = 'title', boost = 5 }
 tags = { text = 'join(tags)', boost = 5 }
@@ -77,57 +37,32 @@ body = 'plain(content)'
 title = 'title ? title : url'
 date = 'date ? date + "T00:00:00+00:00" : ""'
 
-# What the engine puts in the head. Text expressions over the row/listing route.
-# Expansions use "from", one per member of the pool.
-#
-# In these tables `url` is the page's published URL, ABSOLUTE — origin and
-# baseurl already on it, because everything a head says about a URL
-# (canonical, og:url, hreflang, feed href) requires the absolute form.
-# `relative(url)` recovers the root-relative path. `site.url` is
-# origin + baseurl, so `site.url + "/"` is the site root under a prefix too.
-
-# Attributes on <html>
 [html.html.attribute]
 lang = 'locale'
 
-# Attributes on <body>
 [html.body.attribute]
-# (nothing)
 
-# <meta name="K" content="V">
 [html.head.meta]
 description = 'description'
 author = 'site.author'
 viewport = '"width=device-width, initial-scale=1"'
 robots = 'noindex ? "noindex,follow" : ""'
 
-# <meta property="K" content="V">
 [html.head.property]
 "og:title" = 'title'
 "og:description" = 'description'
 "og:url" = 'url'
-# A row with a date is an article. The fact drives the value; nothing branches.
 "og:type" = 'date ? "article" : "website"'
-# `date` is ISO-8601 already, so the Atom-shaped timestamp is a concatenation
-# rather than a function. Empty on an undated row, which emits no tag.
 "article:published_time" = 'date ? date + "T00:00:00+00:00" : ""'
 "article:author" = 'date ? site.author : ""'
 
-# <link rel="K" href="V">
 [html.head.link]
 canonical = 'url'
-# Drop a `favicon.{svg,png,ico,webp,gif}` at the site root and it gets linked.
 icon = 'site.icon'
-# Legacy rel="shortcut icon"
 "shortcut icon" = 'site.icon'
-# Locale twins as hreflang alternates (self included per spec).
-# TODO: If only one locale, don't emit this.
 alternate = { from = "axis.locale", hreflang = 'locale', href = 'url' }
-# Feed discoverability: all atom routes.
 feed = { where = "shell == 'atom'", rel = '"alternate"', type = '"application/atom+xml"', title = 'site.title', href = 'url' }
 
-# Schema.org BlogPosting for dated rows.
-# <script type="application/ld+json">
 [html.head.jsonld]
 "@context" = '"https://schema.org"'
 "@type" = 'date ? "BlogPosting" : ""'
@@ -175,16 +110,13 @@ bin = "application/octet-stream"
 mp4 = "video/mp4"
 avif = "image/avif"
 
-# Monolingual locale.
 [axes.locale]
 values = ["en"]
 field = "locale"
 
-# i18n strings follow the locale axis.
 [i18n]
 axis = "locale"
 
-# Display vocabulary.
 [i18n.strings]
 home = "Home"
 blog = "Blog"
@@ -197,25 +129,20 @@ translations = "Translations"
 page = "Page {n}"
 tagged = "Tagged “{key}”"
 
-# Search overlay.
 search = "Search"
 search_placeholder = "Search posts…"
 search_empty = "No posts match."
 
-# Chrome parts: the feed link, the scheme control, and
-# the skip link.
 feed = "Feed"
 scheme_auto = "Colors: auto"
 scheme_light = "Colors: light"
 scheme_dark = "Colors: dark"
 skip = "Skip to content"
 
-# Date display templates.
 short_date = "{day} @months_short[{month}] {year}"
 medium_date = "{day} @months[{month}] {year}"
 long_date = "@months[{month}] {day}, {year}"
 
-# Tables merge whole; an override restates all.
 [i18n.tables.months]
 1 = "January"
 2 = "February"
@@ -244,26 +171,18 @@ long_date = "@months[{month}] {day}, {year}"
 11 = "Nov"
 12 = "Dec"
 
-# Marker files: if present, set the corresponding flag.
 [markers]
 ".draft" = { draft = true }
 ".hidden" = { hidden = true }
 ".noindex" = { noindex = true }
 
 
-# Posts: dated posts, rendered in a /blog/ URL space.
 [[collections]]
 name = "posts"
 source = "_posts"
-# Default filename pattern for extraction rules.
 file = ["{date.year}-{date.month}-{date.day}-{slug}"]
-# Posts are a timeline
 order_by = "-date"
 
-  # For --profile drafts, we want to show the draft posts at /blog/drafts/{slug}/ (drafts don't
-  # always have a date to publish to)
-  # For --profile dev, we want to show the draft posts in the timeline.
-  # Otherwise, they are not published.
   [[collections.rules]]
   match = { draft = true }
   only = "drafts"
@@ -280,15 +199,6 @@ order_by = "-date"
   route = "/blog/{year}/{month:02}/{day:02}/{slug}/"
   defaults = { shell = "html" }
 
-  # Neighbour lists. `earlier`/`later` are adjacency in the collection's
-  # own order — path order, which the date-stem filename convention makes
-  # chronological, oldest first — so `prev` IS the nearest earlier post
-  # and `next` the nearest later one. The two relations differ only in
-  # the direction of the hop. Adjacency is total: same-day posts are each
-  # other's neighbours through the path order, where a strict date
-  # comparison made them neither's. Hidden rows are queryable = false and
-  # enter no pool; drafts are not published — the bare collection is
-  # already the publishable sequence.
   [collections.relations.earlier]
   where = "candidate in prev"
   limit = 1
@@ -306,18 +216,14 @@ order_by = "-date"
   from = "linked_from"
   where = "!(candidate in ancestors)"
 
-# Images
 [[collections]]
 name = "images"
 
-  # The one image the base routes
   [[collections.rules]]
   match = "favicon.{svg,png,webp,gif,ico}"
   route = "/{path}"
   defaults = { shell = "raw" }
 
-  # Images don't have a route - they'll get a content-addressed URL by default.
-  # Note that an embed-only rule is weaker than a routed rule.
   [[collections.rules]]
   match = "**/*.{png,jpg,jpeg,gif,webp,svg}"
   embed = true
@@ -331,14 +237,10 @@ exclude = [
   "@.gitignore",
 ]
 
-# Pages: generally undated posts, rendered in their tree position.
 [[collections]]
 name = "pages"
 source = "."
 
-  # For --profile drafts or --profile dev, we want to show the draft pages in-place
-  # In --profile drafts they are unqueryable and only appear at their real URLs (they do not
-  # appear in sitemap/feeds/search/etc.)
   [[collections.rules]]
   match = { draft = true }
   unless = ["dev", "drafts"]
@@ -359,7 +261,6 @@ source = "."
   route = "/{dir}/{stem}/"
   defaults = { shell = "html" }
 
-  # A document file without identity ships as bytes.
   [[collections.rules]]
   partial = true
   match = "**/*.{html,md}"
@@ -369,16 +270,11 @@ source = "."
   from = "linked_from"
   where = "!(candidate in ancestors)"
 
-# The post-list, named once: newest first (path-tiebroken), flags out.
-# `earlier`/`later` above are adjacency in this set's order; a site that
-# redefines `published` moves every consumer with it.
 [views.published]
 from = "posts"
 where = "!draft && !hidden"
 order_by = "-date"
 
-# Define a home view by default. If `index.md` or `index.html` exists, that becomes
-# the content. If not, the content is purely generated from the standard theme template.
 [views.home]
 path = "/"
 from = "posts"
@@ -387,7 +283,6 @@ layout = "card"
 default_content = "index.{md,html}"
 title = "@home"
 
-# The paginated blog index.
 [views.blog_index]
 paths = ["/blog/", "/blog/page/{n}/"]
 from = "posts"
@@ -395,9 +290,8 @@ paginate = 10
 layout = "card"
 title = "@blog"
 
-# Tag index. If no tags are present, no tag views are generated.
 [views.tag_index]
-path = "/blog/tags/{key}/" # to get untagged posts: ["/blog/untagged/", "/blog/tags/{key}/"]
+path = "/blog/tags/{key}/"
 from = "posts"
 group_by = "tags"
 layout = "card"
@@ -411,17 +305,14 @@ from = "posts"
 limit = 20
 shell = "atom"
 
-# Reads every published route.
 [views.sitemap]
 path = "/sitemap.xml"
 shell = "sitemap"
 where = 'media_type == "text/html"'
 
-# Publishes draft posts at /drafts/{slug}/, draft pages in-place.
 [profiles.drafts]
 description = "Publish draft posts and pages as unlisted URLs on a live site"
 
-# Adds noindex to all pages
 [profiles.staging]
 description = "Mark the site as staging making it unlisted from search engines"
 

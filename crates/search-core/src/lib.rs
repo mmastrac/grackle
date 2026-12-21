@@ -1,17 +1,6 @@
-//! Tokenizing, stemming, index building and ranking, compiled twice: natively
-//! for `grackle build`, and to WebAssembly (`search-wasm`) to answer queries
-//! in the browser. The code that stems a query is the code that built the
-//! index, so the two sides cannot disagree.
-
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
-/// Words dropped from the index and from queries. Alphabetical and wrapped
-/// short so a word can be found by eye. rustfmt would repack the lines to
-/// full width, hence the skip.
-///
-/// `ll`, `re`, `s`, `t` and `ve`: the tokenizer splits on a curly apostrophe
-/// (U+2019), so `we'll` written with one becomes `we` and `ll`.
 #[rustfmt::skip]
 const STOPWORDS: &[&str] = &[
     "a", "about", "after", "all", "also", "an", "and", "any", "are", "as",
@@ -27,12 +16,6 @@ const STOPWORDS: &[&str] = &[
     "your",
 ];
 
-/// Lowercases a word and strips one suffix. Returns `None` for a stopword or
-/// a word outside 2..=24 bytes.
-///
-/// Only the first suffix that leaves `min_stem` bytes is removed, so `using`
-/// stays `using`. `ies` becomes `y` so `libraries` and `library` share a
-/// term.
 pub fn stem(word: &str) -> Option<String> {
     let w = word.to_lowercase();
     if w.len() < 2 || w.len() > 24 || STOPWORDS.contains(&w.as_str()) {
@@ -65,8 +48,6 @@ pub fn stem(word: &str) -> Option<String> {
     (s.len() >= 2).then_some(s)
 }
 
-/// Splits text into stemmed terms. A straight apostrophe stays inside a
-/// token so `stem` can strip a possessive.
 pub fn tokenize(text: &str) -> Vec<String> {
     text.split(is_separator).filter_map(stem).collect()
 }
@@ -75,11 +56,6 @@ fn is_separator(c: char) -> bool {
     !c.is_alphanumeric() && c != '\''
 }
 
-/// Returns the text of an HTML fragment with each tag replaced by one space
-/// and the bodies of `<script>` and `<style>` dropped. A `<` with no later
-/// `>` drops the rest of the input.
-///
-/// Dropping only the tags would index a stylesheet's identifiers as terms.
 pub fn strip_tags(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 2);
     let mut rest = html;
@@ -87,8 +63,6 @@ pub fn strip_tags(html: &str) -> String {
         out.push_str(&rest[..i]);
         out.push(' ');
         let tail = &rest[i..];
-        // `get`, since a slice panics when `open.len()` lands inside a
-        // multi-byte char.
         let raw = ["<script", "<style"].into_iter().find(|open| {
             tail.get(..open.len())
                 .is_some_and(|h| h.eq_ignore_ascii_case(open))
@@ -112,51 +86,32 @@ pub fn strip_tags(html: &str) -> String {
     out
 }
 
-/// The index shipped to the browser. Its postcard encoding is the file
-/// served at the search route. A change to these fields changes that format
-/// and needs a bump of `SEARCH_VER` in grackle-core's search shell.
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct Index {
-    /// `(url, store)` per doc, in the order given to `build_index`.
     pub docs: Vec<(String, BTreeMap<String, String>)>,
-    /// Stem to postings, highest score first and at most `MAX_POSTINGS` long.
     pub terms: BTreeMap<String, Vec<Posting>>,
 }
 
-/// One doc under a term.
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub struct Posting {
-    /// Position in `Index::docs`.
     pub doc: u32,
     pub score: u16,
 }
 
-/// One document as the build side hands it to `build_index`.
 pub struct SearchDoc {
     pub url: String,
-    /// Fields returned with a hit. The browser reads `title` and `date`.
     pub store: BTreeMap<String, String>,
-    /// `(boost, text)`. The boost multiplies every term count from that text.
     pub streams: Vec<(u32, String)>,
 }
 
-/// Counts from `build_index`, for the build log.
 pub struct IndexStats {
     pub docs: usize,
     pub terms: usize,
-    /// Sum of posting list lengths after truncation.
     pub postings: usize,
 }
 
-/// Each term keeps its highest scoring docs only. The index ships whole to
-/// the browser, so a term in every doc would otherwise cost one posting per
-/// doc. A doc cut from a term's list counts one match fewer for a query that
-/// includes the term.
 const MAX_POSTINGS: usize = 40;
 
-/// Scores every term of every doc as `tf * idf * 100`, saturated at
-/// `u16::MAX`. `idf` is `ln(docs / docs containing the term)`, floored at
-/// 0.05 so a term in every doc still ranks by `tf`.
 pub fn build_index(docs: &[SearchDoc]) -> (Index, IndexStats) {
     let n = docs.len();
     let tfs: Vec<HashMap<String, u32>> = docs
@@ -214,28 +169,17 @@ pub fn build_index(docs: &[SearchDoc]) -> (Index, IndexStats) {
     )
 }
 
-/// One hit: `(url, store)`.
 pub type Hit = (String, BTreeMap<String, String>);
 
 impl Index {
-    /// Decodes the bytes `to_bytes` wrote.
     pub fn from_bytes(bytes: &[u8]) -> Result<Index, postcard::Error> {
         postcard::from_bytes(bytes)
     }
 
-    /// Encodes the index as postcard bytes. Panics if postcard fails to
-    /// encode.
     pub fn to_bytes(&self) -> Vec<u8> {
         postcard::to_allocvec(self).expect("index serializes")
     }
 
-    /// Ranks docs for a query. Every token but the last must match a stem
-    /// exactly. The last token is a prefix over the term list, since the user
-    /// is still typing it. Docs matching more tokens rank first, then by
-    /// summed score, then by position in `docs`.
-    ///
-    /// The last token skips `stem`'s guards, so a stopword or single letter
-    /// still matches as a prefix.
     pub fn search(&self, query: &str, limit: usize) -> Vec<Hit> {
         let raw: Vec<&str> = query
             .split(is_separator)
@@ -244,7 +188,6 @@ impl Index {
         if raw.is_empty() {
             return Vec::new();
         }
-        // (tokens matched, summed score) per doc.
         let mut matched: HashMap<u32, (u32, u32)> = HashMap::new();
         let mut hit = |doc: u32, score: u32| {
             let e = matched.entry(doc).or_default();
@@ -264,9 +207,6 @@ impl Index {
             }
         }
 
-        // Stem the prefix so "parsing" and "pars" reach the same range. A doc
-        // scores its best single expansion only. Summing would let a short
-        // prefix with many expansions outrank the exact tokens.
         let last = raw[raw.len() - 1].to_lowercase();
         let prefix = stem(&last).unwrap_or(last);
         let mut best: HashMap<u32, u32> = HashMap::new();
@@ -394,7 +334,6 @@ mod tests {
         assert!(idx.search("   ", 10).is_empty());
     }
 
-    /// CSS inside `<style>` reached the index as terms (rgba, margin).
     #[test]
     fn raw_text_elements_are_not_indexable_prose() {
         let html = "<p>real prose</p><style>.a { color: rgba(0,0,0,.5); }</style>\
@@ -406,8 +345,6 @@ mod tests {
         for prose in ["real prose", "more", "end"] {
             assert!(text.contains(prose), "{prose:?} lost from {text:?}");
         }
-        // `<` followed by a multi-byte char: the tag check must not slice
-        // mid-char.
         assert_eq!(strip_tags("a < \u{2019}b\u{2019} c").trim(), "a");
         assert!(strip_tags("<p>\u{2019}quoted\u{2019}</p>").contains('\u{2019}'));
         let t2 = strip_tags("<p>a</p><STYLE type=\"text/css\">.x{color:red}</STYLE><p>b</p>");

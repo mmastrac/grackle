@@ -1,5 +1,3 @@
-//! Site config: authored types, merge laws, load, and validation.
-
 mod effective;
 mod types;
 mod validate;
@@ -12,8 +10,6 @@ use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-// A `@name[index]` whose table or index is missing expands to "". validate
-// checks table names only.
 fn expand_table_refs(cfg: &Config, text: &str, member: &str) -> String {
     let mut out = String::with_capacity(text.len());
     scan_table_refs(text, |seg| match seg {
@@ -25,9 +21,6 @@ fn expand_table_refs(cfg: &Config, text: &str, member: &str) -> String {
     out
 }
 
-/// The declared profile names plus `dev`, sorted. `dev` needs no
-/// declaration: `serve` selects it, and `project` treats an undeclared `dev`
-/// as the empty profile.
 pub(crate) fn known_profiles(declared: Option<&toml::Table>) -> Vec<&str> {
     let mut known: Vec<&str> = declared
         .map(|t| t.keys().map(String::as_str).collect())
@@ -38,13 +31,10 @@ pub(crate) fn known_profiles(declared: Option<&toml::Table>) -> Vec<&str> {
 }
 
 impl Config {
-    /// Loads the config at `path` with no profile.
     pub fn load(path: &Path) -> Result<Self> {
         Config::load_profile(path, None)
     }
 
-    /// Loads `path`, projects it through `profile`, resolves `default_content`
-    /// against the content root, and validates. `dev` needs no declaration.
     pub fn load_profile(path: &Path, profile: Option<&str>) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading config {}", path.display()))?;
@@ -73,8 +63,6 @@ impl Config {
         }
     }
 
-    /// Returns the merged config as TOML text with a provenance comment per
-    /// key, for `--effective`.
     pub fn effective(path: &Path, profile: Option<&str>) -> Result<String> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading config {}", path.display()))?;
@@ -82,9 +70,6 @@ impl Config {
             .with_context(|| format!("reading config {}", path.display()))
     }
 
-    /// Like `effective`, over config text, with `label` in the preamble. The
-    /// table is rendered before deserialize, so a config the deserializer
-    /// rejects still prints.
     pub fn effective_toml(text: &str, label: &str, profile: Option<&str>) -> Result<String> {
         let value: toml::Value = toml::from_str(text)?;
         let mut trace = Trace::recording();
@@ -101,8 +86,6 @@ impl Config {
             );
             value
         };
-        // Serde fills these keys at deserialize. This path prints the table
-        // before that, so it fills them here.
         if let Some(t) = merged.as_table_mut() {
             for (k, v) in engine_defaults() {
                 if !t.contains_key(k) {
@@ -160,15 +143,10 @@ impl Config {
         ))
     }
 
-    /// Parses config text with no profile.
     pub fn from_toml(text: &str) -> Result<Config> {
         Config::from_toml_profile(text, None)
     }
 
-    /// Parses config text, merges the base under it per `extends`, projects it
-    /// through `profile`, and runs the structural checks. With no profile,
-    /// every declared profile is projected and validated, so a broken profile
-    /// fails a plain load. `load_profile` validates the result.
     pub fn from_toml_profile(text: &str, profile: Option<&str>) -> Result<Config> {
         let value: toml::Value = toml::from_str(text)?;
         let inherits_base = Config::extends_of(&value)?;
@@ -204,8 +182,6 @@ impl Config {
         let mut cfg: Config = match value.try_into() {
             Ok(c) => c,
             Err(e) => {
-                // A `Value::try_into` error has no span. When the source text
-                // alone fails with the same message, that error names the line.
                 return match toml::from_str::<Config>(text) {
                     Err(spanned) if spanned.message() == e.message() => {
                         Err(anyhow::Error::new(spanned))
@@ -224,8 +200,6 @@ impl Config {
                 .and_then(|k| site_rules.get(&k).copied());
             c.inherited = mine.is_none();
             let mine = mine.unwrap_or(0);
-            // The rules merge law prepends: the site's rules come first, then
-            // the base's.
             for (i, r) in c.rules.iter_mut().enumerate() {
                 r.inherited = i >= mine;
             }
@@ -316,7 +290,6 @@ impl Config {
         Ok(())
     }
 
-    /// Errors when `[i18n] axis` names a declared axis with no values.
     pub fn check_pairing_axis(&self) -> Result<()> {
         let Some(name) = self.i18n.axis.as_deref() else {
             return Ok(());
@@ -331,26 +304,21 @@ impl Config {
         Ok(())
     }
 
-    /// The axis `[i18n] axis` names, when `[axes]` declares it.
     pub fn pairing_axis(&self) -> Option<(&str, &Axis)> {
         let name = self.i18n.axis.as_deref()?;
         self.axes.get(name).map(|a| (name, a))
     }
 
-    /// The first value of the pairing axis.
     pub fn pairing_canonical(&self) -> Option<&str> {
         self.pairing_axis().and_then(|(_, a)| a.canonical())
     }
 
-    /// True when a collection's `file` pattern names `{name}` or `{axis:name}`.
     pub fn is_file_axis(&self, name: &str) -> bool {
         self.collections
             .values()
             .any(|c| c.file.iter().any(|f| crate::load::spends(f, name)))
     }
 
-    /// The row's member on `axis_name`. An empty or absent field reads as the
-    /// canonical member. None when the axis is undeclared or has no values.
     pub fn axis_on(
         &self,
         row: &(impl grackle_db::filter::Row + ?Sized),
@@ -363,8 +331,6 @@ impl Config {
         })
     }
 
-    /// True when the row is on the canonical member. An undeclared axis, or
-    /// one with no values, counts as canonical.
     pub fn on_canonical(&self, row: &impl grackle_db::filter::Row, axis_name: &str) -> bool {
         let Some(axis) = self.axes.get(axis_name) else {
             return true;
@@ -378,8 +344,6 @@ impl Config {
         }
     }
 
-    /// Writes `value` into the axis field. The canonical member is written as
-    /// an absent field, which is how `axis_on` and `on_canonical` read absence.
     pub fn stamp_axis_field(
         &self,
         fields: &mut std::collections::BTreeMap<String, grackle_db::Value>,
@@ -399,7 +363,6 @@ impl Config {
         }
     }
 
-    /// True when `a` and `b` are on the same member of `axis`.
     pub fn same_on(
         &self,
         a: &impl grackle_db::filter::Row,
@@ -409,8 +372,6 @@ impl Config {
         self.axis_on(a, axis) == self.axis_on(b, axis)
     }
 
-    /// The row's member on the pairing axis. "" when there is no pairing axis
-    /// or the axis has no values.
     pub fn pairing_member(&self, row: &(impl grackle_db::filter::Row + ?Sized)) -> String {
         match self.pairing_axis() {
             Some((n, _)) => self.axis_on(row, n).unwrap_or_default(),
@@ -418,8 +379,6 @@ impl Config {
         }
     }
 
-    /// True for a rendered row outside the tree collection. The bodies pass
-    /// keeps those bodies in memory.
     pub fn body_held(&self, p: &grackle_model::Row) -> bool {
         p.rendered
             && !self
@@ -428,44 +387,25 @@ impl Config {
                 .is_some_and(|c| c.is_tree())
     }
 
-    /// The `[i18n.strings]` value for `key` in `member`. "" when the key is
-    /// missing.
     pub fn i18n_string<'a>(&'a self, key: &str, member: &str) -> &'a str {
         let canon = self.pairing_canonical().unwrap_or(member);
         self.i18n.string(key, member, canon)
     }
 
-    /// The `[i18n.tables.<name>]` entry at `index` in `member`. "" when the
-    /// table or the index is missing.
     pub fn i18n_table<'a>(&'a self, name: &str, index: &str, member: &str) -> &'a str {
         let canon = self.pairing_canonical().unwrap_or(member);
         self.i18n.table(name, index, member, canon)
     }
 
-    /// `s` in `member`, with one level of `@key` resolved.
     pub fn i18n_text<'a>(&'a self, s: &'a LocalizedStr, member: &str) -> &'a str {
         let canon = self.pairing_canonical().unwrap_or(member);
         self.i18n.text(s, member, canon)
     }
 
-    /// `[site] title` in `member`.
     pub fn site_title<'a>(&'a self, member: &str) -> &'a str {
         self.i18n_text(&self.site.title, member)
     }
 
-    /// Renders `s` for `member`, with `get` supplying template tokens. The
-    /// forms of a bare string:
-    ///
-    /// - `@@rest`: `rest` rendered as a template, behind one literal `@`.
-    /// - `@name[index]`: `index` rendered, leading zeros dropped, then the
-    ///   table entry.
-    /// - `@key`: the `[i18n.strings]` entry is the template. A missing key
-    ///   gives "".
-    /// - anything else: rendered as a template.
-    ///
-    /// The `@key` form, the plain form and a per-member map then expand every
-    /// `@name[index]` in the result. Errors when the template names a token
-    /// `get` cannot supply.
     pub fn render_localized<F>(&self, s: &LocalizedStr, member: &str, get: &F) -> Result<String>
     where
         F: Fn(&str) -> Option<String>,
@@ -503,8 +443,6 @@ impl Config {
         }
     }
 
-    /// Renders the `[i18n.strings]` entry `style` with tokens `year`, `month`
-    /// and `day`. "" when the entry is missing.
     pub fn format_date(&self, d: chrono::NaiveDate, style: &str, member: &str) -> String {
         use chrono::Datelike;
         let get = |tok: &str| -> Option<String> {
@@ -519,7 +457,6 @@ impl Config {
         self.render_localized(&s, member, &get).unwrap_or_default()
     }
 
-    /// Axis names to their values.
     pub fn axis_values_for_file(&self) -> crate::filename::AxisValues<'_> {
         self.axes
             .iter()
@@ -533,7 +470,6 @@ impl Config {
             let Some(pat) = v.default_content.as_deref() else {
                 continue;
             };
-            // A templated path is claimed per route at load.
             if is_templated(pat) {
                 continue;
             }
@@ -550,8 +486,6 @@ impl Config {
             if accepted {
                 v.content = Some(found);
             } else {
-                // The file lacks the tag, so it keeps its URL and the view
-                // drops its routes.
                 v.route = None;
                 v.routes.clear();
             }
@@ -604,8 +538,6 @@ impl Config {
             }
         }
         for (name, mut v) in declared {
-            // Recorded before `resolve_default_content` can clear the routes.
-            // validate reads the declared state.
             v.declared_query_only = !v.is_materialized();
             if self.collections.contains_key(&name) {
                 anyhow::bail!(
@@ -618,8 +550,6 @@ impl Config {
         Ok(())
     }
 
-    /// Field types from `[schema]` and each collection's `schema`. Fields from
-    /// a directory's `.schema.toml` are the loader's.
     fn config_declared_schema(&self) -> grackle_db::filter::Schema {
         let mut s = grackle_db::filter::Schema::new();
         let tables =
@@ -639,8 +569,6 @@ impl Config {
         s
     }
 
-    /// Schema for computed field, search and embedding expressions: the row
-    /// columns, `content`, and the declared fields.
     pub fn field_expr_schema(&self) -> grackle_db::filter::Schema {
         let mut s = grackle_model::row_schema();
         for (k, t) in grackle_db::field_schema() {
@@ -652,8 +580,6 @@ impl Config {
         s
     }
 
-    /// Schema for widget argument expressions: the row columns and the
-    /// declared fields. `field_expr_schema` adds `content` to these.
     pub fn row_expr_schema(&self) -> grackle_db::filter::Schema {
         let mut s = grackle_model::row_schema();
         for (k, t) in self.config_declared_schema() {
@@ -677,9 +603,6 @@ impl Config {
         s
     }
 
-    /// Flattens the `from` chain of `name` into a `Query`. Errors on an
-    /// unknown view, a cycle, or composition over a route that is not grouped
-    /// and unpaginated.
     pub fn query(&self, name: &str) -> Result<Query> {
         let mut filters = Vec::new();
         let mut patched = Vec::new();
@@ -828,11 +751,6 @@ impl Config {
         note
     }
 
-    /// The view and each view it composes `from` by a single name, nearest
-    /// first. Stops at a collection, a union, an unknown name, or a cycle.
-    ///
-    /// A cycle truncates the chain rather than erroring. [`Config::query`]
-    /// reports it.
     pub fn chain<'a: 'b, 'b>(&'a self, name: &'b str) -> Vec<(&'b str, &'a View)> {
         let mut out = Vec::new();
         let mut cur = name;
@@ -849,7 +767,6 @@ impl Config {
         out
     }
 
-    /// The view a `from` cycle closes on, when `name`'s chain has one.
     pub fn from_cycle(&self, name: &str) -> Option<&str> {
         let chain = self.chain(name);
         let (_, last) = chain.last()?;
@@ -857,7 +774,6 @@ impl Config {
         chain.iter().any(|(n, _)| *n == next).then_some(next)
     }
 
-    /// The `group_by` of each view along the chain, farthest first.
     pub fn group_specs(&self, name: &str) -> Vec<String> {
         let mut v: Vec<String> = self
             .chain(name)
@@ -868,7 +784,6 @@ impl Config {
         v
     }
 
-    /// The names of the grouped views along the chain, farthest first.
     pub fn grouped_chain(&self, name: &str) -> Vec<String> {
         let mut v: Vec<String> = self
             .chain(name)
@@ -880,8 +795,6 @@ impl Config {
         v
     }
 
-    /// Computed fields visible to `view`: its own, its `from` ancestors', then
-    /// `[schema.fields]`. The nearest declaration wins.
     pub fn fields_for(&self, view: &str) -> BTreeMap<&str, &Field> {
         let mut out: BTreeMap<&str, &Field> = BTreeMap::new();
         for (_, v) in self.chain(view) {
@@ -895,23 +808,19 @@ impl Config {
         out
     }
 
-    /// The `[schema.fields]` computed fields.
     pub fn schema_fields(&self) -> &BTreeMap<String, Field> {
         &self.schema.fields
     }
 
-    /// The content root, canonical when it exists.
     pub fn root(&self) -> PathBuf {
         let joined = self.dir.join(&self.root);
         std::fs::canonicalize(&joined).unwrap_or(joined)
     }
 
-    /// The `[records.<field>.<id>]` entry.
     pub fn record(&self, field: &str, id: &str) -> Option<&RecordCfg> {
         self.records.get(field)?.get(id)
     }
 
-    /// The record's `name` in `member`, else `id`.
     pub fn record_name<'a>(&'a self, field: &str, id: &'a str, member: &str) -> &'a str {
         match self.record(field, id).and_then(|r| r.name.as_ref()) {
             Some(n) => self.i18n_text(n, member),
@@ -919,15 +828,12 @@ impl Config {
         }
     }
 
-    /// The record's `slug`, else `id`.
     pub fn record_slug<'a>(&'a self, field: &str, id: &'a str) -> &'a str {
         self.record(field, id)
             .and_then(|t| t.slug.as_deref())
             .unwrap_or(id)
     }
 
-    /// Literal `content` paths to the view claiming each. A templated path is
-    /// claimed per route at load.
     pub fn content_claims(&self) -> BTreeMap<&str, &str> {
         self.views
             .iter()
@@ -936,9 +842,6 @@ impl Config {
             .collect()
     }
 
-    /// The view that lands `field`'s archive routes: the one a collection's
-    /// `archives` names, else the only view grouped by `field`. None when
-    /// several views group by it and none is named.
     pub fn archive_view(&self, field: &str) -> Option<(&str, &View)> {
         if let Some(name) = self
             .collections
@@ -960,9 +863,6 @@ impl Config {
         found
     }
 
-    /// The URL of `id`'s archive page under `field`, for `axis_value` on the
-    /// pairing axis. None when there is no archive view or route, or a route
-    /// needs a token `archive_route_fill` cannot supply.
     pub fn archive_url(&self, field: &str, id: &str, axis_value: &str) -> Option<String> {
         let (_, v) = self.archive_view(field)?;
         let tmpls = v.route_templates();
@@ -982,8 +882,6 @@ impl Config {
         crate::load::select_path(&rendered, &coords).ok()
     }
 
-    /// The `[schema.fields]` entry whose expression returns an embedding,
-    /// compiled. `validate` allows at most one.
     pub fn embedding_field(&self) -> Option<(String, grackle_db::FieldExpr)> {
         let schema = self.field_expr_schema();
         self.schema.fields.iter().find_map(|(name, f)| {
@@ -992,15 +890,10 @@ impl Config {
         })
     }
 
-    /// The text `p` embeds as: the embedding expression evaluated over the row
-    /// with `content` bound to `body`. "" when there is no embedding field or
-    /// the expression returns no embedding.
     pub fn embedding_text(&self, p: &grackle_model::Row, body: &str) -> Result<String> {
         let Some((_, expr)) = self.embedding_field() else {
             return Ok(String::new());
         };
-        // A model row has no `content` field. The body is bound under that
-        // name here.
         struct Bind<'a> {
             row: &'a grackle_model::Row,
             content: grackle_db::Content,
@@ -1023,9 +916,6 @@ impl Config {
         }
     }
 
-    /// Compiles the `[schema.search]` expressions. Panics when one fails to
-    /// parse. `validate` parses the same expressions against
-    /// `field_expr_schema`, so a loaded config passes.
     pub fn search_exprs(&self) -> SearchExprs {
         let schema = self.field_expr_schema();
         SearchExprs {
@@ -1055,16 +945,11 @@ impl Config {
     }
 }
 
-/// Compiled `[schema.search]`. `index` holds `(boost, expression)` per
-/// stream. `store` holds `(key, expression)` per stored field.
 pub struct SearchExprs {
     pub index: Vec<(u32, grackle_db::Text)>,
     pub store: Vec<(String, grackle_db::Text)>,
 }
 
-/// Fills an archive route template: `{key}`, `{<field>}`, `{group:key}` and
-/// `{group:<field>}` become `key`. `{axis:*}` and the bare pairing axis
-/// token stay as tokens for `select_path`. Any other token is an error.
 pub(crate) fn archive_route_fill(
     tmpl: &str,
     field: &str,

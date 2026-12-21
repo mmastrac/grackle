@@ -1,7 +1,3 @@
-//! Span classes are rouge's token classes: `k` keyword, `n` name, `s`
-//! string, `c1` comment. `markdown.rs` wraps the output in rouge's
-//! `highlighter-rouge` markup. Block comments also get `c1`.
-
 use std::fmt::Write as _;
 
 struct Lang {
@@ -25,7 +21,6 @@ fn lang(name: &str) -> Option<Lang> {
         "rust" => Lang {
             line: &["//"],
             block: Some(("/*", "*/")),
-            // Only `"`: a lifetime tick (`'a`) would read as an unclosed string.
             strings: &['"'],
             keywords: &[
                 "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else",
@@ -146,7 +141,6 @@ fn lang(name: &str) -> Option<Lang> {
             line: &["#"],
             block: None,
             strings: &['"', '\''],
-            // yes, no, on and off are YAML 1.1 booleans.
             keywords: &["true", "false", "null", "yes", "no", "on", "off"],
             ignore_case: false,
         },
@@ -286,11 +280,6 @@ fn lang(name: &str) -> Option<Lang> {
     Some(l)
 }
 
-/// Returns `code` as HTML with rouge's token classes on spans.
-///
-/// If `name` is not a listed language, this returns the escaped code with no
-/// spans. Quotes stay literal. The caller must place the output as element
-/// content.
 pub fn render(name: &str, code: &str) -> String {
     let Some(l) = lang(name) else {
         return escape_plain(code);
@@ -343,9 +332,6 @@ pub fn render(name: &str, code: &str) -> String {
     out
 }
 
-// After a backslash `i` can land on a UTF-8 continuation byte. A continuation
-// byte differs from every ASCII quote, so the loop steps over it and the
-// returned index is a char boundary.
 fn string_end(b: &[u8], start: usize, q: u8) -> usize {
     let mut i = start + 1;
     while i < b.len() {
@@ -375,8 +361,6 @@ fn escape_into(out: &mut String, s: &str) {
     }
 }
 
-/// Escapes `&`, `<` and `>` for element content. comrak's escaper would also
-/// turn `"` into `&quot;`.
 pub(crate) fn escape_plain(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     escape_into(&mut o, s);

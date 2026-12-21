@@ -33,9 +33,6 @@ impl Config {
         Ok(())
     }
 
-    // A profile-written `where` runs only under that profile, and
-    // `from_toml_profile` validates every profile at every load, so this
-    // parse catches a syntax error before anyone builds with it.
     pub(crate) fn check_profile_filters(&self) -> Result<()> {
         for (vname, v) in &self.views {
             let (Some(p), Some(f)) = (v.filter_profile.as_deref(), v.filter.as_deref()) else {
@@ -44,10 +41,6 @@ impl Config {
             let schema = self.view_filter_schema(vname);
             if let Err(e) = grackle_db::filter::Filter::parse(f, &schema) {
                 let msg = format!("{e:#}");
-                // `view_filter_schema` holds typed declarations only. Computed
-                // and stamped fields are absent, so a field unknown here may
-                // exist at build. The build parses the filter again with the
-                // full schema and reports a real typo then.
                 if msg.contains("unknown field") {
                     continue;
                 }
@@ -122,10 +115,6 @@ impl Config {
                 };
                 crate::schema::typed(ty, field, val, &format!("view {vname}"))?;
             }
-            // `resolve_default_content` runs before this and clears the route of
-            // a view whose default_content file does not embed it.
-            // `declared_query_only` is the state before that, so these two
-            // checks judge what the site wrote.
             if v.declared_query_only && v.theme.is_some() {
                 anyhow::bail!(
                     "[views.{vname}] declares a theme but no `path`, so \
@@ -152,7 +141,6 @@ impl Config {
             }
             for (fname, f) in &v.fields {
                 let ty = self.check_computed_field(fname, f, &format!("view {vname}"))?;
-                // `embedding_field` reads [schema.fields] only.
                 if ty == grackle_db::Type::Embedding {
                     anyhow::bail!(
                         "view {vname}: field {fname:?} is an embedding, and an \
@@ -188,7 +176,6 @@ impl Config {
                 _ => {}
             }
         }
-        // `embedding_field` takes the first match and ignores the rest.
         if embeddings.len() > 1 {
             anyhow::bail!(
                 "[schema.fields]: {} embedding fields ({}) — a site embeds \
@@ -234,9 +221,6 @@ impl Config {
                 .filter(|(_, ty)| **ty == crate::schema::FieldType::List)
                 .map(|(n, _)| n.as_str())
                 .collect();
-            // Only a list field links its members to an archive page
-            // (`archive_url`), and `archive_view` returns None when two views
-            // group by the field with no declared owner.
             for field in &list_fields {
                 let views: Vec<&str> = cfg
                     .views
@@ -260,9 +244,6 @@ impl Config {
                 }
             }
             for (field, (name, v)) in probe {
-                // "probe" stands in for a key. `archive_route_fill` fills only
-                // key, the field name and axis tokens, so the render fails on
-                // any token `archive_url` could not fill at build time.
                 for tmpl in v.route_templates() {
                     archive_route_fill(
                         tmpl,
@@ -454,8 +435,6 @@ impl Config {
                     referenced.push(key);
                 }
             }
-            // `trails` titles a crumb with `i18n_string(<view name>)`, and an
-            // unlabelled relation heads its box with its own name.
             referenced.extend(cfg.views.keys().map(String::as_str));
             for c in cfg.collections.values() {
                 for (rname, r) in &c.relations {
@@ -464,8 +443,6 @@ impl Config {
                     }
                 }
             }
-            // The engine reads base keys by name from code ("home", "page",
-            // "search" and so on), so no config reference names them.
             let base_keys = base_i18n_string_keys();
             for key in cfg.i18n.strings.keys() {
                 if !base_keys.contains(key) && !referenced.iter().any(|r| r == key) {
@@ -560,8 +537,6 @@ fn knowns<'a>(names: impl Iterator<Item = &'a String>, empty: &str) -> String {
     }
 }
 
-// After `merge_base` the site's strings and the base's strings are one
-// table, so the merged config cannot tell a base key from a site key.
 fn base_i18n_string_keys() -> &'static std::collections::HashSet<String> {
     use std::collections::HashSet;
     use std::sync::OnceLock;

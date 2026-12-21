@@ -1,28 +1,17 @@
-//! Transform parameters for a rendition output.
-//!
-//! Address is `hash(input bytes + variant())`. Parameters live on the output,
-//! because every content edge into one rendition shares one ask.
-
 use serde::{Deserialize, Serialize};
 
-/// Fit box a citation asked a transform for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Rendition {
-    /// Max width in pixels.
     pub max_w: u32,
-    /// Max height, if constrained. `None` means width only.
     pub max_h: Option<u32>,
 }
 
 impl Rendition {
-    /// Default thumbnail box. Spelling of [`variant`](Self::variant) is frozen
-    /// (live published addresses).
     pub const THUMB: Rendition = Rendition {
         max_w: 640,
         max_h: Some(600),
     };
 
-    /// Width-only fit.
     pub fn width(w: u32) -> Rendition {
         Rendition {
             max_w: w,
@@ -30,7 +19,6 @@ impl Rendition {
         }
     }
 
-    /// Parameter string hashed with input bytes (and used as a cache key).
     pub fn variant(&self) -> String {
         match self.max_h {
             Some(h) => format!("fit{}x{h}-jpg85-pngbest-v1", self.max_w),

@@ -10,7 +10,6 @@ default-members = [
     "crates/search-core",
 ]
 
-# Versions live here so five manifests cannot drift apart on one dependency.
 [workspace.dependencies]
 grackle-core = { path = "crates/core" }
 grackle-db = { path = "crates/db" }
@@ -32,7 +31,6 @@ walkdir = "2"
 [profile.release]
 opt-level = 3
 
-# Small wasm: the search blob ships to browsers, so it optimizes for size.
 [profile.release.package.grackle-search-wasm]
 opt-level = "z"
 

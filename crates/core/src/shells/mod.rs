@@ -1,9 +1,3 @@
-//! Built-in fold shells and related site artifacts.
-//!
-//! Map/fold vocabulary and the `renders` rule live in `grackle_source::shell`.
-//! This module holds the serializations those names select: atom, sitemap,
-//! search, CSS, and registered script shells.
-
 pub mod atom;
 pub mod css;
 pub mod modified;
@@ -15,9 +9,6 @@ use crate::model::Route;
 use crate::passes::Ctx;
 use anyhow::Result;
 
-/// One fold shell's bytes for a route. Returns `None` for routes that are
-/// not folds this module serializes. Search stays out: it is a multi-output
-/// pass (`search_pass`) whose extra artifacts share one index build.
 pub(crate) fn fold(ctx: &Ctx, r: &Route) -> Result<Option<Vec<u8>>> {
     let Some(view) = &r.view else { return Ok(None) };
     let Some(v) = ctx.cfg.views.get(view) else {

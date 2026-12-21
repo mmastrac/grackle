@@ -1,13 +1,3 @@
-//! Objects collections. A collection with no `source` contributes its rule
-//! globs to the loader's image test: a file one of them matches gets a header
-//! read into `width` and `height` and an entry in `db.by_name`. Sourceless
-//! scopes are offered a file before the `source = "."` tree scope, whatever
-//! order the config declares them in, so an objects rule beats a `**/*`
-//! catch-all on every file it matches.
-//!
-//! Each test also reads the published URL set, since an engine could call a
-//! row an image at load and still route it as a tree row.
-
 use std::path::{Path, PathBuf};
 
 mod support;
@@ -33,11 +23,6 @@ fn members(dir: &Path, route: &str) -> Vec<String> {
         .collect()
 }
 
-/// Under `on_demand`, an image the objects rule claims is published only
-/// when another output references it. Nothing here references one, so the
-/// tree catch-all claimed any image in `published`. `db.by_name` and
-/// `width`/`height` are set only for rows an objects glob matched, so they
-/// prove the same ownership from the load side.
 fn config(glob: &str, on_demand: bool, views: &str) -> String {
     let on_demand = if on_demand { "on_demand = true\n" } else { "" };
     format!(
@@ -50,9 +35,6 @@ fn config(glob: &str, on_demand: bool, views: &str) -> String {
     )
 }
 
-/// Guards the globset default. Rule globs compile with
-/// `case_insensitive(true)`. Without it the tree catch-all claimed
-/// `UPPER.PNG` and published it at its path with no header read.
 #[test]
 fn an_upper_cased_extension_is_claimed_by_the_same_glob() {
     let dir = site(
@@ -111,8 +93,6 @@ fn case_insensitivity_widens_nothing_but_the_case() {
     assert!(published(&dir).contains(&"/notes.TXT".to_string()));
 }
 
-/// The jpgs still publish at the same URLs from the tree catch-all, so only
-/// the listing shows the loss.
 #[test]
 fn one_extension_leaving_the_glob_empties_the_gallery() {
     let cfg = |exts: &str| {

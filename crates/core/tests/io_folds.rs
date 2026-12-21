@@ -1,18 +1,8 @@
-//! Views whose `shell` is a fold, and the rule that a fold with no `from`
-//! reads every output.
-//!
-//! These build a whole site because the pieces sit in different functions:
-//! `Config::validate` admits the missing `from`, `build_views` skips the view,
-//! `build_pool_folds` adds its route, and `resolve_pool_folds` fills its
-//! members from the final route list.
-
 use std::path::{Path, PathBuf};
 
 mod support;
 use support::{render, text};
 
-/// The `notes.txt` rule gives the site an output with shell `raw`. The base
-/// config routes only `.html` and `.md` files.
 fn site(who: &str) -> PathBuf {
     let files = [
         (
@@ -45,8 +35,6 @@ fn locs(out: &grackle_core::build::SiteOutput, route: &str) -> Vec<String> {
     support::sitemap_locs(&text(out, route))
 }
 
-/// `/blog/` matches `shell == "html"` because a view route that declares no
-/// shell takes the view default, `html`.
 #[test]
 fn a_fold_with_no_from_reads_every_output() {
     let out = render(&site("all"));
@@ -74,9 +62,6 @@ fn a_fold_with_no_from_reads_every_output() {
     }
 }
 
-/// `/atom.xml` is the base config's `[views.feed]`, which declares
-/// `from = "posts"`. A `from` selects rows. The sitemaps and the feed itself
-/// are view routes with no row behind them, so they stay out of the feed.
 #[test]
 fn a_fold_over_a_set_still_reads_that_set() {
     let out = render(&site("feed"));
@@ -88,9 +73,6 @@ fn a_fold_over_a_set_still_reads_that_set() {
     }
 }
 
-/// A script shell with no `from` once loaded and published `"rows":[]`. The
-/// script pass reads `Route::members`, and a fold with no `from` fills
-/// `route_members` instead.
 #[test]
 fn a_script_shell_with_no_from_is_a_load_error() {
     let cfg = with_config(&site("script-orphan"), |base| {
@@ -110,8 +92,6 @@ fn a_script_shell_with_no_from_is_a_load_error() {
     assert!(e.contains("atom, sitemap, search"), "{e}");
 }
 
-/// `command = "cat"` publishes the JSON payload the engine piped to the
-/// script, so the assertions read that payload.
 #[test]
 fn a_script_shell_with_a_from_still_eats_its_rows() {
     let dir = site("script-fed");
@@ -130,8 +110,6 @@ fn a_script_shell_with_a_from_still_eats_its_rows() {
     assert!(locs(&out, "/all.xml").contains(&"/probe.json".to_string()));
 }
 
-/// Without the check, `reads_all_outputs` is true for `orphan` and the site
-/// publishes `/orphan/` as an empty listing.
 #[test]
 fn absent_from_without_a_fold_is_a_load_error() {
     let cfg = with_config(&site("orphan"), |base| {
@@ -147,8 +125,6 @@ fn absent_from_without_a_fold_is_a_load_error() {
     assert!(e.contains("atom, sitemap, search"), "{e}");
 }
 
-/// `Config::load` accepts the line. The check is `Config::check_base`, which
-/// runs from `Config::query` during site load.
 #[test]
 fn the_star_spelling_is_gone() {
     let cfg = with_config(&site("star"), |base| {

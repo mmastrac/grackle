@@ -1,9 +1,3 @@
-//! `row_facts` and `row_fields`, the two blocks `grackle explain` prints for
-//! one row. `grackle_source::load` stamps every value in them (`collection`,
-//! `rule`, `shell`, `rendered`, `front_mattered`, the address slots, the
-//! field columns), so each test loads a site and looks the row up by URL. A
-//! hand-built `Row` would check only the format string.
-
 use grackle_core::model::{Row, SiteDb};
 use std::path::PathBuf;
 
@@ -14,13 +8,6 @@ fn row_at<'a>(db: &'a SiteDb, url: &str) -> &'a Row {
         .unwrap_or_else(|| panic!("no row at {url}"))
 }
 
-/// The site's `pages` entry pairs with the base `pages` collection by name,
-/// and its `notes.txt` rule goes in front of the base rules. So `notes.txt`
-/// takes the raw shell with no block, and `demos/pane.html` still routes by
-/// the base rule `**/*.{html,md}`.
-///
-/// `minutes` is declared here because `row_fields` needs a site field that is
-/// neither a cascade key nor one `base.toml` already declares.
 fn site(whose: &str) -> PathBuf {
     let files = [
         (
@@ -36,8 +23,6 @@ fn site(whose: &str) -> PathBuf {
             "---\ntitle: Hello\ntheme: ledger\ntoc: true\nminutes: 4\n---\n\nProse.\n",
         ),
         ("notes.txt", "Bytes, verbatim.\n"),
-        // No block, and the base posts rule defaults `shell = "html"`, so this
-        // row loads as `front_mattered false` and `rendered true`.
         (
             "_posts/2020-02-02-why-is-a-cursor-called-a-caret.md",
             "No block at all — this file is all body.\n",
@@ -46,14 +31,11 @@ fn site(whose: &str) -> PathBuf {
             "demos/pane.html",
             "---\ntitle: Glass pane\nshell: raw\n---\n<div class=\"pane\"></div>\n",
         ),
-        // The base images rule for `.png` has `embed = true` and no route, so
-        // this row loads with a `strong_url` under `/static/` and no `output`.
         ("assets/kite.png", "not a real png, and nothing reads it\n"),
     ];
     support::site("io-explain", whose, &files)
 }
 
-/// Every row printed `kind post`, so a byte-copied `.txt` reported itself a post.
 #[test]
 fn explain_reads_the_row_rather_than_a_literal() {
     let dir = site("facts");
@@ -102,10 +84,6 @@ fn explain_prints_the_second_address_slot_and_the_reason_for_the_dash() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `rendered` is `front_mattered || shell in {html, light_html}`
-/// (`shell::renders`). The blockless post is true by the shell clause and the
-/// raw pane by the block clause, so printing either input alone under the
-/// `rendered` label fails one of them.
 #[test]
 fn explain_prints_the_rendering_law_beside_the_facts_it_reads() {
     let dir = site("rendered");
@@ -133,11 +111,6 @@ fn explain_prints_the_rendering_law_beside_the_facts_it_reads() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `theme` and `slot` print on named lines and also sit in `Row.fields`
-/// (front matter lands there through `cascade_front`), so without the
-/// `CASCADE` skip the dump prints each a second time. `shell` prints in
-/// `row_facts`. The rest print in `BTreeMap` order. `locale` is on every row
-/// because the base pairing axis stamps it.
 #[test]
 fn explain_prints_each_cascade_key_exactly_once() {
     let dir = site("cascade");

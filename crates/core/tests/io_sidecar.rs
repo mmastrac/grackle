@@ -4,10 +4,6 @@ use std::path::PathBuf;
 mod support;
 use support::{load, load_err, render, row, PNG};
 
-// Inherits the base. The base's objects rule is embed-only, and a row it
-// claims has no URL of its own, so this one routes pictures at `/{path}`.
-// The `pages` rule makes `netlify.toml` and `unnamed.html` raw rows for the
-// lone-toml and degeneracy controls.
 const CONFIG: &str = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\
                       \n[schema]\nalt = { type = \"string\" }\ncover = { type = \"image\" }\n\
                       \n[[collections]]\nname = \"objects\"\n\
@@ -169,9 +165,6 @@ fn a_sidecar_is_not_a_row_and_a_lone_toml_still_is() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `renders` reads the block alone and `degenerate` reads identity, which a
-/// sidecar also grants. So a sidecar'd `.html` under the `html` shell renders
-/// with no warning.
 #[test]
 fn a_sidecard_row_earns_no_degeneracy_warning() {
     let dir = site(
@@ -206,8 +199,6 @@ fn a_sidecard_row_earns_no_degeneracy_warning() {
         db.warnings
     );
 
-    // A second `[[collections]]` with the same name prepends its rules to the
-    // first's, so this `html` rule beats CONFIG's raw rule for `unnamed.html`.
     let dir2 = site(
         "degenerate-control",
         &[
@@ -318,8 +309,6 @@ fn editing_a_sidecar_moves_the_rows_version() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The refusal stands in for a description page, an output the engine does
-/// not build. The message names `raw` as the fix.
 #[test]
 fn a_picture_may_not_wear_a_document_shell() {
     let config = format!(
@@ -354,8 +343,6 @@ fn a_picture_may_not_wear_a_document_shell() {
     let _ = std::fs::remove_dir_all(&bare);
 }
 
-/// Sidecars are collected on the declaration walk, which applies `[files]`
-/// `exclude` to directories only. grack.com excludes `*.toml`.
 #[test]
 fn a_content_exclude_does_not_unspeak_a_sidecar() {
     let dir = site(
