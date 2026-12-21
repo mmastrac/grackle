@@ -1,5 +1,5 @@
-use grackle_core::filter::{Filter, Row as _, Value};
-use grackle_core::model::SiteDb;
+use grackle_db::filter::{Filter, Row as _, Value};
+use grackle_model::SiteDb;
 use std::path::PathBuf;
 
 mod support;
@@ -9,7 +9,7 @@ fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-join", who, files)
 }
 
-fn output_url(r: &grackle_core::model::Row) -> Option<String> {
+fn output_url(r: &grackle_model::Row) -> Option<String> {
     match r.field("output.url") {
         Value::Str(s) => Some(s),
         Value::Null => None,
@@ -17,17 +17,17 @@ fn output_url(r: &grackle_core::model::Row) -> Option<String> {
     }
 }
 
-fn lands(r: &grackle_core::model::Row) -> bool {
+fn lands(r: &grackle_model::Row) -> bool {
     r.field("output") == Value::Bool(true)
 }
 
-fn keys(ks: &[grackle_core::model::Key]) -> Vec<String> {
+fn keys(ks: &[grackle_model::Key]) -> Vec<String> {
     ks.iter().map(|k| k.to_string()).collect()
 }
 
-fn route<'a>(db: &'a SiteDb, url: &str) -> &'a grackle_core::model::Route {
+fn route<'a>(db: &'a SiteDb, url: &str) -> &'a grackle_model::Route {
     db.routes
-        .get(&grackle_core::model::Key::new(url))
+        .get(&grackle_model::Key::new(url))
         .unwrap_or_else(|| panic!("no route at {url}"))
 }
 
@@ -152,12 +152,12 @@ fn every_row_shape_answers_output() {
     );
 
     assert!(
-        grackle_core::debug::row_facts(row(&db, "landing.md"))
+        grackle_inspect::debug::row_facts(row(&db, "landing.md"))
             .contains("output      - (claimed — the landing at that URL owns it)"),
         "the claimed row says why it has none"
     );
     assert!(
-        grackle_core::debug::row_facts(row(&db, "pics/unseen.png"))
+        grackle_inspect::debug::row_facts(row(&db, "pics/unseen.png"))
             .contains("output      - (on demand — nothing has referenced it)"),
         "and so does the one nothing has asked for"
     );
@@ -260,7 +260,7 @@ title = "Landed"
     let db = load(&dir);
 
     let landless =
-        Filter::parse("!output", &grackle_core::model::row_schema()).expect("`!output` parses");
+        Filter::parse("!output", &grackle_model::row_schema()).expect("`!output` parses");
     let mut selected: Vec<String> = db
         .rows
         .matching(&landless)
@@ -287,7 +287,7 @@ title = "Landed"
         "and not the claimed ones"
     );
 
-    let output = Filter::parse("output", &grackle_core::model::row_schema()).unwrap();
+    let output = Filter::parse("output", &grackle_model::row_schema()).unwrap();
     let landing_rows: Vec<String> = db
         .rows
         .matching(&output)
@@ -497,7 +497,7 @@ field = "shell"
     assert_eq!(output_url(plain).as_deref(), Some("/plain/"));
     assert!(plain.alternates.is_empty());
 
-    let multi = Filter::parse("alternates", &grackle_core::model::row_schema()).expect("parses");
+    let multi = Filter::parse("alternates", &grackle_model::row_schema()).expect("parses");
     let mut with_forms: Vec<String> = db
         .rows
         .matching(&multi)

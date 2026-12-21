@@ -1,5 +1,5 @@
-use grackle_core::model::graph::{Demand, Graph, Node};
-use grackle_core::model::{Key, Rendition, SiteDb};
+use grackle_model::graph::{Demand, Graph, Node};
+use grackle_model::{Key, Rendition, SiteDb};
 use std::path::PathBuf;
 
 mod support;
@@ -136,7 +136,7 @@ fn a_rendition_is_an_output_of_its_input_with_the_parameters_it_was_made_with() 
         assert_eq!(inputs.len(), 1, "{url}: {inputs:?}");
         let source = dir.join(&inputs[0]);
         let bytes = std::fs::read(&source).expect("the input is a file");
-        let (rebuilt, ext) = grackle_core::thumbs::render(&bytes, "png", *params)
+        let (rebuilt, ext) = grackle_media::thumbs::render(&bytes, "png", *params)
             .expect("the transform runs from the graph alone");
         assert_eq!(&rebuilt, published, "{url} is reproducible from its edges");
 
@@ -285,7 +285,7 @@ fn a_rendition_minted_at_build_sees_rung_zero() {
             .expect("the route")
             .fields
             .get("draft"),
-        Some(&grackle_core::filter::Value::Bool(true)),
+        Some(&grackle_db::filter::Value::Bool(true)),
         "the profile forces `draft` on every route, renditions included"
     );
 

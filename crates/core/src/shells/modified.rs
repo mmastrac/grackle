@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use grackle_db::filter::{Row as _, Value};
 
-use crate::model::{parse_date_str, Row};
+use grackle_model::{parse_date_str, Row};
 
 pub(crate) fn of(p: &Row) -> Option<NaiveDate> {
     if let Value::Str(s) = p.field("git.lastmod") {

@@ -1,0 +1,17 @@
+[package]
+name = "grackle-markup"
+version = "0.1.0"
+edition = "2021"
+description = "Markdown, highlighting and URL text"
+
+[dependencies]
+grackle-db = { workspace = true }
+grackle-model = { workspace = true }
+grackle-source = { workspace = true }
+anyhow = { workspace = true }
+comrak = "0.54"
+lol_html = "3.0.0"
+percent-encoding = "2"
+
+[dev-dependencies]
+walkdir = { workspace = true }

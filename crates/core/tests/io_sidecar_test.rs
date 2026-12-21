@@ -81,13 +81,13 @@ fn a_sidecar_gives_an_image_identity_without_parsing_it() {
     assert_eq!(out.get("/assets/plain.png").map(Vec::as_slice), Some(PNG));
 
     assert_eq!(
-        grackle_core::debug::row_facts(kite),
+        grackle_inspect::debug::row_facts(kite),
         "collection  objects\nrule        **/*.{png,jpg,jpeg,gif,webp,svg}\n\
          shell       raw\nfront_mattered true (sidecar)\nrendered    false\n\
          output      /assets/kite.png\n",
     );
     assert_eq!(
-        grackle_core::debug::row_facts(about),
+        grackle_inspect::debug::row_facts(about),
         "collection  pages\nrule        **/*.{html,md}\nshell       html\n\
          front_mattered true (block)\nrendered    true\noutput      /about/\n",
     );

@@ -1,11 +1,11 @@
 use anyhow::Result;
 use std::path::Path;
 
-use crate::config::{Collection, Config, View};
-use crate::model::{Route, SiteDb};
-use crate::parts;
 use crate::pipeline::types::PageBody;
-use crate::theme;
+use grackle_assemble::parts;
+use grackle_assemble::theme;
+use grackle_model::{Route, SiteDb};
+use grackle_source::config::{Collection, Config, View};
 
 pub struct ChromeFacts {
     search: bool,
@@ -60,7 +60,7 @@ pub(crate) fn chrome_input(cfg: &Config, facts: &ChromeFacts, lang: &str) -> the
 }
 
 pub(crate) struct AxisPoolMember<'a> {
-    pub row: &'a dyn crate::filter::Row,
+    pub row: &'a dyn grackle_db::filter::Row,
     pub url: &'a str,
     pub member: String,
     pub current: bool,
@@ -76,9 +76,9 @@ pub(crate) fn axis_pool<'a>(
         return Vec::new();
     };
     let field = axis.field.as_str();
-    let member_of = |row: &dyn crate::filter::Row| -> String {
+    let member_of = |row: &dyn grackle_db::filter::Row| -> String {
         match row.field(field) {
-            crate::filter::Value::Str(s) if !s.is_empty() => s,
+            grackle_db::filter::Value::Str(s) if !s.is_empty() => s,
             _ => axis.canonical().unwrap_or("").to_owned(),
         }
     };
@@ -202,11 +202,11 @@ pub(crate) fn view_base_collection<'a>(cfg: &'a Config, view: &str) -> Option<&'
 
 pub(crate) fn fill_link_resolver<'a>(
     cfg: &'a Config,
-    space: &'a crate::links::LinkSpace,
+    space: &'a grackle_graph::links::LinkSpace,
     locale: &'a str,
-) -> impl Fn(crate::links::Cite, &Path, &str) -> Result<Option<String>> + 'a {
-    move |form: crate::links::Cite, owner: &Path, href: &str| {
-        crate::links::resolve(
+) -> impl Fn(grackle_model::Cite, &Path, &str) -> Result<Option<String>> + 'a {
+    move |form: grackle_model::Cite, owner: &Path, href: &str| {
+        grackle_graph::links::resolve(
             cfg,
             space,
             owner,
@@ -275,13 +275,13 @@ pub(crate) fn pagination_parts(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn member_rows(
     cfg: &Config,
-    schemas: &crate::parts::Schemas,
+    schemas: &grackle_assemble::parts::Schemas,
     resolve_asset: &dyn Fn(&str) -> String,
-    db: &crate::model::SiteDb,
+    db: &grackle_model::SiteDb,
     view: &str,
     members: &[grackle_model::Key],
-    thumbs: &crate::thumbs::Renditions,
-    bodies: &std::collections::HashMap<grackle_model::Key, crate::markdown::Doc>,
+    thumbs: &grackle_media::thumbs::Renditions,
+    bodies: &std::collections::HashMap<grackle_model::Key, grackle_markup::markdown::Doc>,
     page_bodies: &std::collections::HashMap<String, PageBody>,
     is_object: impl Fn(&grackle_model::Key) -> bool,
 ) -> anyhow::Result<Vec<parts::PartMap>> {
@@ -304,7 +304,7 @@ pub(crate) fn member_rows(
             let (html, truncated) = match bodies.get(&p.key) {
                 Some(d) => match &summary {
                     Some(expr) => {
-                        let c = match expr.eval(&FieldBind {
+                        let c = match expr.eval(&grackle_assemble::parts::FieldBind {
                             row: p,
                             content: grackle_db::Content::new(d.blocks.clone()),
                         }) {
@@ -340,28 +340,14 @@ pub(crate) fn member_rows(
     Ok(out)
 }
 
-pub(crate) struct FieldBind<'a> {
-    pub row: &'a crate::model::Row,
-    pub content: grackle_db::Content,
-}
-
-impl grackle_db::Row for FieldBind<'_> {
-    fn field(&self, name: &str) -> grackle_db::Value {
-        match name {
-            "content" => grackle_db::Value::Content(self.content.clone()),
-            other => grackle_db::Row::field(self.row, other),
-        }
-    }
-}
-
 fn object_row(
     cfg: &Config,
-    schemas: &crate::parts::Schemas,
+    schemas: &grackle_assemble::parts::Schemas,
     resolve_asset: &dyn Fn(&str) -> String,
-    o: &crate::model::Row,
-    thumbs: &crate::thumbs::Renditions,
+    o: &grackle_model::Row,
+    thumbs: &grackle_media::thumbs::Renditions,
 ) -> anyhow::Result<parts::PartMap> {
-    let t = crate::thumbs::default_of(thumbs, &o.rel.to_string_lossy());
+    let t = grackle_media::thumbs::default_of(thumbs, &o.rel.to_string_lossy());
     let stem = o
         .rel
         .file_stem()
@@ -385,26 +371,14 @@ fn object_row(
     )
 }
 
-pub(crate) fn is_absolute_url(s: &str) -> bool {
-    s.contains("://") || s.starts_with("//")
-}
-
-pub(crate) fn asset_url(baseurl: &str, s: &str) -> String {
-    if is_absolute_url(s) || s.starts_with('/') {
-        s.to_string()
-    } else {
-        format!("{baseurl}/{s}")
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn content_row(
     cfg: &Config,
-    schemas: &crate::parts::Schemas,
+    schemas: &grackle_assemble::parts::Schemas,
     resolve_asset: &dyn Fn(&str) -> String,
     view: &str,
-    p: &crate::model::Row,
-    thumbs: &crate::thumbs::Renditions,
+    p: &grackle_model::Row,
+    thumbs: &grackle_media::thumbs::Renditions,
     content: Option<String>,
     truncated: bool,
     blocks: Option<&[String]>,
@@ -432,13 +406,13 @@ pub(crate) fn route_intro(
     v: &View,
     view: &str,
     r: &Route,
-    linkspace: &crate::links::LinkSpace,
+    linkspace: &grackle_graph::links::LinkSpace,
     locale: &str,
 ) -> Result<Option<String>> {
     if r.key.is_some() {
         let chain = cfg.group_specs(view);
         if let Some(field) = chain.last() {
-            if let Some(id) = crate::template::param(&r.params, field) {
+            if let Some(id) = grackle_db::template::param(&r.params, field) {
                 if let Some(i) = cfg.record(field, &id).and_then(|rec| rec.intro.as_ref()) {
                     let source = format!("record {field}.{id}: intro");
                     return render_config_prose(cfg, linkspace, locale, &source, i);
@@ -454,14 +428,14 @@ pub(crate) fn route_intro(
 
 fn render_config_prose(
     cfg: &Config,
-    linkspace: &crate::links::LinkSpace,
+    linkspace: &grackle_graph::links::LinkSpace,
     locale: &str,
     source: &str,
-    text: &crate::config::LocalizedStr,
+    text: &grackle_source::config::LocalizedStr,
 ) -> Result<Option<String>> {
     let text = cfg.i18n_text(text, locale);
-    let doc = crate::markdown::render_doc_with(text, &|form, href| {
-        crate::links::resolve(
+    let doc = grackle_markup::markdown::render_doc_with(text, &|form, href| {
+        grackle_graph::links::resolve(
             cfg,
             linkspace,
             Path::new(""),

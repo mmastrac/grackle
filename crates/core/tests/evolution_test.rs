@@ -1,7 +1,7 @@
 mod support;
 use support::try_render;
 
-use grackle_core::build::SiteOutput;
+use grackle_core::pipeline::SiteOutput;
 use std::path::{Path, PathBuf};
 
 #[derive(Default, Debug)]

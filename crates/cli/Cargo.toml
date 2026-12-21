@@ -10,8 +10,13 @@ path = "src/main.rs"
 
 [dependencies]
 grackle-core = { workspace = true }
-grackle-source = { workspace = true }
+grackle-db = { workspace = true }
+grackle-graph = { workspace = true }
+grackle-inspect = { workspace = true }
+grackle-model = { workspace = true }
 grackle-search-core = { workspace = true }
+grackle-serve = { workspace = true }
+grackle-source = { workspace = true }
 anyhow = { workspace = true }
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"

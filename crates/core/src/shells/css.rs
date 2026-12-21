@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use std::path::Path;
 
 use crate::pipeline::types::Stats;
-use crate::store::split_front_matter;
+use grackle_source::store::split_front_matter;
 
 pub(crate) fn strip_charset(css: &str) -> &str {
     css.strip_prefix("@charset \"UTF-8\";\n").unwrap_or(css)
@@ -48,7 +48,7 @@ pub(crate) fn css_pass(
     let mut css = format!(
         "@charset \"UTF-8\";\n@layer reset, base, theme, overlay, post;\n{font_faces}\
          @layer base {{\n{}\n}}\n",
-        strip_charset(crate::base::css(wants_skin))
+        strip_charset(grackle_assemble::base::css(wants_skin))
     );
     let mut blocks: Vec<(String, Vec<String>)> = Vec::new();
     for m in members {
@@ -170,7 +170,7 @@ pub(crate) fn inline_imports(src: &str, load: &Path, seen: &mut Vec<String>) -> 
         let path = load.join(format!("_{name}.scss"));
         let inner = if path.exists() {
             std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?
-        } else if let Some(src) = crate::base::partial(name) {
+        } else if let Some(src) = grackle_assemble::base::partial(name) {
             src.to_string()
         } else {
             out.push_str(line);

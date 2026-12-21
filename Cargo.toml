@@ -2,15 +2,27 @@
 resolver = "2"
 members = ["crates/*"]
 default-members = [
+    "crates/assemble",
     "crates/cli",
     "crates/core",
     "crates/db",
+    "crates/graph",
+    "crates/inspect",
+    "crates/markup",
+    "crates/media",
     "crates/model",
     "crates/source",
     "crates/search-core",
+    "crates/serve",
 ]
 
 [workspace.dependencies]
+grackle-assemble = { path = "crates/assemble" }
+grackle-graph = { path = "crates/graph" }
+grackle-inspect = { path = "crates/inspect" }
+grackle-markup = { path = "crates/markup" }
+grackle-media = { path = "crates/media" }
+grackle-serve = { path = "crates/serve" }
 grackle-core = { path = "crates/core" }
 grackle-db = { path = "crates/db" }
 grackle-model = { path = "crates/model" }

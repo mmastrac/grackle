@@ -2,23 +2,24 @@ use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::config::Config;
-use crate::markdown::Doc;
-use crate::model::{Ask, Route, SiteDb};
-use crate::passes::preview::{is_absolute_url, view_base_collection};
+use crate::passes::preview::view_base_collection;
 use crate::pipeline::bodies::row_body_html;
 use crate::pipeline::postpass::cited_urls_cited;
 use crate::pipeline::types::{Backlink, PageBody, SiteOutput, Stats};
-use crate::store::split_front_matter;
 use crate::tags;
-use crate::theme;
+use grackle_assemble::assets::is_absolute_url;
+use grackle_assemble::theme;
+use grackle_markup::markdown::Doc;
+use grackle_model::{Ask, Route, SiteDb};
+use grackle_source::config::Config;
+use grackle_source::store::split_front_matter;
 
 pub(crate) fn axis_alternates(
     db: &SiteDb,
     site_url: &str,
     r: &Route,
     media_types: &std::collections::BTreeMap<String, String>,
-) -> Vec<crate::model::Alternate> {
+) -> Vec<grackle_model::Alternate> {
     let Some(row) = &r.row else {
         return Vec::new();
     };
@@ -28,7 +29,7 @@ pub(crate) fn axis_alternates(
     db.routes
         .iter()
         .filter(|o| o.row.as_ref() == Some(row) && o.url != r.url)
-        .map(|o| crate::model::Alternate {
+        .map(|o| grackle_model::Alternate {
             href: format!("{site_url}{}", o.url),
             hreflang: None,
             media_type: alt_media_type(&o.url, media_types),
@@ -37,19 +38,19 @@ pub(crate) fn axis_alternates(
 }
 
 pub(crate) fn head_alternates<'a>(
-    metas: &crate::render::Metas,
-    site: &crate::render::Site,
+    metas: &grackle_assemble::render::Metas,
+    site: &grackle_assemble::render::Site,
     title: &str,
     cfg: &'a Config,
     db: &'a SiteDb,
     r: &'a Route,
     media_types: &std::collections::BTreeMap<String, String>,
-) -> Vec<crate::model::Alternate> {
-    let mut alternates = crate::render::eval_expands(metas, site, title, cfg, |name| {
-        let mut members: Vec<crate::render::ExpandMember<'a>> =
+) -> Vec<grackle_model::Alternate> {
+    let mut alternates = grackle_assemble::render::eval_expands(metas, site, title, cfg, |name| {
+        let mut members: Vec<grackle_assemble::render::ExpandMember<'a>> =
             crate::passes::preview::axis_pool(cfg, db, r, name)
                 .into_iter()
-                .map(|m| crate::render::ExpandMember {
+                .map(|m| grackle_assemble::render::ExpandMember {
                     row: m.row,
                     url: if m.current { r.url.as_str() } else { m.url },
                     member: m.member,
@@ -63,29 +64,32 @@ pub(crate) fn head_alternates<'a>(
 }
 
 pub(crate) fn head_fold_links(
-    metas: &crate::render::Metas,
-    site: &crate::render::Site,
+    metas: &grackle_assemble::render::Metas,
+    site: &grackle_assemble::render::Site,
     title: &str,
     db: &SiteDb,
-) -> Vec<crate::render::MetaItem> {
-    crate::render::eval_fold_expands(metas, site, title, |filter| where_pool(db, filter))
+) -> Vec<grackle_assemble::render::MetaItem> {
+    grackle_assemble::render::eval_fold_expands(metas, site, title, |filter| where_pool(db, filter))
 }
 
 fn where_pool<'a>(
     db: &'a SiteDb,
-    filter: &crate::filter::Filter,
-) -> Vec<(&'a dyn crate::filter::Row, &'a str)> {
+    filter: &grackle_db::filter::Filter,
+) -> Vec<(&'a dyn grackle_db::filter::Row, &'a str)> {
     db.routes
         .iter()
-        .filter(|r| crate::model::queryable(&r.fields))
+        .filter(|r| grackle_model::queryable(&r.fields))
         .filter(|r| filter.eval(*r))
-        .map(|r| (r as &dyn crate::filter::Row, r.url.as_str()))
+        .map(|r| (r as &dyn grackle_db::filter::Row, r.url.as_str()))
         .collect()
 }
 
-pub(crate) fn check_required_expands(metas: &crate::render::Metas, db: &SiteDb) -> Result<()> {
+pub(crate) fn check_required_expands(
+    metas: &grackle_assemble::render::Metas,
+    db: &SiteDb,
+) -> Result<()> {
     for d in &metas.tags {
-        let crate::render::Decl::Expand {
+        let grackle_assemble::render::Decl::Expand {
             tag,
             key,
             pool,
@@ -95,14 +99,14 @@ pub(crate) fn check_required_expands(metas: &crate::render::Metas, db: &SiteDb) 
         else {
             continue;
         };
-        let crate::render::ExpandPool::Where(filter) = pool else {
+        let grackle_assemble::render::ExpandPool::Where(filter) = pool else {
             continue;
         };
         if *require && where_pool(db, filter).is_empty() {
             anyhow::bail!(
                 "{} {key}: require = true but no materialized route matches \
                  its `where` pool — declare the route or drop require",
-                crate::render::table_name(*tag),
+                grackle_assemble::render::table_name(*tag),
             );
         }
     }
@@ -167,10 +171,12 @@ pub(crate) fn thumbs_pass(
     root: &Path,
     out_map: &mut SiteOutput,
     stats: &mut Stats,
-) -> Result<crate::thumbs::Renditions> {
+) -> Result<grackle_media::thumbs::Renditions> {
     let mut asks: Vec<Ask> = Vec::new();
     for p in db.rows.iter().filter(|p| cfg.body_held(p)) {
-        asks.extend(tags::image_asks(&crate::store::read_body(&p.path)?));
+        asks.extend(tags::image_asks(&grackle_source::store::read_body(
+            &p.path,
+        )?));
     }
     for p in db.rows.iter() {
         asks.extend(
@@ -204,7 +210,7 @@ pub(crate) fn thumbs_pass(
         }
     }
     let cache_dir = root.join("_cache/thumbs");
-    let thumbs = crate::thumbs::generate(root, &cache_dir, &cfg.site.baseurl, &asks)?;
+    let thumbs = grackle_media::thumbs::generate(root, &cache_dir, &cfg.site.baseurl, &asks)?;
     let mut published: HashSet<String> = HashSet::new();
     for t in thumbs.values() {
         if published.insert(t.address.clone()) {
@@ -232,7 +238,7 @@ pub(crate) fn backlinks_map(
 
     let mut sources: Vec<(&str, String, Option<chrono::NaiveDate>, &str)> = Vec::new();
     for p in &db.rows {
-        if !crate::model::queryable(&p.fields) {
+        if !grackle_model::queryable(&p.fields) {
             continue;
         }
         if let Some(html) = row_body_html(p, bodies, page_bodies) {

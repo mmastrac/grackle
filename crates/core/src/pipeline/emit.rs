@@ -3,18 +3,18 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::assemble::chain;
-use crate::model::Route;
-use crate::parts;
 use crate::passes::preview;
 use crate::passes::Ctx;
 use crate::pipeline::prepass;
 use crate::pipeline::types::{SiteOutput, Stats};
-use crate::render::{self, Theme};
-use crate::store::split_front_matter;
 use crate::tags;
+use grackle_assemble::chain;
+use grackle_assemble::parts;
+use grackle_assemble::render::{self, Theme};
+use grackle_model::Route;
+use grackle_source::store::split_front_matter;
 
-pub type Trees = HashMap<PathBuf, Vec<crate::outline::Node>>;
+pub type Trees = HashMap<PathBuf, Vec<grackle_assemble::outline::Node>>;
 
 pub(crate) enum PageOut {
     Page(Vec<u8>),
@@ -96,7 +96,7 @@ pub(crate) fn post(ctx: &Ctx, r: &Route) -> Result<Option<String>> {
     head.meta
         .extend(prepass::head_fold_links(ctx.metas, &site, &head.title, db));
     head.injected = ctx.bodies[&p.key].heads.clone();
-    let trail = crate::trails::post_trail(cfg, db, p);
+    let trail = grackle_graph::trails::post_trail(cfg, db, p);
     let whole = ctx.bodies[&p.key].whole.as_str();
     head.alternates =
         prepass::head_alternates(ctx.metas, &site, &head.title, cfg, db, r, &cfg.media_types);
@@ -204,12 +204,12 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
         "tree" => {
             let member_rows: Vec<&grackle_model::Row> =
                 r.members.iter().filter_map(|k| db.rows.get(k)).collect();
-            let outline_of = |row: &grackle_model::Row| -> Vec<crate::outline::Node> {
+            let outline_of = |row: &grackle_model::Row| -> Vec<grackle_assemble::outline::Node> {
                 let doc = ctx
                     .bodies
                     .get(&row.key)
                     .or_else(|| ctx.page_bodies.get(&row.url).and_then(|pb| pb.doc.as_ref()));
-                doc.map(|d| crate::outline::heading_tree(&d.headings(), 2, 3))
+                doc.map(|d| grackle_assemble::outline::heading_tree(&d.headings(), 2, 3))
                     .unwrap_or_default()
             };
             chain::tree_faces(
@@ -261,17 +261,17 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
     let expanded = tags::expand(body, &cx)?;
     let dir = row.rel.parent().map(Path::to_path_buf).unwrap_or_default();
     let rel = row.rel.to_string_lossy().to_string();
-    let resolve = |form: crate::links::Cite, href: &str| {
-        crate::links::resolve(cfg, ctx.linkspace, &dir, &r.url, loc, &rel, form, href)
+    let resolve = |form: grackle_model::Cite, href: &str| {
+        grackle_graph::links::resolve(cfg, ctx.linkspace, &dir, &r.url, loc, &rel, form, href)
     };
-    let (frag, _) = crate::markdown::render_source(
+    let (frag, _) = grackle_markup::markdown::render_source(
         &expanded,
         src.extension().is_some_and(|e| e == "md"),
         &resolve,
     )?;
     let frag = frag.replace(SENTINEL, &embed_html);
 
-    let (vtitle, mut trail) = crate::trails::listing_title_and_trail(cfg, db, view, v, r)?;
+    let (vtitle, mut trail) = grackle_graph::trails::listing_title_and_trail(cfg, db, view, v, r)?;
     let title = row.title.clone().unwrap_or(vtitle);
     if let Some(last) = trail.last_mut() {
         if last.1.is_none() {
@@ -282,7 +282,7 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
     let pairing_keep = cfg
         .pairing_axis()
         .map(|(_, a)| (a.field.as_str(), a.canonical().unwrap_or("")));
-    let own = crate::outline::own_toc(
+    let own = grackle_assemble::outline::own_toc(
         row,
         ctx.bodies
             .get(&row.key)
@@ -299,10 +299,10 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
     let mut doc = parts::document_tree(
         cfg,
         loc,
-        &crate::trails::home_url(cfg, db, loc),
+        &grackle_graph::trails::home_url(cfg, db, loc),
         &title,
         &r.url,
-        &crate::trails::ancestors(cfg, db, &r.url),
+        &grackle_graph::trails::ancestors(cfg, db, &r.url),
         section,
         groups,
         &frag,
@@ -382,12 +382,12 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
         .pairing_axis()
         .map(|(_, a)| (a.field.as_str(), a.canonical().unwrap_or("")));
     let own = row
-        .map(|p| crate::outline::own_toc(p, pb.doc.as_ref()))
+        .map(|p| grackle_assemble::outline::own_toc(p, pb.doc.as_ref()))
         .unwrap_or_default();
     let section = row
         .map(|p| section_parts(ctx, trees, &p.rel, &r.url, pairing_keep, &own))
         .unwrap_or_default();
-    let spy = crate::outline::target_rules(&own);
+    let spy = grackle_assemble::outline::target_rules(&own);
     let frag = match spy.is_empty() {
         true => pb.frag.clone(),
         false => format!("{}{spy}", pb.frag),
@@ -418,7 +418,7 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
         Some("light_html") => Theme::Light,
         _ => Theme::Default,
     };
-    let attr_row: &dyn crate::filter::Row = match row {
+    let attr_row: &dyn grackle_db::filter::Row = match row {
         Some(p) => p,
         None => r,
     };
@@ -444,10 +444,10 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
             let mut doc = parts::document_tree(
                 cfg,
                 lang,
-                &crate::trails::home_url(cfg, db, lang),
+                &grackle_graph::trails::home_url(cfg, db, lang),
                 &title,
                 &r.url,
-                &crate::trails::ancestors(cfg, db, &r.url),
+                &grackle_graph::trails::ancestors(cfg, db, &r.url),
                 section,
                 groups,
                 frag,
@@ -494,17 +494,17 @@ fn section_parts(
     rel: &Path,
     page_url: &str,
     pairing_keep: Option<(&str, &str)>,
-    own: &[crate::outline::Node],
+    own: &[grackle_assemble::outline::Node],
 ) -> Vec<parts::PartMap> {
-    crate::outline::nearest(&ctx.db.sections, rel)
+    grackle_assemble::outline::nearest(&ctx.db.sections, rel)
         .map(|sec| {
-            let tree = trees
-                .entry(sec.to_path_buf())
-                .or_insert_with(|| crate::outline::section_tree(ctx.db, sec, pairing_keep));
+            let tree = trees.entry(sec.to_path_buf()).or_insert_with(|| {
+                grackle_assemble::outline::section_tree(ctx.db, sec, pairing_keep)
+            });
             match own.is_empty() {
-                true => crate::outline::to_parts(tree, page_url),
-                false => crate::outline::to_parts(
-                    &crate::outline::graft_own(tree, page_url, own),
+                true => grackle_assemble::outline::to_parts(tree, page_url),
+                false => grackle_assemble::outline::to_parts(
+                    &grackle_assemble::outline::graft_own(tree, page_url, own),
                     page_url,
                 ),
             }

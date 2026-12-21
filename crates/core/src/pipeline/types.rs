@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::markdown::Doc;
+use grackle_markup::markdown::Doc;
 
 pub type SiteOutput = BTreeMap<String, Vec<u8>>;
 
@@ -15,7 +15,7 @@ pub struct Stats {
     pub thumbs: usize,
     pub on_demand: usize,
     pub skipped: Vec<String>,
-    pub embed_pending: Vec<crate::embed::Pending>,
+    pub embed_pending: Vec<grackle_graph::embed::Pending>,
     pub search_bytes: usize,
     pub css_errors: Vec<String>,
     pub css_warnings: Vec<String>,

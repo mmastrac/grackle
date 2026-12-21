@@ -31,7 +31,7 @@ fn with_config(dir: &Path, edit: impl FnOnce(String) -> String) -> PathBuf {
     cfg
 }
 
-fn locs(out: &grackle_core::build::SiteOutput, route: &str) -> Vec<String> {
+fn locs(out: &grackle_core::pipeline::SiteOutput, route: &str) -> Vec<String> {
     support::sitemap_locs(&text(out, route))
 }
 
@@ -83,7 +83,7 @@ fn a_script_shell_with_no_from_is_a_load_error() {
     });
     let e = format!(
         "{:#}",
-        grackle_core::config::Config::load(&cfg)
+        grackle_source::config::Config::load(&cfg)
             .expect_err("a script shell must name what it reads")
     );
     assert!(e.contains("view probe: shell = \"echo\""), "{e}");
@@ -117,7 +117,7 @@ fn absent_from_without_a_fold_is_a_load_error() {
     });
     let e = format!(
         "{:#}",
-        grackle_core::config::Config::load(&cfg).expect_err("a listing must say what it lists")
+        grackle_source::config::Config::load(&cfg).expect_err("a listing must say what it lists")
     );
     assert!(e.contains("view orphan: no `from`"), "{e}");
     assert!(e.contains("Only a FOLD shell reads every output"), "{e}");
@@ -133,7 +133,7 @@ fn the_star_spelling_is_gone() {
             "[views.all]\npath = \"/all.xml\"\nfrom = \"*\"\n",
         )
     });
-    let cfg = grackle_core::config::Config::load(&cfg)
+    let cfg = grackle_source::config::Config::load(&cfg)
         .expect("the config still parses because `*` is a value");
     let e = format!(
         "{:#}",

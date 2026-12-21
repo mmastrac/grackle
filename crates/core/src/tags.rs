@@ -1,7 +1,7 @@
-use crate::markup::scan;
-use crate::model::SiteDb;
-use crate::render::Site;
 use anyhow::{bail, Context, Result};
+use grackle_assemble::render::Site;
+use grackle_markup::scan;
+use grackle_model::SiteDb;
 use grackle_model::{Ask, Rendition};
 use std::path::{Path, PathBuf};
 
@@ -12,12 +12,12 @@ pub struct Ctx<'a> {
     pub source: String,
     pub includes: Option<PathBuf>,
     pub site: Option<&'a Site<'a>>,
-    pub thumbs: Option<&'a crate::thumbs::Renditions>,
-    pub theme: Option<&'a crate::theme::Theme>,
-    pub widgets: Option<&'a std::collections::BTreeMap<String, crate::config::WidgetDef>>,
-    pub cfg: Option<&'a crate::config::Config>,
-    pub row: Option<&'a crate::model::Row>,
-    pub links: Option<&'a crate::links::LinkSpace>,
+    pub thumbs: Option<&'a grackle_media::thumbs::Renditions>,
+    pub theme: Option<&'a grackle_assemble::theme::Theme>,
+    pub widgets: Option<&'a std::collections::BTreeMap<String, grackle_source::config::WidgetDef>>,
+    pub cfg: Option<&'a grackle_source::config::Config>,
+    pub row: Option<&'a grackle_model::Row>,
+    pub links: Option<&'a grackle_graph::links::LinkSpace>,
     pub open_includes: Vec<PathBuf>,
     pub embed: Option<(&'a str, &'a str)>,
 }
@@ -161,7 +161,7 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
             cx.source
         )
     })?;
-    let none = crate::thumbs::Renditions::new();
+    let none = grackle_media::thumbs::Renditions::new();
     let thumbs = cx.thumbs.unwrap_or(&none);
     let Some(cfg) = cx.cfg else {
         bail!(
@@ -170,16 +170,16 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
         );
     };
     let resolve_asset = |src: &str| -> String {
-        crate::thumbs::default_of(thumbs, src)
+        grackle_media::thumbs::default_of(thumbs, src)
             .map(|t| t.url.clone())
-            .unwrap_or_else(|| crate::build::asset_url(cx.baseurl, src))
+            .unwrap_or_else(|| grackle_assemble::assets::asset_url(cx.baseurl, src))
     };
     if layout == "tree" {
-        let rows: Vec<&crate::model::Row> =
+        let rows: Vec<&grackle_model::Row> =
             v.members.iter().filter_map(|k| cx.db.rows.get(k)).collect();
         let proto = cfg.views.get(name);
-        return crate::assemble::chain::tree_faces(
-            crate::assemble::chain::TreeSpec {
+        return grackle_assemble::chain::tree_faces(
+            grackle_assemble::chain::TreeSpec {
                 view: name,
                 first_child: proto.and_then(|p| p.first_child.as_deref()),
                 next_sibling: proto.and_then(|p| p.next_sibling.as_deref()),
@@ -197,20 +197,20 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
         let Some(p) = cx.db.rows.get(k) else {
             continue;
         };
-        items.push(crate::parts::from_row(
+        items.push(grackle_assemble::parts::from_row(
             cfg,
             theme.schemas(),
             &resolve_asset,
             p,
-            crate::parts::Presentation::default(),
-            crate::parts::FillOpts {
+            grackle_assemble::parts::Presentation::default(),
+            grackle_assemble::parts::FillOpts {
                 view: Some(name),
                 thumbs: Some(thumbs),
                 ..Default::default()
             },
         )?);
     }
-    crate::assemble::chain::member_faces(theme, layout, v.variant.as_deref(), &items)
+    grackle_assemble::chain::member_faces(theme, layout, v.variant.as_deref(), &items)
         .with_context(|| format!("{}: view {name}", cx.source))
 }
 
@@ -358,7 +358,7 @@ fn eval_arg(cx: &Ctx, expr: &str) -> Result<String> {
     };
     let parsed = grackle_db::FieldExpr::parse(expr, &cfg.row_expr_schema(), grackle_db::Type::Str)
         .map_err(|e| anyhow::anyhow!("{}: widget argument `{expr}`: {e}", cx.source))?;
-    let bind = crate::passes::preview::FieldBind {
+    let bind = grackle_assemble::parts::FieldBind {
         row,
         content: grackle_db::Content::new(Vec::new()),
     };

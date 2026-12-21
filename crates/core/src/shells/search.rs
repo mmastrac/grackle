@@ -1,17 +1,17 @@
 use anyhow::Result;
 use std::collections::HashMap;
 
-use crate::config::Config;
-use crate::markdown::Doc;
-use crate::model::{Row, SiteDb};
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
+use grackle_markup::markdown::Doc;
+use grackle_model::{Row, SiteDb};
+use grackle_source::config::Config;
 
 fn search_doc(
-    exprs: &crate::config::SearchExprs,
+    exprs: &grackle_source::config::SearchExprs,
     p: &Row,
     content: grackle_db::Content,
 ) -> grackle_search_core::SearchDoc {
-    let bind = crate::passes::preview::FieldBind { row: p, content };
+    let bind = grackle_assemble::parts::FieldBind { row: p, content };
     grackle_search_core::SearchDoc {
         url: p.url.clone(),
         store: exprs

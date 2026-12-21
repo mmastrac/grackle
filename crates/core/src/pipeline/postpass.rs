@@ -2,11 +2,11 @@ use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use crate::config::Config;
-use crate::markdown::Doc;
-use crate::model::{Route, SiteDb};
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
-use crate::util::decode_url;
+use grackle_markup::markdown::Doc;
+use grackle_markup::util::decode_url;
+use grackle_model::{Route, SiteDb};
+use grackle_source::config::Config;
 
 fn forced_fields(db: &SiteDb) -> Vec<(String, grackle_db::filter::Value)> {
     db.forced_fields
@@ -79,7 +79,7 @@ pub(crate) fn strip_markers(bytes: &mut Vec<u8>) {
 
 pub(crate) fn join_renditions(
     db: &mut SiteDb,
-    thumbs: &crate::thumbs::Renditions,
+    thumbs: &grackle_media::thumbs::Renditions,
     cited: &[(String, Vec<String>)],
 ) {
     if thumbs.is_empty() {
@@ -321,19 +321,19 @@ pub(crate) fn cited_urls(text: &str, base_url: &str, site_url: &str) -> Vec<Stri
 pub(crate) fn stylesheets(
     cfg: &Config,
     db: &SiteDb,
-    themes: &crate::theme::Themes,
+    themes: &grackle_assemble::theme::Themes,
     root: &Path,
     theme_dir: &Path,
     out_map: &mut SiteOutput,
     stats: &mut Stats,
-) -> Result<crate::assets::CssUrls> {
-    let addressing = crate::assets::Addressing::parse(&cfg.assets.addressing)?;
+) -> Result<grackle_assemble::assets::CssUrls> {
+    let addressing = grackle_assemble::assets::Addressing::parse(&cfg.assets.addressing)?;
     let overlay = crate::shells::css::site_overlay(root, &db.style_dirs, stats);
-    let mut urls = crate::assets::CssUrls::default();
+    let mut urls = grackle_assemble::assets::CssUrls::default();
 
     let mut targets: Vec<Option<&str>> = vec![None];
     targets.extend(themes.names().filter(|n| *n != "default").map(Some));
-    let mut declared: Vec<&crate::fonts::FontDecl> = Vec::new();
+    let mut declared: Vec<&grackle_media::fonts::FontDecl> = Vec::new();
     for theme in &targets {
         for decl in themes.get(*theme)?.fonts() {
             if !declared.contains(&decl) {
@@ -341,11 +341,11 @@ pub(crate) fn stylesheets(
             }
         }
     }
-    let fonts = crate::fonts::FontStore::sync(
+    let fonts = grackle_media::fonts::FontStore::sync(
         &declared,
         root,
         &root.join("_cache/fonts"),
-        &crate::fonts::Http,
+        &grackle_media::fonts::Http,
     )?;
     for theme in targets {
         let thm = themes.get(theme)?;
@@ -374,7 +374,7 @@ pub(crate) fn stylesheets(
         };
         let bytes =
             crate::shells::css::css_pass(&members, &theme_fonts.css, overlay.as_deref(), stats)?;
-        let stable = crate::theme::css_url(&cfg.site.baseurl, theme);
+        let stable = grackle_assemble::theme::css_url(&cfg.site.baseurl, theme);
         let url = addressing.css_url(&cfg.site.baseurl, &stable, &bytes);
         out_map.insert(url.clone(), bytes);
         urls.insert(theme, url);
@@ -387,7 +387,7 @@ pub(crate) fn search(
     db: &SiteDb,
     bodies: &HashMap<grackle_db::Key, Doc>,
     page_bodies: &HashMap<String, PageBody>,
-    linkspace: &crate::links::LinkSpace,
+    linkspace: &grackle_graph::links::LinkSpace,
     out_map: &mut SiteOutput,
     stats: &mut Stats,
 ) -> Result<Vec<String>> {
@@ -403,7 +403,7 @@ pub(crate) fn search(
 pub(crate) fn citations(
     cfg: &Config,
     db: &mut SiteDb,
-    thumbs: &crate::thumbs::Renditions,
+    thumbs: &grackle_media::thumbs::Renditions,
     out_map: &mut SiteOutput,
     stats: &mut Stats,
 ) -> Result<()> {

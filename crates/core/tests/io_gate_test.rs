@@ -16,10 +16,10 @@ fn site(who: &str, config: &str, files: &[(&str, &str)]) -> PathBuf {
 
 fn build(dir: &Path) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
     let cfg =
-        grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
+        grackle_source::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
     let mut db = grackle_source::load(&cfg).expect("the site loads");
     let warnings = db.warnings.clone();
-    let (out, _) = grackle_core::build::render_site(&cfg, &mut db).expect("the site renders");
+    let (out, _) = grackle_core::pipeline::render_site(&cfg, &mut db).expect("the site renders");
     let _ = std::fs::remove_dir_all(dir.join("_cache"));
     (support::utf8_lossy(out), warnings)
 }

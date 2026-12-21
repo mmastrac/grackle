@@ -1,11 +1,11 @@
 use super::*;
 use std::collections::BTreeMap;
 
-fn widgets() -> BTreeMap<String, crate::config::WidgetDef> {
+fn widgets() -> BTreeMap<String, grackle_source::config::WidgetDef> {
     let mut w = BTreeMap::new();
     w.insert(
         "callout".to_string(),
-        crate::config::WidgetDef {
+        grackle_source::config::WidgetDef {
             template: "<callout>\n<div>\n\n{body}\n\n</div>\n</callout>\n".to_string(),
             head: None,
         },

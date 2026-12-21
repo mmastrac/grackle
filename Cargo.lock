@@ -1235,9 +1235,32 @@ dependencies = [
  "anyhow",
  "clap",
  "grackle-core",
+ "grackle-db",
+ "grackle-graph",
+ "grackle-inspect",
+ "grackle-model",
  "grackle-search-core",
+ "grackle-serve",
  "grackle-source",
  "serde_json",
+]
+
+[[package]]
+name = "grackle-assemble"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "grackle-db",
+ "grackle-graph",
+ "grackle-markup",
+ "grackle-media",
+ "grackle-model",
+ "grackle-source",
+ "grass",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -1247,29 +1270,21 @@ dependencies = [
  "anyhow",
  "blake3",
  "chrono",
- "comrak",
- "fastembed",
+ "grackle-assemble",
  "grackle-db",
+ "grackle-graph",
+ "grackle-inspect",
+ "grackle-markup",
+ "grackle-media",
  "grackle-model",
  "grackle-search-core",
  "grackle-source",
  "grass",
- "http-body-util",
- "hyper",
- "hyper-util",
  "image",
- "keepcalm",
- "lol_html",
- "notify",
- "percent-encoding",
  "rayon",
  "regex",
- "serde",
  "serde_json",
- "tokio",
  "toml",
- "ureq",
- "walkdir",
 ]
 
 [[package]]
@@ -1281,6 +1296,63 @@ dependencies = [
  "globset",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "grackle-graph"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "chrono",
+ "fastembed",
+ "grackle-db",
+ "grackle-markup",
+ "grackle-model",
+ "grackle-source",
+ "serde_json",
+]
+
+[[package]]
+name = "grackle-inspect"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "grackle-db",
+ "grackle-model",
+ "grackle-source",
+ "serde",
+ "serde_json",
+ "walkdir",
+]
+
+[[package]]
+name = "grackle-markup"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "comrak",
+ "grackle-db",
+ "grackle-model",
+ "grackle-source",
+ "lol_html",
+ "percent-encoding",
+ "walkdir",
+]
+
+[[package]]
+name = "grackle-media"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "grackle-model",
+ "grackle-source",
+ "image",
+ "rayon",
+ "serde",
+ "toml",
+ "ureq",
 ]
 
 [[package]]
@@ -1308,6 +1380,26 @@ version = "0.1.0"
 dependencies = [
  "grackle-search-core",
  "postcard",
+]
+
+[[package]]
+name = "grackle-serve"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "grackle-assemble",
+ "grackle-core",
+ "grackle-graph",
+ "grackle-inspect",
+ "grackle-markup",
+ "grackle-model",
+ "grackle-source",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "keepcalm",
+ "notify",
+ "tokio",
 ]
 
 [[package]]

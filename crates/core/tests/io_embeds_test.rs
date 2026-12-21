@@ -1,5 +1,5 @@
-use grackle_core::model::graph::Graph;
-use grackle_core::model::Key;
+use grackle_model::graph::Graph;
+use grackle_model::Key;
 use grackle_source::strong;
 use std::path::{Path, PathBuf};
 
@@ -102,7 +102,7 @@ fn site_with(who: &str, config: &str) -> PathBuf {
 }
 
 fn load_err(dir: &Path) -> String {
-    let cfg = grackle_core::config::Config::load(&dir.join("grackle.toml"));
+    let cfg = grackle_source::config::Config::load(&dir.join("grackle.toml"));
     match cfg {
         Err(e) => format!("{e:#}"),
         Ok(cfg) => format!(
@@ -214,7 +214,7 @@ fn a_strong_citation_produces_the_inputs_edge() {
     );
 
     let fan: Vec<String> = Graph::of(&db)
-        .fanout(&grackle_core::model::graph::Node::Input(Key::new(
+        .fanout(&grackle_model::graph::Node::Input(Key::new(
             "assets/kite.png",
         )))
         .iter()

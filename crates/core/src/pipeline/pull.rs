@@ -2,11 +2,11 @@ use anyhow::{Context, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use crate::model::graph::{Graph, Node};
-use crate::model::{Key, Route, Row, SiteDb};
 use crate::passes::Ctx;
 use crate::pipeline::types::{SiteOutput, Stats};
 use crate::pipeline::{emit, postpass, Backlink, Prep};
+use grackle_model::graph::{Graph, Node};
+use grackle_model::{Key, Route, Row, SiteDb};
 
 pub type Outputs = Vec<(String, Vec<u8>)>;
 
@@ -108,7 +108,7 @@ pub struct Facts {
     prints: HashMap<Key, u64>,
     pub urls: BTreeSet<String>,
     backlinks: HashMap<String, Vec<Backlink>>,
-    rel_groups: HashMap<String, Vec<crate::relate::Group>>,
+    rel_groups: HashMap<String, Vec<grackle_graph::relate::Group>>,
 }
 
 impl Facts {

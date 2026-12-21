@@ -28,11 +28,16 @@ fn site_with(who: &str, root_html: &str, extra: &[(&str, &str)]) -> PathBuf {
     support::site("io-root", who, &files)
 }
 
-fn render_stats(dir: &Path) -> (grackle_core::build::SiteOutput, grackle_core::build::Stats) {
+fn render_stats(
+    dir: &Path,
+) -> (
+    grackle_core::pipeline::SiteOutput,
+    grackle_core::pipeline::Stats,
+) {
     let cfg =
-        grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
+        grackle_source::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
     let mut db = grackle_source::load(&cfg).expect("the site loads");
-    let out = grackle_core::build::render_site(&cfg, &mut db).expect("the site renders");
+    let out = grackle_core::pipeline::render_site(&cfg, &mut db).expect("the site renders");
     let _ = std::fs::remove_dir_all(dir.join("_cache"));
     out
 }

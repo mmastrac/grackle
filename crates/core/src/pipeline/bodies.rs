@@ -3,15 +3,15 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::config::Config;
-use crate::markdown::Doc;
-use crate::model::{Row, SiteDb};
 use crate::passes::preview::resolve_theme;
 use crate::pipeline::types::PageBody;
-use crate::render::Site;
-use crate::store::split_front_matter;
 use crate::tags;
-use crate::theme;
+use grackle_assemble::render::Site;
+use grackle_assemble::theme;
+use grackle_markup::markdown::Doc;
+use grackle_model::{Row, SiteDb};
+use grackle_source::config::Config;
+use grackle_source::store::split_front_matter;
 
 fn widget_heads(cfg: &Config, used: &std::collections::BTreeSet<String>) -> Vec<String> {
     let mut heads = Vec::new();
@@ -28,8 +28,8 @@ fn widget_heads(cfg: &Config, used: &std::collections::BTreeSet<String>) -> Vec<
 pub(crate) fn render_bodies(
     cfg: &Config,
     db: &SiteDb,
-    thumbs: &crate::thumbs::Renditions,
-    linkspace: &crate::links::LinkSpace,
+    thumbs: &grackle_media::thumbs::Renditions,
+    linkspace: &grackle_graph::links::LinkSpace,
 ) -> Result<HashMap<grackle_db::Key, Doc>> {
     let root = cfg.root();
     let held: Vec<&Row> = db.rows.iter().filter(|p| cfg.body_held(p)).collect();
@@ -43,7 +43,7 @@ pub(crate) fn render_bodies(
                 links: Some(linkspace),
                 ..tags::Ctx::new(db, &cfg.site.baseurl, p.path.display().to_string())
             };
-            let body = crate::store::read_body(&p.path)?;
+            let body = grackle_source::store::read_body(&p.path)?;
             let body = tags::desugar_math(
                 &body,
                 &p.path.display().to_string(),
@@ -58,11 +58,11 @@ pub(crate) fn render_bodies(
                 .and_then(|r| r.parent().map(Path::to_path_buf))
                 .unwrap_or_default();
             let embeds = body.contains("{% view");
-            let doc = crate::markdown::render_doc_with(&expanded, &|form, href| {
+            let doc = grackle_markup::markdown::render_doc_with(&expanded, &|form, href| {
                 if embeds && linkspace.is_route(href) {
                     return Ok(None);
                 }
-                crate::links::resolve(
+                grackle_graph::links::resolve(
                     cfg,
                     linkspace,
                     &dir,
@@ -73,7 +73,7 @@ pub(crate) fn render_bodies(
                     href,
                 )
             })?;
-            let doc = crate::markdown::Doc {
+            let doc = grackle_markup::markdown::Doc {
                 heads: widget_heads(cfg, &used),
                 ..doc
             };
@@ -87,8 +87,8 @@ pub(crate) fn render_page_bodies(
     db: &SiteDb,
     site: &Site,
     themes: &theme::Themes,
-    thumbs: &crate::thumbs::Renditions,
-    linkspace: &crate::links::LinkSpace,
+    thumbs: &grackle_media::thumbs::Renditions,
+    linkspace: &grackle_graph::links::LinkSpace,
 ) -> Result<HashMap<String, PageBody>> {
     let mut out = HashMap::new();
     for r in &db.routes {
@@ -153,20 +153,23 @@ pub(crate) fn render_page_bodies(
         let rel = row
             .map(|p| p.rel.to_string_lossy().to_string())
             .unwrap_or_default();
-        let resolve = |form: crate::links::Cite, href: &str| {
-            crate::links::resolve(cfg, linkspace, &dir, &r.url, locale, &rel, form, href)
+        let resolve = |form: grackle_model::Cite, href: &str| {
+            grackle_graph::links::resolve(cfg, linkspace, &dir, &r.url, locale, &rel, form, href)
         };
         let embeds = body.contains("{% view");
-        let guarded = |form: crate::links::Cite, href: &str| {
+        let guarded = |form: grackle_model::Cite, href: &str| {
             if embeds && linkspace.is_route(href) {
                 return Ok(None);
             }
             resolve(form, href)
         };
         let (frag, doc) = if src.extension().is_some_and(|e| e == "md") {
-            crate::markdown::render_source(&expanded, true, &guarded)?
+            grackle_markup::markdown::render_source(&expanded, true, &guarded)?
         } else {
-            (crate::rewrite::resolve_links(&expanded, &guarded)?, None)
+            (
+                grackle_markup::rewrite::resolve_links(&expanded, &guarded)?,
+                None,
+            )
         };
         let doc = doc.map(|mut d| {
             d.heads = widget_heads(cfg, &used);

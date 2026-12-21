@@ -2,8 +2,8 @@ use anyhow::{Context, Result};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::assemble::theme::{Scheme, Themes};
-use crate::config::Config;
+use grackle_assemble::theme::{Scheme, Themes};
+use grackle_source::config::Config;
 use grackle_source::store::NotContent;
 
 pub struct ThemeCtx {
@@ -101,7 +101,8 @@ pub fn new(ctx: &ThemeCtx, name: &str, extends: Option<&str>) -> Result<()> {
             .to_string(),
     };
     std::fs::write(dir.join("theme.toml"), manifest)?;
-    let base_tokens = crate::base::partial("tokens").expect("the base tokens partial is embedded");
+    let base_tokens =
+        grackle_assemble::base::partial("tokens").expect("the base tokens partial is embedded");
     let mut tokens = String::from("// The token contract. Uncomment to override.\n:root {\n");
     for name in css_defines(base_tokens) {
         tokens.push_str(&format!("//  {name}: ;\n"));
@@ -142,7 +143,7 @@ pub fn check(ctx: &ThemeCtx, name: Option<&str>) -> Result<()> {
         let css = crate::shells::css::css_pass(&members, "", None, &mut stats)?;
         let fonts: Vec<_> = t.fonts().collect();
         let cache = ctx.root.join("_cache/fonts");
-        for problem in crate::fonts::check(&fonts, &ctx.root, &cache) {
+        for problem in grackle_media::fonts::check(&fonts, &ctx.root, &cache) {
             errors.push(format!("{name}: {problem}"));
         }
         for e in stats.css_errors {

@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
-use grackle_core::build::SiteOutput;
-use grackle_core::config::Config;
-use grackle_core::model::{Key, Row, SiteDb};
+use grackle_core::pipeline::SiteOutput;
+use grackle_model::{Key, Row, SiteDb};
+use grackle_source::config::Config;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -45,7 +45,7 @@ pub fn built(dir: &Path) -> (SiteOutput, SiteDb) {
 
 pub fn render_profile(dir: &Path, profile: Option<&str>) -> (SiteOutput, SiteDb) {
     let (cfg, mut db) = open(dir, profile);
-    let (out, _) = grackle_core::build::render_site(&cfg, &mut db).expect("the site renders");
+    let (out, _) = grackle_core::pipeline::render_site(&cfg, &mut db).expect("the site renders");
     let _ = std::fs::remove_dir_all(dir.join("_cache"));
     (out, db)
 }
@@ -53,7 +53,7 @@ pub fn render_profile(dir: &Path, profile: Option<&str>) -> (SiteOutput, SiteDb)
 pub fn try_render(dir: &Path) -> anyhow::Result<SiteOutput> {
     let cfg = Config::load(&dir.join("grackle.toml"))?;
     let mut db = grackle_source::load(&cfg)?;
-    let rendered = grackle_core::build::render_site(&cfg, &mut db);
+    let rendered = grackle_core::pipeline::render_site(&cfg, &mut db);
     let _ = std::fs::remove_dir_all(dir.join("_cache"));
     Ok(rendered?.0)
 }
@@ -68,7 +68,7 @@ pub fn load_err(dir: &Path) -> String {
 
 pub fn build_err(dir: &Path) -> String {
     let (cfg, mut db) = open(dir, None);
-    let e = match grackle_core::build::render_site(&cfg, &mut db) {
+    let e = match grackle_core::pipeline::render_site(&cfg, &mut db) {
         Ok(_) => panic!("the render must fail"),
         Err(e) => format!("{e:#}"),
     };
