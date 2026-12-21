@@ -9,7 +9,6 @@ grackle-config = { workspace = true }
 grackle-db = { workspace = true }
 grackle-markup = { workspace = true }
 grackle-model = { workspace = true }
-grackle-source = { workspace = true }
 anyhow = { workspace = true }
 blake3 = "1"
 chrono = { workspace = true }

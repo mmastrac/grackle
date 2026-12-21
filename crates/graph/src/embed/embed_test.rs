@@ -23,10 +23,7 @@ fn stale_vectors_serve() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
 
-    let src = dir.join("a.md");
-    std::fs::write(&src, "---\ntitle: x\n---\nbody").unwrap();
     let mut p = Row {
-        path: src.clone(),
         rel: std::path::PathBuf::from("_posts/2020/a.md"),
         collection: "posts".into(),
         rendered: true,
@@ -42,7 +39,7 @@ fn stale_vectors_serve() {
 
     p.title = Some("new title".into());
     let db = mkdb(vec![p]);
-    let loaded = load(&db, &embed_cfg(), &dir).unwrap();
+    let loaded = load(&db, &embed_cfg(), &dir, &|_| Ok("body".to_string())).unwrap();
     assert_eq!(
         loaded.vectors[0].as_ref().unwrap(),
         &v,

@@ -11,7 +11,6 @@ grackle-graph = { workspace = true }
 grackle-markup = { workspace = true }
 grackle-media = { workspace = true }
 grackle-model = { workspace = true }
-grackle-source = { workspace = true }
 anyhow = { workspace = true }
 chrono = { workspace = true }
 grass = "0.13"

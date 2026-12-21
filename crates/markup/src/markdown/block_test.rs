@@ -13,7 +13,7 @@ fn concat_equals_whole() {
             continue;
         }
         let text = std::fs::read_to_string(e.path()).unwrap();
-        let (_, _, body) = grackle_source::store::split_front_matter(&text);
+        let body = text.splitn(3, "---\n").nth(2).unwrap_or(&text);
         let d = render_doc(body);
         n += 1;
         let cat: String = d.blocks.concat();

@@ -26,13 +26,14 @@ layers = [
     ["crates/db/", "crates/search-core/", "crates/testkit/"],
     ["crates/model/", "crates/search-wasm/"],
     ["crates/config/", "crates/media/"],
-    ["crates/source/"],
     ["crates/inspect/", "crates/markup/"],
     ["crates/graph/"],
     ["crates/assemble/"],
+    ["crates/source/"],
     ["crates/core/"],
     ["crates/serve/"],
     ["crates/cli/"],
 ]
-placement_gap = 3
+# Source sits above assemble so that no renderer can load a site.
+placement_gap = 5
 thin_edge = { dirs = ["crates/"], min_names = 3, min_dev_names = 1, min_surface = 6 }
