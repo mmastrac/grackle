@@ -970,4 +970,4 @@ pub(crate) fn archive_route_fill(
 }
 
 #[cfg(test)]
-mod tests;
+mod config_test;

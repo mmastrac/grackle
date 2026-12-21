@@ -2,11 +2,6 @@ pub use grackle_db::{filter, template};
 pub use grackle_model as model;
 pub use grackle_source::{config, load, shell, store, views};
 
-#[cfg(test)]
-pub(crate) fn workspace_root() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 pub mod assemble;
 pub mod assets;
 pub mod build;
@@ -23,6 +18,8 @@ pub mod pipeline;
 pub mod relate;
 pub mod render;
 pub mod rewrite;
+#[cfg(test)]
+mod root_test;
 pub mod serve;
 pub mod shells;
 pub mod tags;

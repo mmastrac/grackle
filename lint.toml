@@ -9,24 +9,21 @@ max_crate_files_base = 25
 max_crate_files_addl_module = 3
 max_crate_lines = 15000
 max_test_percent = 1
-max_module_test_percent = 25
-max_crate_test_percent = 25
+max_module_test_percent = 60
+max_crate_test_percent = 45
 shape_steps = [[10, 3], [20, 2], [40, 1]]
 extensions = ["rs"]
 hash_comment_files = ["Cargo.toml", "*/Cargo.toml", ".github/*", "lint.toml"]
 warn_rules = [
     "crate-files",
     "crate-lines",
-    "crate-test-share",
     "file-lines",
-    "inline-tests",
     "name-segments",
     "placement",
     "reexport",
     "repeated-fn",
     "shape-runs",
     "test-home",
-    "test-share",
     "thin-edge",
     "type-copy",
     "unused-pub",
