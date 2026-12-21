@@ -40,7 +40,7 @@ impl Schemas {
 
     pub fn derive(
         fragments: &crate::binder::Fragments,
-        fields: &[(String, grackle_source::schema::FieldType)],
+        fields: &[(String, grackle_config::schema::FieldType)],
     ) -> Schemas {
         let mut kinds: KindSchemas = Vec::new();
 
@@ -126,8 +126,8 @@ fn field_type_as_part(ty: &str) -> Option<PartType> {
     })
 }
 
-fn part_of_field(ty: &grackle_source::schema::FieldType) -> PartType {
-    use grackle_source::schema::FieldType as F;
+fn part_of_field(ty: &grackle_config::schema::FieldType) -> PartType {
+    use grackle_config::schema::FieldType as F;
     match ty {
         F::Str | F::Int | F::Date => PartType::Text,
         F::Bool => PartType::Flag,
@@ -191,7 +191,7 @@ fn ensure_kind(kinds: &mut KindSchemas, kind: &str, parts: &[(&'static str, Part
     kinds.push((kind.to_string(), parts.to_vec()));
 }
 
-fn overlay_fields(kinds: &mut KindSchemas, fields: &[(String, grackle_source::schema::FieldType)]) {
+fn overlay_fields(kinds: &mut KindSchemas, fields: &[(String, grackle_config::schema::FieldType)]) {
     let Some((_, parts)) = kinds.iter_mut().find(|(k, _)| k == "row") else {
         return;
     };

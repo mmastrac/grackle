@@ -1,5 +1,5 @@
 use anyhow::{bail, Result};
-use grackle_source::config::WidgetDef;
+use grackle_config::WidgetDef;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn split_name(inner: &str) -> (&str, &str) {

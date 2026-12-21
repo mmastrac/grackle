@@ -1,8 +1,8 @@
 use anyhow::Result;
 use serde::Serialize;
 
+use grackle_config::Config;
 use grackle_model::SiteDb;
-use grackle_source::config::Config;
 
 #[derive(Serialize)]
 struct Payload<'a> {
@@ -365,7 +365,7 @@ pub fn row_fields(r: &grackle_model::Row) -> String {
         r.theme.as_deref().unwrap_or("-"),
     );
     for (name, value) in &r.fields {
-        if grackle_source::schema::CASCADE
+        if grackle_config::schema::CASCADE
             .iter()
             .any(|(n, _)| n == name)
         {

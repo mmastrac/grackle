@@ -2,8 +2,8 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use grackle_config::Config;
 use grackle_model::SiteDb;
-use grackle_source::config::Config;
 
 const DIM: usize = 384;
 

@@ -2,9 +2,10 @@
 name = "grackle-source"
 version = "0.1.0"
 edition = "2021"
-description = "Reads config and content into the site database"
+description = "Loads content into the site database"
 
 [dependencies]
+grackle-config = { workspace = true }
 grackle-db = { workspace = true }
 grackle-model = { workspace = true }
 anyhow = { workspace = true }
@@ -13,11 +14,9 @@ globset = { workspace = true }
 ignore = { workspace = true }
 image = "0.25"
 rayon = { workspace = true }
-regex = { workspace = true }
 serde = { workspace = true }
 serde_yaml_ng = { workspace = true }
 toml = { workspace = true }
-walkdir = { workspace = true }
 
 [dev-dependencies]
 grackle-testkit = { workspace = true }

@@ -44,7 +44,7 @@ pub(crate) fn join_arrangement(cfg: &Config, db: &mut SiteDb) {
         let claimed = r.content.clone().or_else(|| {
             let v = cfg.views.get(r.view.as_deref()?)?;
             let c = v.content.as_deref()?;
-            (!crate::config::is_templated(c)).then(|| c.to_string())
+            (!grackle_config::is_templated(c)).then(|| c.to_string())
         });
         if let Some(logical) = claimed {
             for k in db.by_logical.get(&logical).into_iter().flatten() {

@@ -5,7 +5,7 @@ fn examples() -> PathBuf {
 }
 
 fn urls(config: &Path) -> Vec<String> {
-    let cfg = grackle_source::config::Config::load(config)
+    let cfg = grackle_config::Config::load(config)
         .unwrap_or_else(|e| panic!("loading {}: {e:#}", config.display()));
     let db = grackle_source::load(&cfg)
         .unwrap_or_else(|e| panic!("loading the db for {}: {e:#}", config.display()));
@@ -34,7 +34,7 @@ fn effective_config_parses() {
         "examples/field-notes/grackle.toml",
     ] {
         let path = repo.join(rel);
-        let printed = grackle_source::config::Config::effective(&path, None)
+        let printed = grackle_config::Config::effective(&path, None)
             .unwrap_or_else(|e| panic!("{rel}: {e:#}"));
         let back: toml::Value = toml::from_str(&printed)
             .unwrap_or_else(|e| panic!("{rel} printed something that is not TOML: {e}\n{printed}"));
@@ -47,8 +47,8 @@ fn effective_config_parses() {
 #[test]
 fn effective_config_projects() {
     let path = examples().join("field-notes/grackle.toml");
-    let plain = grackle_source::config::Config::effective(&path, None).unwrap();
-    let drafts = grackle_source::config::Config::effective(&path, Some("drafts")).unwrap();
+    let plain = grackle_config::Config::effective(&path, None).unwrap();
+    let drafts = grackle_config::Config::effective(&path, Some("drafts")).unwrap();
     assert!(
         !plain.contains("# profile"),
         "without a profile there is no profile class"

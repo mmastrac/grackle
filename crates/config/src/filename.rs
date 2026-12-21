@@ -3,7 +3,7 @@ use regex::Regex;
 use std::collections::BTreeMap;
 
 #[derive(Debug)]
-pub(crate) struct FilePattern {
+pub struct FilePattern {
     logical: String,
     re: Regex,
     axes: Vec<Group>,
@@ -46,7 +46,7 @@ impl FilePattern {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct FileMatch {
+pub struct FileMatch {
     pub captures: BTreeMap<String, String>,
     pub axes: BTreeMap<String, String>,
     pub logical_stem: String,
@@ -206,7 +206,7 @@ fn fill_logical(template: &str, captures: &BTreeMap<String, String>) -> String {
 
 type DateParts<'a> = (Option<&'a str>, Option<&'a str>, Option<&'a str>);
 
-pub(crate) fn dates_from_captures(
+pub fn dates_from_captures(
     captures: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>> {
     let mut parts: BTreeMap<String, DateParts<'_>> = BTreeMap::new();
@@ -248,7 +248,7 @@ pub(crate) fn dates_from_captures(
     Ok(out)
 }
 
-pub(crate) fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
+pub fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
     patterns
         .iter()
         .map(|p| {
@@ -270,7 +270,7 @@ pub(crate) fn compile_dirs(patterns: &[String]) -> Result<Vec<FilePattern>> {
         .collect()
 }
 
-pub(crate) fn logical_dir(
+pub fn logical_dir(
     patterns: &[FilePattern],
     dir: &std::path::Path,
 ) -> (std::path::PathBuf, Option<String>) {
@@ -292,7 +292,7 @@ pub(crate) fn logical_dir(
     (out, last_order)
 }
 
-pub(crate) fn extract(patterns: &[FilePattern], path_key: &str) -> Option<FileMatch> {
+pub fn extract(patterns: &[FilePattern], path_key: &str) -> Option<FileMatch> {
     let name = path_key.rsplit('/').next().unwrap_or(path_key);
     patterns.iter().find_map(|f| match f.spans_dirs {
         true => f.parse(path_key),

@@ -1,5 +1,5 @@
 use super::*;
-use grackle_source::config::Config;
+use grackle_config::Config;
 
 fn declared() -> grackle_db::filter::Schema {
     let mut s = grackle_db::filter::Schema::new();

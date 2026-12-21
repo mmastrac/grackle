@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use crate::passes::preview;
 use grackle_assemble::render::{self, Site};
 use grackle_assemble::theme;
+use grackle_config::Config;
 use grackle_markup::markdown::Doc;
 use grackle_model::SiteDb;
-use grackle_source::config::Config;
 
 pub mod bodies;
 pub mod emit;
@@ -261,13 +261,13 @@ pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Resu
     ))
 }
 
-pub(crate) fn part_fields(cfg: &Config) -> Vec<(String, grackle_source::schema::FieldType)> {
+pub(crate) fn part_fields(cfg: &Config) -> Vec<(String, grackle_config::schema::FieldType)> {
     cfg.schema
         .decls
         .iter()
         .filter_map(|(name, val)| {
             let ty = val.get("type")?.as_str()?;
-            Some((name.clone(), grackle_source::schema::FieldType::parse(ty)?))
+            Some((name.clone(), grackle_config::schema::FieldType::parse(ty)?))
         })
         .collect()
 }

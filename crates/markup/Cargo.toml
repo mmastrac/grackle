@@ -5,6 +5,7 @@ edition = "2021"
 description = "Markdown, highlighting and URL text"
 
 [dependencies]
+grackle-config = { workspace = true }
 grackle-db = { workspace = true }
 grackle-source = { workspace = true }
 anyhow = { workspace = true }

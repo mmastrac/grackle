@@ -3,12 +3,12 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use grackle_assemble::theme::{Scheme, Themes};
-use grackle_source::config::Config;
-use grackle_source::store::NotContent;
+use grackle_config::Config;
+use grackle_config::NotContent;
 
 pub struct ThemeCtx {
     root: PathBuf,
-    fields: Vec<(String, grackle_source::schema::FieldType)>,
+    fields: Vec<(String, grackle_config::schema::FieldType)>,
     not: NotContent,
     site_theme: Option<String>,
 }

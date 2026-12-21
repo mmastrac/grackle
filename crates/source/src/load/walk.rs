@@ -7,7 +7,7 @@ pub(crate) struct Declarations<'a> {
     pub sidecars: &'a Sidecars,
     pub schemas: &'a Schemas,
     pub dirs: &'a [filename::FilePattern],
-    pub not_content: &'a store::NotContent,
+    pub not_content: &'a grackle_config::NotContent,
 }
 
 pub(crate) fn walk_site(
@@ -137,14 +137,14 @@ pub(crate) fn walk_site(
             }
             if let Some(sc) = sidecar {
                 for (k, v) in &sc.front.extra {
-                    if let Some(t) = yaml_scalar_to_toml(v) {
+                    if let Some(t) = yaml_to_toml(v) {
                         m.insert(k.clone(), t);
                     }
                 }
             }
             if let Some((fm, _)) = &early_fm {
                 for (k, v) in &fm.extra {
-                    if let Some(t) = yaml_scalar_to_toml(v) {
+                    if let Some(t) = yaml_to_toml(v) {
                         m.insert(k.clone(), t);
                     }
                 }
@@ -260,7 +260,12 @@ pub(crate) fn walk_site(
         let schema = schemas.resolve(scope.name, &parent);
         let identity_path = sidecar.map_or(f.path.as_path(), |sc| sc.path.as_path());
         let mut checked = schema::validate(&schema, &fm.extra, identity_path)?;
-        schema::cascade_front(&schema, &fm, &mut checked, identity_path)?;
+        let front = [
+            ("theme", fm.theme.as_deref()),
+            ("shell", fm.shell.as_deref()),
+            ("slot", fm.slot.as_deref()),
+        ];
+        schema::cascade_front(&schema, front, &mut checked, identity_path)?;
         if let Some(m) = &extracted {
             for (field, iso) in filename::dates_from_captures(&m.captures)? {
                 if checked.values.contains_key(&field) {
@@ -320,7 +325,7 @@ pub(crate) fn walk_site(
             }
         };
 
-        let rendered = crate::shell::renders(f.has_front_matter, worn.shell.as_deref());
+        let rendered = grackle_config::shell::renders(f.has_front_matter, worn.shell.as_deref());
         if rendered && object_shaped {
             bail!(
                 "{}: shell = {:?} would render this file as a document, and its \
@@ -352,7 +357,7 @@ pub(crate) fn walk_site(
             (None, true) => Some(implied_title(&slug)),
             (None, false) => None,
         };
-        if let Some(sh) = crate::shell::degenerate(has_identity, worn.shell.as_deref()) {
+        if let Some(sh) = grackle_config::shell::degenerate(has_identity, worn.shell.as_deref()) {
             warnings.push(degenerate_warning(&f.rel, sh, &implied_title(&slug)));
         }
 
@@ -503,7 +508,7 @@ pub(crate) fn resolve_image_fields(db: &SiteDb, schemas: &Schemas) -> Result<()>
         let dir = logical.parent().unwrap_or(Path::new("")).to_path_buf();
         let declared = schemas.resolve(&row.collection, &dir);
         for (name, ty) in &declared {
-            if *ty != crate::schema::FieldType::Image {
+            if *ty != grackle_config::schema::FieldType::Image {
                 continue;
             }
             let Some(grackle_db::Value::Str(target)) = row.fields.get(*name) else {
@@ -529,7 +534,7 @@ pub(crate) fn resolve_image_fields(db: &SiteDb, schemas: &Schemas) -> Result<()>
     Ok(())
 }
 
-fn yaml_scalar_to_toml(v: &serde_yaml_ng::Value) -> Option<toml::Value> {
+fn yaml_to_toml(v: &serde_yaml_ng::Value) -> Option<toml::Value> {
     use serde_yaml_ng::Value as Y;
     match v {
         Y::Bool(b) => Some(toml::Value::Boolean(*b)),

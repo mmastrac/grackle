@@ -111,7 +111,7 @@ pub(crate) fn index_seg(i: usize) -> String {
 }
 
 pub(crate) fn collection_seg(entry: &toml::Value) -> String {
-    crate::config::collection_key(entry).unwrap_or_else(|| "?".to_string())
+    crate::collection_key(entry).unwrap_or_else(|| "?".to_string())
 }
 
 const COMMENT_COL: usize = 46;

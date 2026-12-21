@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use crate::pipeline::{Backlink, PageBody, SiteOutput, Stats};
 use grackle_assemble::render::Site;
 use grackle_assemble::theme;
+use grackle_config::{Config, View};
 use grackle_markup::markdown::Doc;
 use grackle_model::{Route, SiteDb};
-use grackle_source::config::{Config, View};
 
 pub mod listing;
 pub mod preview;

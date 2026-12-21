@@ -139,23 +139,3 @@ impl RouteTokens<'_> {
         )
     }
 }
-
-pub(crate) fn tidy(url: String) -> String {
-    let mut out = String::with_capacity(url.len());
-    let mut prev_slash = false;
-    for ch in url.chars() {
-        if ch == '/' {
-            if prev_slash {
-                continue;
-            }
-            prev_slash = true;
-        } else {
-            prev_slash = false;
-        }
-        out.push(ch);
-    }
-    if !out.starts_with('/') {
-        out.insert(0, '/');
-    }
-    out
-}

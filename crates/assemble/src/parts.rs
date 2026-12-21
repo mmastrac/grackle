@@ -228,7 +228,7 @@ pub(crate) fn crumb_stream(trail: Vec<(String, Option<String>)>) -> Part {
 }
 
 fn pill_stream(
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     p: &Row,
     field: &str,
     child: &'static str,
@@ -268,7 +268,7 @@ fn pill_keys(shape: &[(&'static str, PartType)]) -> Option<(&'static str, &'stat
 }
 
 fn neighbor_from_row(
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     schemas: &Schemas,
     resolve_asset: &dyn Fn(&str) -> String,
     row: &Row,
@@ -295,7 +295,7 @@ fn relation_group(name: &str, label: &str, items: Vec<PartMap>) -> Option<PartMa
 }
 
 pub fn relation_groups(
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     db: &grackle_model::SiteDb,
     schemas: &Schemas,
     resolve_asset: &dyn Fn(&str) -> String,
@@ -397,7 +397,7 @@ pub fn document(
 }
 
 pub(crate) fn tree_trail(
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     locale: &str,
     home: &str,
     title: &str,
@@ -416,7 +416,7 @@ pub(crate) fn tree_trail(
 
 #[allow(clippy::too_many_arguments)]
 pub fn document_tree(
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     locale: &str,
     home: &str,
     title: &str,
@@ -511,7 +511,7 @@ fn record_part_map(
 }
 
 pub fn from_row(
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     schemas: &Schemas,
     resolve_asset: &dyn Fn(&str) -> String,
     row: &Row,
@@ -525,7 +525,7 @@ pub fn from_row(
 }
 
 pub(crate) fn fill_from_fields(
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     m: &mut PartMap,
     row: &Row,
     schemas: &Schemas,
@@ -698,7 +698,7 @@ fn set_url_with_dims(
 
 #[allow(clippy::too_many_arguments)]
 fn fill_computed(
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     m: &mut PartMap,
     row: &Row,
     decl: &[(&'static str, PartType)],
@@ -734,11 +734,11 @@ fn db_outline_to_node(n: grackle_db::OutlineNode) -> crate::outline::Node {
 }
 
 fn computed_field_exprs<'a>(
-    cfg: &'a grackle_source::config::Config,
+    cfg: &'a grackle_config::Config,
     view: Option<&str>,
     ty: grackle_db::Type,
 ) -> Vec<(&'a str, grackle_db::FieldExpr)> {
-    let named: Vec<(&str, &grackle_source::config::Field)> = match view {
+    let named: Vec<(&str, &grackle_config::Field)> = match view {
         Some(v) => cfg.fields_for(v).into_iter().collect(),
         None => cfg
             .schema_fields()

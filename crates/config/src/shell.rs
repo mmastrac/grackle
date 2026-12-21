@@ -5,7 +5,7 @@ pub(crate) const MAP: &[&str] = &["raw", "html", "light_html"];
 
 pub(crate) const FOLD: &[&str] = &["atom", "sitemap", "search"];
 
-pub(crate) const VIEW_DEFAULT: &str = "html";
+pub const VIEW_DEFAULT: &str = "html";
 
 pub(crate) const DOCUMENT: &[&str] = &["html", "light_html"];
 
@@ -17,7 +17,7 @@ pub(crate) fn is_document(name: &str) -> bool {
     DOCUMENT.contains(&name)
 }
 
-pub(crate) fn renders(has_block: bool, shell: Option<&str>) -> bool {
+pub fn renders(has_block: bool, shell: Option<&str>) -> bool {
     has_block || shell.is_some_and(is_document)
 }
 
@@ -42,7 +42,7 @@ fn eats(name: &str) -> &'static str {
     }
 }
 
-pub(crate) fn check_row(name: &str, whose: &Path) -> Result<()> {
+pub fn check_row(name: &str, whose: &Path) -> Result<()> {
     if is_map(name) {
         return Ok(());
     }

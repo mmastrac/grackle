@@ -5,7 +5,7 @@ use grackle_model::{Pool, RelLabel, Relation, Row, SiteDb, WALK_RELATIONS};
 
 use crate::embed::Vector;
 use crate::walk;
-use grackle_source::config::Config;
+use grackle_config::Config;
 
 type Backlinks = HashMap<String, Vec<(String, String, Option<chrono::NaiveDate>)>>;
 

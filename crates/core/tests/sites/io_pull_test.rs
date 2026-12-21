@@ -1,7 +1,7 @@
+use grackle_config::Config;
 use grackle_core::pipeline::emit::Trees;
 use grackle_core::pipeline::{self, pull};
 use grackle_model::{Key, SiteDb};
-use grackle_source::config::Config;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

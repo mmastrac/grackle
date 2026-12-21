@@ -3,7 +3,7 @@ mod walk;
 
 use anyhow::{bail, Context, Result};
 use chrono::NaiveDate;
-use globset::{Glob, GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobMatcher, GlobSet};
 use rayon::prelude::*;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -12,12 +12,13 @@ use std::path::{Path, PathBuf};
 use grackle_db::template;
 use grackle_model::{AxisMember, Route, Row, SiteDb};
 
-use crate::config::{Collection, Config};
-use crate::filename;
-use crate::markers::{Defaults, Markers};
-use crate::schema::{self, Schemas};
+use crate::markers::Markers;
 use crate::sidecar::Sidecars;
 use crate::store;
+use grackle_config::filename;
+use grackle_config::schema::{self, Schemas};
+use grackle_config::{pairing_coord, select_path, spends, tidy, Coord, Defaults};
+use grackle_config::{Collection, Config};
 
 mod rules;
 mod tokens;
@@ -77,63 +78,6 @@ fn row_axes(
         .filter(|n| !file_spent.contains(n.as_str()))
         .map(|name| grackle_model::RowAxis { name: name.clone() })
         .collect()
-}
-
-pub fn spends(tmpl: &str, axis: &str) -> bool {
-    tmpl.contains(&format!("{{{axis}}}")) || tmpl.contains(&format!("{{axis:{axis}}}"))
-}
-
-pub(crate) fn fill_axis(tmpl: &str, axis: &str, value: &str) -> String {
-    tmpl.replace(&format!("{{{axis}}}"), value)
-        .replace(&format!("{{axis:{axis}}}"), value)
-}
-
-pub struct Coord<'a> {
-    pub axis: &'a str,
-    pub value: &'a str,
-    pub canonical: bool,
-}
-
-pub fn select_path(templates: &[String], coords: &[Coord]) -> Result<String> {
-    let required: Vec<&str> = coords
-        .iter()
-        .filter(|c| !c.canonical)
-        .map(|c| c.axis)
-        .collect();
-    let tmpl = templates
-        .iter()
-        .filter(|t| required.iter().all(|r| spends(t, r)))
-        .min_by_key(|t| coords.iter().filter(|c| spends(t, c.axis)).count())
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "no route template spends {required:?} together; add one that does\n  \
-                 templates: {templates:?}"
-            )
-        })?;
-    let mut url = tmpl.clone();
-    for c in coords.iter().filter(|c| spends(tmpl, c.axis)) {
-        url = fill_axis(&url, c.axis, c.value);
-    }
-    Ok(tidy(url))
-}
-
-fn build_globset<S: AsRef<str>>(pats: &[S]) -> Result<GlobSet> {
-    let mut b = GlobSetBuilder::new();
-    for p in pats {
-        let p = p.as_ref();
-        b.add(Glob::new(p).with_context(|| format!("bad glob {p:?}"))?);
-    }
-    Ok(b.build()?)
-}
-
-impl Config {
-    pub fn not_content(&self) -> Result<store::NotContent> {
-        self.files.check()?;
-        Ok(store::NotContent::new(
-            build_globset(&self.files.exclude_globs())?,
-            build_globset(&self.files.include)?,
-        ))
-    }
 }
 
 pub(crate) enum Source {
@@ -234,23 +178,10 @@ fn with_logical(physical: &Path, logical: &str) -> PathBuf {
 
 fn under_themes(rel: &Path) -> bool {
     let mut parts = rel.components();
-    parts.next().is_some_and(|c| c.as_os_str() == store::THEMES) && parts.next().is_some()
-}
-
-pub(crate) fn pairing_coord<'a>(
-    cfg: &'a Config,
-    templates: &[impl AsRef<str>],
-    value: &'a str,
-) -> Option<Coord<'a>> {
-    let (axis, a) = cfg.pairing_axis()?;
-    if !templates.iter().any(|t| spends(t.as_ref(), axis)) {
-        return None;
-    }
-    Some(Coord {
-        axis,
-        value,
-        canonical: value == a.canonical().unwrap_or(""),
-    })
+    parts
+        .next()
+        .is_some_and(|c| c.as_os_str() == grackle_config::THEMES)
+        && parts.next().is_some()
 }
 
 fn canonical_url(
@@ -483,8 +414,8 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
                 continue;
             };
             let (tmpl, promise) = match (v.content.as_deref(), v.default_content.as_deref()) {
-                (Some(c), _) if crate::config::is_templated(c) => (c, true),
-                (_, Some(d)) if crate::config::is_templated(d) => (d, false),
+                (Some(c), _) if grackle_config::is_templated(c) => (c, true),
+                (_, Some(d)) if grackle_config::is_templated(d) => (d, false),
                 _ => continue,
             };
             let cp = template::render(tmpl, |tok| {

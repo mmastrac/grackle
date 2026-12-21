@@ -3,7 +3,7 @@ use super::*;
 #[cfg(debug_assertions)]
 #[test]
 fn null_theme_complete() {
-    let cfg = grackle_source::config::Config::load(
+    let cfg = grackle_config::Config::load(
         &crate::root_test::workspace_root().join("examples/field-notes/grackle.toml"),
     )
     .expect("grackle.toml loads");

@@ -8,9 +8,9 @@ use crate::pipeline::types::PageBody;
 use crate::tags;
 use grackle_assemble::render::Site;
 use grackle_assemble::theme;
+use grackle_config::Config;
 use grackle_markup::markdown::Doc;
 use grackle_model::{Row, SiteDb};
-use grackle_source::config::Config;
 use grackle_source::store::split_front_matter;
 
 fn widget_heads(cfg: &Config, used: &std::collections::BTreeSet<String>) -> Vec<String> {

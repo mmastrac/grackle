@@ -5,9 +5,9 @@ edition = "2021"
 description = "Facts, routes and URL sets of a loaded site"
 
 [dependencies]
+grackle-config = { workspace = true }
 grackle-db = { workspace = true }
 grackle-model = { workspace = true }
-grackle-source = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = "1"

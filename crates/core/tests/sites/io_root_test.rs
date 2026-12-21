@@ -34,8 +34,7 @@ fn render_stats(
     grackle_core::pipeline::SiteOutput,
     grackle_core::pipeline::Stats,
 ) {
-    let cfg =
-        grackle_source::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
+    let cfg = grackle_config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
     let mut db = grackle_source::load(&cfg).expect("the site loads");
     let out = grackle_core::pipeline::render_site(&cfg, &mut db).expect("the site renders");
     let _ = std::fs::remove_dir_all(dir.join("_cache"));

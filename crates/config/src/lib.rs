@@ -1,10 +1,18 @@
 mod effective;
+pub mod filename;
+mod not_content;
+mod paths;
+pub mod schema;
+mod shape;
+pub mod shell;
 mod types;
 mod validate;
 
+pub use not_content::*;
+pub use paths::*;
 pub use types::*;
 
-use crate::config::effective::{Prov, Trace};
+use crate::effective::{Prov, Trace};
 use crate::shape::Shaped;
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -135,7 +143,7 @@ impl Config {
                 (merged, _, _) = project(merged, name, &mut trace)?;
             }
         }
-        Ok(crate::config::effective::render(
+        Ok(crate::effective::render(
             &merged,
             &trace,
             &preamble,
@@ -316,7 +324,7 @@ impl Config {
     pub fn is_file_axis(&self, name: &str) -> bool {
         self.collections
             .values()
-            .any(|c| c.file.iter().any(|f| crate::load::spends(f, name)))
+            .any(|c| c.file.iter().any(|f| crate::spends(f, name)))
     }
 
     pub fn axis_on(
@@ -876,10 +884,10 @@ impl Config {
             .map(|tmpl| archive_route_fill(tmpl, field, &slug, pairing))
             .collect();
         let rendered = rendered.ok()?;
-        let coords: Vec<_> = crate::load::pairing_coord(self, &rendered, axis_value)
+        let coords: Vec<_> = crate::pairing_coord(self, &rendered, axis_value)
             .into_iter()
             .collect();
-        crate::load::select_path(&rendered, &coords).ok()
+        crate::select_path(&rendered, &coords).ok()
     }
 
     pub fn embedding_field(&self) -> Option<(String, grackle_db::FieldExpr)> {

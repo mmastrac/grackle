@@ -1,13 +1,8 @@
 use anyhow::{bail, Result};
-use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-pub type Defaults = BTreeMap<String, toml::Value>;
-
-#[derive(Debug, Deserialize)]
-#[serde(transparent)]
-pub struct MarkerDef(pub Defaults);
+use grackle_config::{Defaults, MarkerDef};
 
 type Writers = HashMap<PathBuf, BTreeMap<String, String>>;
 
@@ -32,7 +27,7 @@ impl Markers {
         root: &Path,
         cfg: &BTreeMap<String, MarkerDef>,
         gitignore: bool,
-        not_content: &crate::store::NotContent,
+        not_content: &grackle_config::NotContent,
     ) -> Result<Self> {
         let mut m = Markers {
             names: cfg.keys().cloned().collect(),

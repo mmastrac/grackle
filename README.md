@@ -43,6 +43,7 @@ It supports more advanced features as well:
 <tr><td colspan="3"><a href="crates"><b>crates/</b></a></td></tr>
 <tr><td>&emsp;<a href="crates/assemble">assemble/</a></td><td>grackle-assemble</td><td>Binds rows into theme fragments and page heads</td></tr>
 <tr><td>&emsp;<a href="crates/cli">cli/</a></td><td>grackle</td><td>The grackle command line</td></tr>
+<tr><td>&emsp;<a href="crates/config">config/</a></td><td>grackle-config</td><td>What a site declares: config, schemas and shells</td></tr>
 <tr><td>&emsp;<a href="crates/core">core/</a></td><td>grackle-core</td><td>Renders a loaded site into output files</td></tr>
 <tr><td>&emsp;<a href="crates/db">db/</a></td><td>grackle-db</td><td>Tables, indexes, views and the filter language</td></tr>
 <tr><td>&emsp;<a href="crates/graph">graph/</a></td><td>grackle-graph</td><td>Links, trails, walks and related rows</td></tr>
@@ -53,6 +54,6 @@ It supports more advanced features as well:
 <tr><td>&emsp;<a href="crates/search-core">search-core/</a></td><td>grackle-search-core</td><td>Builds and queries the search index</td></tr>
 <tr><td>&emsp;<a href="crates/search-wasm">search-wasm/</a></td><td>grackle-search-wasm</td><td>The search index for browsers</td></tr>
 <tr><td>&emsp;<a href="crates/serve">serve/</a></td><td>grackle-serve</td><td>The development server</td></tr>
-<tr><td>&emsp;<a href="crates/source">source/</a></td><td>grackle-source</td><td>Reads config and content into the site database</td></tr>
+<tr><td>&emsp;<a href="crates/source">source/</a></td><td>grackle-source</td><td>Loads content into the site database</td></tr>
 <tr><td>&emsp;<a href="crates/testkit">testkit/</a></td><td>grackle-testkit</td><td>Writes throwaway sites for tests</td></tr>
 </table>

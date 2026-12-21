@@ -5,6 +5,7 @@ edition = "2021"
 description = "The development server"
 
 [dependencies]
+grackle-config = { workspace = true }
 grackle-core = { workspace = true }
 grackle-graph = { workspace = true }
 grackle-inspect = { workspace = true }

@@ -2,12 +2,12 @@ use anyhow::Result;
 use std::collections::HashMap;
 
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
+use grackle_config::Config;
 use grackle_markup::markdown::Doc;
 use grackle_model::{Row, SiteDb};
-use grackle_source::config::Config;
 
 fn search_doc(
-    exprs: &grackle_source::config::SearchExprs,
+    exprs: &grackle_config::SearchExprs,
     p: &Row,
     content: grackle_db::Content,
 ) -> grackle_search_core::SearchDoc {

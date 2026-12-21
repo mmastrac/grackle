@@ -5,6 +5,7 @@ edition = "2021"
 description = "Links, trails, walks and related rows"
 
 [dependencies]
+grackle-config = { workspace = true }
 grackle-db = { workspace = true }
 grackle-markup = { workspace = true }
 grackle-model = { workspace = true }
