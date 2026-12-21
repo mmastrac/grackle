@@ -176,7 +176,7 @@ fn fixtures() {
         panic!(
             "{} fixture problem(s) across {} fixture(s):\n  {}\n\n\
              If the change is intentional, re-bless with:\n  \
-             UPDATE_EXPECT=1 cargo test --test fixtures\n\
+             UPDATE_EXPECT=1 cargo test --test fixtures_test\n\
              then read the diff before committing it.",
             problems.len(),
             names.len(),
