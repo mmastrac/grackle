@@ -1257,7 +1257,6 @@ dependencies = [
  "grackle-media",
  "grackle-model",
  "grackle-source",
- "grackle-testkit",
  "grass",
  "serde",
  "serde_json",
@@ -1269,7 +1268,6 @@ name = "grackle-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "blake3",
  "chrono",
  "grackle-assemble",
  "grackle-db",

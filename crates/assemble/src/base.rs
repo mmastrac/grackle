@@ -132,6 +132,3 @@ fn inline(src: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod base_test;

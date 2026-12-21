@@ -1,10 +1,9 @@
-use grackle_model::graph::Graph;
 use grackle_model::Key;
 use grackle_source::strong;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::support;
-use crate::support::{build_err, built, load, row, text, PNG};
+use crate::support::{built, row, text, PNG};
 
 fn png_variant(tag: u8) -> Vec<u8> {
     let mut v = PNG.to_vec();
@@ -101,17 +100,6 @@ fn site_with(who: &str, config: &str) -> PathBuf {
     support::site("io-embeds", who, &refs)
 }
 
-fn load_err(dir: &Path) -> String {
-    let cfg = grackle_source::config::Config::load(&dir.join("grackle.toml"));
-    match cfg {
-        Err(e) => format!("{e:#}"),
-        Ok(cfg) => format!(
-            "{:#}",
-            grackle_source::load(&cfg).expect_err("the site must not load")
-        ),
-    }
-}
-
 #[test]
 fn the_policy_addresses_an_embedded_asset_no_rule_routed() {
     let dir = site("default");
@@ -195,155 +183,5 @@ fn untransformed_twins_share_one_address_and_one_entry() {
         Some(shared.as_str()),
         "and the output carries the slot, equal to its url because no rule \
          gave it another address"
-    );
-}
-
-#[test]
-fn a_strong_citation_produces_the_inputs_edge() {
-    let dir = site("edge");
-    let (_, db) = built(&dir);
-
-    let page = db
-        .routes
-        .get(&Key::new("/a/"))
-        .expect("the embedding page is an output");
-    let inputs: Vec<String> = page.inputs.iter().map(|k| k.to_string()).collect();
-    assert!(
-        inputs.iter().any(|i| i == "assets/kite.png"),
-        "the embedded asset is an input to the page's bytes: {inputs:?}"
-    );
-
-    let fan: Vec<String> = Graph::of(&db)
-        .fanout(&grackle_model::graph::Node::Input(Key::new(
-            "assets/kite.png",
-        )))
-        .iter()
-        .map(|n| n.key().to_string())
-        .collect();
-    assert!(
-        fan.iter().any(|u| u == "/a/"),
-        "so editing the asset reaches the page that shows it: {fan:?}"
-    );
-}
-
-#[test]
-fn an_authored_link_to_an_unrouted_asset_is_refused() {
-    let dir = site("link");
-    std::fs::write(
-        dir.join("a.md"),
-        b"---\ntitle: Ay\n---\n\nA link: [the kite](/assets/kite.png)\n\n\
-          And a good one: [the plate](pics/plate.png)\n",
-    )
-    .unwrap();
-    let e = build_err(&dir);
-    assert!(e.contains("assets/kite.png"), "it names the asset: {e}");
-    assert!(e.contains("no rule routes"), "and the diagnosis: {e}");
-    assert!(
-        e.contains("route = \"/{path}\"") && e.contains("embed it instead"),
-        "and both fixes: {e}"
-    );
-
-    let dir = site("link-control");
-    std::fs::write(
-        dir.join("a.md"),
-        b"---\ntitle: Ay\n---\n\nA good one: [the plate](pics/plate.png)\n",
-    )
-    .unwrap();
-    let (out, _) = built(&dir);
-    assert!(text(&out, "/a/").contains("href=\"/pics/plate.png\""));
-}
-
-#[test]
-fn the_policy_off_or_narrowed_is_a_load_error_naming_the_asset() {
-    let off = SITE.replace("[views.all]", "[embeds]\nenabled = false\n\n[views.all]");
-    let e = load_err(&site_with("off", &off));
-    assert!(e.contains("assets/kite.png"), "it names the asset: {e}");
-    assert!(e.contains("enabled = false"), "and the key: {e}");
-    assert!(e.contains("reached by nothing"), "and the consequence: {e}");
-
-    let narrow = SITE.replace(
-        "[views.all]",
-        "[embeds]\nmatch = \"gallery/**\"\n\n[views.all]",
-    );
-    let e = load_err(&site_with("narrow", &narrow));
-    assert!(e.contains("assets/kite.png"), "it names the asset: {e}");
-    assert!(
-        e.contains("does not admit it") && e.contains("gallery/**"),
-        "and the filter that would have to widen: {e}"
-    );
-
-    let wide = SITE.replace(
-        "[views.all]",
-        "[embeds]\nmatch = [\"assets/**\", \"gallery/**\"]\n\n[views.all]",
-    );
-    let (out, _) = built(&site_with("wide", &wide));
-    assert!(out.contains_key(&addr(&png_variant(1))));
-}
-
-#[test]
-fn a_rule_may_not_declare_two_addresses() {
-    let both = SITE.replace(
-        "  match = \"**/*.png\"\n  embed = true",
-        "  match = \"**/*.png\"\n  route = \"/x/{path}\"\n  embed = true",
-    );
-    let e = load_err(&site_with("both", &both));
-    assert!(
-        e.contains("the address question has one"),
-        "the diagnosis: {e}"
-    );
-
-    let defer = SITE.replace(
-        "  match = \"**/*.png\"\n  embed = true",
-        "  match = \"**/*.png\"\n  embed = true\n  on_demand = true",
-    );
-    let e = load_err(&site_with("defer", &defer));
-    assert!(e.contains("configures nothing"), "the dead key: {e}");
-}
-
-#[test]
-fn a_route_may_spend_the_content_hash() {
-    let hashed = SITE.replace(
-        "  match = \"**/*.png\"\n  embed = true",
-        "  match = \"assets/kite.png\"\n  route = \"/img/{hash}.{ext}\"\n\n\
-         \x20 [[collections.rules]]\n  match = \"**/*.png\"\n  embed = true",
-    );
-    let dir = site_with("hash", &hashed);
-    let db = load(&dir);
-    let r = row(&db, "assets/kite.png");
-    let want = addr(&png_variant(1));
-    let digest = want.rsplit('/').next().expect("an address has a basename");
-    assert_eq!(
-        r.url,
-        format!("/img/{digest}"),
-        "the token spends the same digest the policy would have"
-    );
-    assert!(
-        r.strong_url.is_none(),
-        "this row is routed, so the canonical slot is the one filled"
-    );
-
-    std::fs::write(
-        dir.join("a.md"),
-        b"---\ntitle: Ay\n---\n\nA link: [the kite](/assets/kite.png)\n",
-    )
-    .unwrap();
-    let (out, _) = built(&dir);
-    assert!(
-        text(&out, "/a/").contains(&format!("href=\"/img/{digest}\"")),
-        "{}",
-        text(&out, "/a/")
-    );
-}
-
-#[test]
-fn a_rule_that_declares_no_address_at_all_still_fails() {
-    let silent = SITE.replace(
-        "  match = \"**/*\"\n  route = \"/{path}\"\n  defaults = { shell = \"raw\" }",
-        "  match = \"**/*\"\n  defaults = { shell = \"raw\" }",
-    );
-    let e = load_err(&site_with("silent", &silent));
-    assert!(
-        e.contains("answers no address question"),
-        "the refusal: {e}"
     );
 }

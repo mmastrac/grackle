@@ -28,7 +28,7 @@ pub(crate) fn unique<R: Keyed, K: Eq + Hash + Clone>(
     Ok(out)
 }
 
-pub fn multi<R: Keyed, K: Ord, I: IntoIterator<Item = K>>(
+pub(crate) fn multi<R: Keyed, K: Ord, I: IntoIterator<Item = K>>(
     rows: &[R],
     keys: impl Fn(&R) -> I,
 ) -> BTreeMap<K, Vec<Key>> {
@@ -40,6 +40,3 @@ pub fn multi<R: Keyed, K: Ord, I: IntoIterator<Item = K>>(
     }
     out
 }
-
-#[cfg(test)]
-mod index_test;

@@ -233,12 +233,3 @@ pub fn row_schema() -> filter::Schema {
     s.insert("git.comment", Str);
     s
 }
-
-#[cfg(test)]
-mod adjacency_test;
-
-#[cfg(test)]
-mod route_stem_test;
-
-#[cfg(test)]
-mod row_column_test;

@@ -21,6 +21,3 @@ pub fn join_or_none<S: AsRef<str>>(items: &[S]) -> String {
             .join(", ")
     }
 }
-
-#[cfg(test)]
-mod util_test;

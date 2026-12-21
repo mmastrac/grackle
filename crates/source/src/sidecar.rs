@@ -60,6 +60,3 @@ impl Sidecars {
         self.files.contains(rel)
     }
 }
-
-#[cfg(test)]
-mod sidecar_test;

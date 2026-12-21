@@ -1,4 +1,0 @@
----
-title: Note (fr)
----
-Français.

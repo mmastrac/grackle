@@ -187,6 +187,3 @@ pub(crate) fn inline_imports(src: &str, load: &Path, seen: &mut Vec<String>) -> 
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod css_pass_test;

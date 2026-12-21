@@ -47,14 +47,6 @@ impl Graph {
         self.edges.push(Edge { from, to, demand });
     }
 
-    pub fn node_count(&self) -> usize {
-        self.nodes.len()
-    }
-
-    pub fn edge_count(&self) -> usize {
-        self.edges.len()
-    }
-
     pub fn has(&self, n: &Node) -> bool {
         self.nodes.contains(n)
     }

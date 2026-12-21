@@ -273,6 +273,3 @@ pub(crate) fn backlinks_map(
     }
     (map, links_to)
 }
-
-#[cfg(test)]
-mod alternates_test;

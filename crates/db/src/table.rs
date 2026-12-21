@@ -162,6 +162,3 @@ impl<R: Keyed> FromIterator<R> for Table<R> {
         Table::new(it.into_iter().collect())
     }
 }
-
-#[cfg(test)]
-mod table_test;

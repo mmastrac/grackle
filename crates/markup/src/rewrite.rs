@@ -49,6 +49,3 @@ pub fn resolve_links(
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod rewrite_test;

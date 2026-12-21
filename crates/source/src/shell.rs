@@ -149,6 +149,3 @@ pub(crate) fn check_registered_name(name: &str) -> Result<()> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod shell_test;

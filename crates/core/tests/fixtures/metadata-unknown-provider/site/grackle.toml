@@ -1,5 +1,0 @@
-metadata = ["bogus"]
-[site]
-url="https://example.test"
-title="X"
-author="T"

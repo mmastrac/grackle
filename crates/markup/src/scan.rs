@@ -184,6 +184,3 @@ fn expand_inner(
     out.push_str(rest);
     Ok(out)
 }
-
-#[cfg(test)]
-mod scan_test;

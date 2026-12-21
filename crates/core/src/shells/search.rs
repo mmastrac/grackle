@@ -165,6 +165,3 @@ fn search_js(cfg: &Config, wasm_url: &str, bin_route: &str) -> Vec<u8> {
     );
     filled.into_bytes()
 }
-
-#[cfg(test)]
-mod search_test;

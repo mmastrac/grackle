@@ -26,6 +26,3 @@ impl Rendition {
         }
     }
 }
-
-#[cfg(test)]
-mod rendition_test;

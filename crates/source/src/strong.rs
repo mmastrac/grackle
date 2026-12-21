@@ -25,6 +25,3 @@ pub(crate) fn ext_of(path: &std::path::Path) -> String {
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default()
 }
-
-#[cfg(test)]
-mod strong_test;

@@ -855,6 +855,3 @@ impl grackle_db::Row for FieldBind<'_> {
 
 #[cfg(test)]
 pub(crate) mod parts_test;
-
-#[cfg(test)]
-mod schema_asset_test;

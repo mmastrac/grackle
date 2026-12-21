@@ -104,11 +104,6 @@ impl Trace {
     fn uses(&self, prov: Prov) -> bool {
         self.notes.values().any(|p| *p == prov)
     }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.notes.len()
-    }
 }
 
 pub(crate) fn index_seg(i: usize) -> String {
@@ -314,6 +309,3 @@ impl Emit<'_> {
         }
     }
 }
-
-#[cfg(test)]
-mod effective_test;

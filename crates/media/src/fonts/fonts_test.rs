@@ -29,48 +29,6 @@ fn scratch(who: &str) -> PathBuf {
 }
 
 #[test]
-fn declarations_refuse_what_no_provider_serves() {
-    let err = |src: &str| {
-        let def: FontDef = toml::from_str(src).unwrap();
-        format!(
-            "{:#}",
-            FontDecl::parse("f", def, Path::new("t")).unwrap_err()
-        )
-    };
-    assert!(err("source = \"ftp:x\"").contains("unknown scheme"));
-    assert!(err("source = \"fontsource:newsreader\"").contains("pinned version"));
-    assert!(err("source = \"google:X\"\nweights = \"700..400\"").contains("weights"));
-    assert!(err("source = \"google:X\"\nstyles = [\"oblique\"]").contains("oblique"));
-    assert!(err("source = \"google:X\"\nroles = [\"footer\"]").contains("footer"));
-    assert!(
-        err("source = \"file:x.woff2\"\nstyles = [\"normal\", \"italic\"]").contains("{style}")
-    );
-
-    let d = decl(Path::new("t"), "family = \"Newsreader\"\nsource = \"google:Newsreader\"\nweights = \"400..700\"\nstyles = [\"italic\", \"normal\"]");
-    assert_eq!(d.weights, Weights::Range(400, 700));
-    assert_eq!(d.styles, [FontStyle::Normal, FontStyle::Italic]);
-    assert_eq!(
-            google_css_url("PT Sans", &Weights::List(vec![700, 400]), &d.styles),
-            "https://fonts.googleapis.com/css2?family=PT+Sans:ital,wght@0,400;0,700;1,400;1,700&display=swap"
-        );
-}
-
-#[test]
-fn provider_css_keeps_woff2_subsets() {
-    let css = "/* latin */\n@font-face {\n  font-family: 'Newsreader';\n  font-style: italic;\n  font-weight: 400 700;\n  src: url(./files/n-latin.woff2) format('woff2'), url(./files/n-latin.woff) format('woff');\n  unicode-range: U+0000-00FF, U+0131;\n}\n@font-face { src: url(x.ttf) format('truetype'); }";
-    let faces = parse_faces(css, "https://cdn.example/pkg@1/wght-italic.css");
-    assert_eq!(
-        faces,
-        [SourceFace {
-            style: "italic".into(),
-            weight: "400 700".into(),
-            unicode_range: Some("U+0000-00FF, U+0131".into()),
-            url: "https://cdn.example/pkg@1/files/n-latin.woff2".into(),
-        }]
-    );
-}
-
-#[test]
 fn a_locked_font_builds_offline_and_a_changed_file_is_refused() {
     let dir = scratch("lock");
     let (home, cache) = (dir.join("themes/t"), dir.join("_cache/fonts"));

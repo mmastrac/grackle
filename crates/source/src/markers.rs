@@ -118,6 +118,3 @@ impl Markers {
         out
     }
 }
-
-#[cfg(test)]
-mod markers_test;

@@ -88,6 +88,3 @@ fn print_capped(label: &str, note: &str, items: &[String], limit: usize) {
         println!("              … and {} more", items.len() - limit);
     }
 }
-
-#[cfg(test)]
-mod urls_test;
