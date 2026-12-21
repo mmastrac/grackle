@@ -1,7 +1,7 @@
 use grackle_model::{Row, SiteDb};
 use std::path::PathBuf;
 
-mod support;
+use crate::support;
 
 fn row_at<'a>(db: &'a SiteDb, url: &str) -> &'a Row {
     db.row_by_url(url)

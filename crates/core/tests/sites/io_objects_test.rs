@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-mod support;
-use support::{load, picture_count, render, row, text, PNG};
+use crate::support;
+use crate::support::{load, picture_count, render, row, text, PNG};
 
 fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-objects", who, files)

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-mod support;
+use crate::support;
 
 const HEAD: &str = "extends = \"none\"\n\
      [site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\

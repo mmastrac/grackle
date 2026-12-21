@@ -176,7 +176,7 @@ fn every_defaulted_scalar_is_printed() {
 }
 
 fn defaulted_scalars() -> Vec<String> {
-    defaulted_scalars_in(include_str!("../../source/src/config/types.rs"))
+    defaulted_scalars_in(include_str!("../../../source/src/config/types.rs"))
 }
 
 fn defaulted_scalars_in(src: &str) -> Vec<String> {

@@ -2,11 +2,11 @@ use grackle_model::graph::{Demand, Graph, Node};
 use grackle_model::Key;
 use std::path::PathBuf;
 
-mod support;
-use support::PNG;
-use support::{load, render_profile as built};
+use crate::support;
+use crate::support::PNG;
+use crate::support::{load, render_profile as built};
 
-const SITE: &str = r#"
+const HEAD: &str = r#"
 extends = "none"
 [site]
 url = "https://example.com"
@@ -17,31 +17,9 @@ author = "Tester"
 shell = { type = "string" }
 draft = { type = "bool" }
 
-[[collections]]
-name = "objects"
+"#;
 
-  # on-demand: the URL is computed at load, the output is minted only when
-  # the pull reaches it. grack.com's own images rule, minimised.
-  [[collections.rules]]
-  match = "pics/**/*.png"
-  route = "/{path}"
-  on_demand = true
-  defaults = { shell = "raw" }
-
-[[collections]]
-name = "entries"
-source = "."
-
-  [[collections.rules]]
-  match = { pattern = "**/*.md", front_matter = true }
-  route = "/{stem}/"
-  defaults = { shell = "html" }
-
-  [[collections.rules]]
-  match = "**/*"
-  route = "/{path}"
-  defaults = { shell = "raw" }
-
+const VIEWS: &str = r#"
 # A listing: its edges are its MEMBERS, rows every one of them.
 [views.list]
 path = "/list/"
@@ -68,8 +46,9 @@ force = { draft = true }
 "#;
 
 fn site(who: &str) -> PathBuf {
+    let toml = [HEAD, support::COLLECTIONS, VIEWS].concat();
     let files: &[(&str, &[u8])] = &[
-        ("grackle.toml", SITE.as_bytes()),
+        ("grackle.toml", toml.as_bytes()),
         (
             "a.md",
             b"---\ntitle: Ay\n---\nProse, and a picture: ![kite](/pics/kite.png)\n",

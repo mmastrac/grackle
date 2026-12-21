@@ -4,6 +4,10 @@ fn tree(who: &str, files: &[(&str, &str)]) -> PathBuf {
     grackle_testkit::site("slots", who, files)
 }
 
+fn pair(who: &str, first: (&str, &str), second: (&str, &str)) -> PathBuf {
+    tree(who, &[first, second])
+}
+
 #[test]
 fn single_paragraph_unwraps() {
     let (n, inline) = block_shape("<p>© 1998 <a href=\"/c/\">contact</a></p>\n");
@@ -36,12 +40,10 @@ fn multibyte_whitespace_separates_blocks() {
 
 #[test]
 fn two_fills_of_one_stem_in_one_directory_is_an_error() {
-    let dir = tree(
+    let dir = pair(
         "same-stem",
-        &[
-            (".slots/nav.md", "[home](/)"),
-            (".slots/nav.html", "<p><a href=\"/\">home</a></p>"),
-        ],
+        (".slots/nav.md", "[home](/)"),
+        (".slots/nav.html", "<p><a href=\"/\">home</a></p>"),
     );
     let e = SlotFills::load(&dir, &NotContent::none())
         .expect_err("one stem, two pipelines, one directory: nothing ranks them")
@@ -59,12 +61,10 @@ fn two_fills_of_one_stem_in_one_directory_is_an_error() {
 
 #[test]
 fn a_locale_suffix_is_a_different_slot_not_a_collision() {
-    let dir = tree(
+    let dir = pair(
         "locale",
-        &[
-            (".slots/nav.md", "default"),
-            (".slots/nav.fr.md", "français"),
-        ],
+        (".slots/nav.md", "default"),
+        (".slots/nav.fr.md", "français"),
     );
     let fills = SlotFills::load(&dir, &NotContent::none())
         .expect("nav.md beside nav.fr.md is the designed shape");
@@ -81,12 +81,10 @@ fn a_locale_suffix_is_a_different_slot_not_a_collision() {
 
 #[test]
 fn a_fill_naming_no_slot_is_reported_with_the_knowns() {
-    let dir = tree(
+    let dir = pair(
         "unknown-stem",
-        &[
-            (".slots/copyright.md", "© 1998"),
-            (".slots/copyrite.md", "© 1998, misspelt"),
-        ],
+        (".slots/copyright.md", "© 1998"),
+        (".slots/copyrite.md", "© 1998, misspelt"),
     );
     let fills =
         SlotFills::load(&dir, &NotContent::none()).expect("both stems load; only one is read");
@@ -128,12 +126,10 @@ fn a_localized_fill_is_known_when_its_locale_is() {
 
 #[test]
 fn the_same_stem_at_two_levels_is_still_nearest_wins() {
-    let dir = tree(
+    let dir = pair(
         "two-levels",
-        &[
-            (".slots/nav.md", "site nav"),
-            ("blog/.slots/nav.md", "blog nav"),
-        ],
+        (".slots/nav.md", "site nav"),
+        ("blog/.slots/nav.md", "blog nav"),
     );
     let fills = SlotFills::load(&dir, &NotContent::none())
         .expect("different levels are ranked by nearness");
@@ -152,12 +148,10 @@ fn the_same_stem_at_two_levels_is_still_nearest_wins() {
 
 #[test]
 fn an_excluded_directory_is_not_scanned_for_fills() {
-    let dir = tree(
+    let dir = pair(
         "excluded-fill",
-        &[
-            (".slots/nav.md", "site nav"),
-            ("vendor/.slots/nav.md", "vendored nav"),
-        ],
+        (".slots/nav.md", "site nav"),
+        ("vendor/.slots/nav.md", "vendored nav"),
     );
     let not = NotContent::from_globs(&["**/vendor"], &[]).unwrap();
     let fills = SlotFills::load(&dir, &not).expect("the site tree loads");

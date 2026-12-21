@@ -2,8 +2,8 @@ use grackle_db::filter::{Filter, Row as _, Value};
 use grackle_model::SiteDb;
 use std::path::PathBuf;
 
-mod support;
-use support::{built, load, row, PNG};
+use crate::support;
+use crate::support::{built, load, row, PNG};
 
 fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-join", who, files)

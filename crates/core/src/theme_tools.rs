@@ -19,7 +19,7 @@ impl ThemeCtx {
             let cfg = Config::load_profile(config_path, profile)?;
             return Ok(ThemeCtx {
                 root: cfg.root(),
-                fields: crate::pipeline::part_fields_from_cfg(&cfg),
+                fields: crate::pipeline::part_fields(&cfg),
                 not: cfg.not_content()?,
                 site_theme: cfg.site.theme.clone(),
             });

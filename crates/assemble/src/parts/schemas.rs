@@ -126,7 +126,7 @@ fn field_type_as_part(ty: &str) -> Option<PartType> {
     })
 }
 
-fn field_type_enum_as_part(ty: &grackle_source::schema::FieldType) -> PartType {
+fn part_of_field(ty: &grackle_source::schema::FieldType) -> PartType {
     use grackle_source::schema::FieldType as F;
     match ty {
         F::Str | F::Int | F::Date => PartType::Text,
@@ -196,7 +196,7 @@ fn overlay_fields(kinds: &mut KindSchemas, fields: &[(String, grackle_source::sc
         return;
     };
     for (name, ty) in fields {
-        let part_ty = field_type_enum_as_part(ty);
+        let part_ty = part_of_field(ty);
         let leaked: &'static str = Box::leak(name.clone().into_boxed_str());
         if parts.iter().any(|(n, _)| *n == leaked) {
             continue;

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-mod support;
+use crate::support;
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
@@ -176,7 +176,7 @@ fn fixtures() {
         panic!(
             "{} fixture problem(s) across {} fixture(s):\n  {}\n\n\
              If the change is intentional, re-bless with:\n  \
-             UPDATE_EXPECT=1 cargo test --test fixtures_test\n\
+             UPDATE_EXPECT=1 cargo test --test sites fixtures\n\
              then read the diff before committing it.",
             problems.len(),
             names.len(),

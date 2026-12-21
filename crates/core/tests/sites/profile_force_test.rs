@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-mod support;
+use crate::support;
 
 const HEAD: &str = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
                     [profiles.drafts.force]\nnoindex = true\n";
