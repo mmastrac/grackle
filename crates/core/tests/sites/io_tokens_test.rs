@@ -8,7 +8,7 @@ fn site(who: &str, files: &[(&str, &str)]) -> PathBuf {
 }
 
 #[test]
-fn an_undated_row_under_a_dated_template_names_the_file_and_the_rule() {
+fn undated_row_named() {
     let dir = site(
         "undated",
         &[

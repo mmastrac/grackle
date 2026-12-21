@@ -91,7 +91,7 @@ fn axis_db() -> SiteDb {
 }
 
 #[test]
-fn a_misspelled_axis_ships_literally_and_warns() {
+fn misspelled_axis_warns() {
     let cfg = cfg_with("axis:look");
     let db = axis_db();
     let space = LinkSpace::new(&cfg, &db, Path::new("."));

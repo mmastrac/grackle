@@ -97,7 +97,7 @@ fn shapes_site(who: &str) -> PathBuf {
 }
 
 #[test]
-fn every_row_shape_answers_output() {
+fn row_shapes_output() {
     let dir = shapes_site("shapes");
     let db = load(&dir);
 

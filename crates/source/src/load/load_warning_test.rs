@@ -12,7 +12,7 @@ fn warnings(dir: &Path) -> Vec<String> {
 const PAGE: &str = "---\ntitle: About\n---\n\nProse.\n";
 
 #[test]
-fn a_site_declared_rule_that_matches_nothing_warns() {
+fn dead_rule_warns() {
     let dir = site(
         "unmatched",
         &[

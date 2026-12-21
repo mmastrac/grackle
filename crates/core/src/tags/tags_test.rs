@@ -5,7 +5,7 @@ fn includes(who: &str, files: &[(&str, &str)]) -> PathBuf {
 }
 
 #[test]
-fn a_mutual_include_is_refused() {
+fn mutual_include_refused() {
     let dir = includes(
         "mutual",
         &[

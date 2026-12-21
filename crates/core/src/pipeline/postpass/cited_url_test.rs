@@ -1,7 +1,7 @@
 use super::{cited_urls, cited_urls_cited};
 
 #[test]
-fn a_spliced_view_is_not_a_citation_but_still_publishes() {
+fn spliced_view_publishes() {
     let html = r#"<a href="/blog/real/">real</a>
             <!--grackle:view--><a href="/blog/listed/">listed</a><img src="/hero.png"><!--/grackle:view-->"#;
     let cited = cited_urls_cited(html, "/", "https://grack.com");

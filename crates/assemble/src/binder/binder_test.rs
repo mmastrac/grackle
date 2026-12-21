@@ -20,7 +20,7 @@ fn source(name: &str, text: &str, file: &str) -> Source {
 }
 
 #[test]
-fn scalar_fill_escapes_and_html_is_trusted() {
+fn scalar_fill_escapes() {
     let f = frags(&[(
         "row",
         r#"<article><h2 data-slot="title"></h2><section data-slot="content"></section></article>"#,
@@ -37,7 +37,7 @@ fn scalar_fill_escapes_and_html_is_trusted() {
 }
 
 #[test]
-fn overlay_keeps_base_inlines_when_parent_is_replaced() {
+fn overlay_keeps_inlines() {
     let mut f = Fragments::parse(vec![source(
         "row",
         r#"<nav data-slot="crumbs" data-fragment="crumb"><span data-slot="label"></span></nav>"#,

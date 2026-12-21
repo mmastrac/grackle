@@ -14,7 +14,7 @@ fn declare(s: &mut Schemas, dir: &str, toml: &str) -> Result<()> {
 }
 
 #[test]
-fn a_schema_default_is_the_floor_of_the_ladder() {
+fn schema_default_lowest() {
     let mut s = schemas();
     s.set_site(
         "show_toc = { type = \"bool\", default = false }\n\

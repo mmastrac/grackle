@@ -38,7 +38,7 @@ fn corpus() -> Vec<SearchDoc> {
 }
 
 #[test]
-fn title_hits_outrank_body_mentions() {
+fn title_outranks_body() {
     let (idx, _) = build_index(&corpus());
     let hits = idx.search("bluetooth", 10);
     assert_eq!(hits[0].0, "/a/");
@@ -46,7 +46,7 @@ fn title_hits_outrank_body_mentions() {
 }
 
 #[test]
-fn last_token_is_a_live_prefix() {
+fn last_token_prefix() {
     let (idx, _) = build_index(&corpus());
     let hits = idx.search("blu", 10);
     assert_eq!(hits[0].0, "/a/");
@@ -56,7 +56,7 @@ fn last_token_is_a_live_prefix() {
 }
 
 #[test]
-fn round_trips_through_postcard() {
+fn postcard_round_trip() {
     let (idx, _) = build_index(&corpus());
     let bytes = idx.to_bytes();
     let back = Index::from_bytes(&bytes).unwrap();

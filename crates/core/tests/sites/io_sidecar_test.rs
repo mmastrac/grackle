@@ -19,7 +19,7 @@ fn site(whose: &str, files: &[(&str, &[u8])]) -> PathBuf {
 }
 
 #[test]
-fn a_sidecar_gives_an_image_identity_without_parsing_it() {
+fn sidecar_identifies_image() {
     let dir = site(
         "identity",
         &[
@@ -96,7 +96,7 @@ fn a_sidecar_gives_an_image_identity_without_parsing_it() {
 }
 
 #[test]
-fn editing_a_sidecar_moves_the_rows_version() {
+fn sidecar_edit_versions() {
     let dir = site(
         "version",
         &[

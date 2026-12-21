@@ -8,7 +8,7 @@ pub(crate) fn strip_charset(css: &str) -> &str {
     css.strip_prefix("@charset \"UTF-8\";\n").unwrap_or(css)
 }
 
-fn compile_theme_layer_fragment(
+fn compile_layer_fragment(
     text: &str,
     ctx_path: &Path,
     theme_dir: &Path,
@@ -65,11 +65,11 @@ pub(crate) fn css_pass(
         if let Some(src) = own {
             let text = std::fs::read_to_string(&src)?;
             let (_, _, body) = split_front_matter(&text);
-            compile_theme_layer_fragment(body, &src, m.dir, &mut layer, &mut imported, stats)?;
+            compile_layer_fragment(body, &src, m.dir, &mut layer, &mut imported, stats)?;
         }
         if !m.head_style.is_empty() {
             let root_html = m.dir.join("root.html");
-            compile_theme_layer_fragment(
+            compile_layer_fragment(
                 m.head_style,
                 &root_html,
                 m.dir,

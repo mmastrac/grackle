@@ -101,7 +101,7 @@ fn site_with(who: &str, config: &str) -> PathBuf {
 }
 
 #[test]
-fn the_policy_addresses_an_embedded_asset_no_rule_routed() {
+fn policy_addresses_unrouted() {
     let dir = site("default");
     let (out, db) = built(&dir);
 
@@ -142,7 +142,7 @@ fn the_policy_addresses_an_embedded_asset_no_rule_routed() {
 }
 
 #[test]
-fn untransformed_twins_share_one_address_and_one_entry() {
+fn twins_share_address() {
     let dir = site("twins");
     let (out, db) = built(&dir);
 

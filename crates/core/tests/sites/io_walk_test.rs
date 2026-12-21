@@ -45,7 +45,7 @@ fn published(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-fn a_declared_source_punches_through_the_underscore_skip_and_nothing_else_does() {
+fn source_beats_underscore() {
     let dir = site(
         "punch",
         &config(&[POSTS, OBJECTS, TREE]),

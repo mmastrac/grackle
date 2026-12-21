@@ -51,7 +51,7 @@ fn relation<'a>(rels: &'a [Relation], name: &str) -> &'a Relation {
 }
 
 #[test]
-fn the_engine_ands_nothing_onto_a_declared_predicate() {
+fn predicate_left_alone() {
     let refs = relation(&compile(POSTS_DEFAULTS).unwrap(), "earlier")
         .filter
         .referenced_fields();

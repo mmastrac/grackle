@@ -1,7 +1,7 @@
 use super::markdown_test::render_doc;
 
 #[test]
-fn concat_equals_whole_over_corpus() {
+fn concat_equals_whole() {
     let root = crate::root_test::workspace_root().join("examples/field-notes");
     let mut n = 0;
     let mut mismatched: Vec<String> = Vec::new();

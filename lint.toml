@@ -18,8 +18,6 @@ shape_steps = [[10, 3], [20, 2], [40, 1]]
 extensions = ["rs"]
 hash_comment_files = ["Cargo.toml", "*/Cargo.toml", ".github/*", "lint.toml"]
 warn_rules = [
-    "name-segments",
-    "placement",
     "thin-edge",
 ]
 min_repeat_statements = 4

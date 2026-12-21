@@ -18,7 +18,7 @@ fn embed_cfg() -> grackle_source::config::Config {
 }
 
 #[test]
-fn stale_vectors_serve_until_reprocessed() {
+fn stale_vectors_serve() {
     let dir = std::env::temp_dir().join(format!("grackle-embed-stale-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

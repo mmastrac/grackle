@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn a_non_ascii_path_keys_the_map() {
+fn non_ascii_path() {
     let dir = std::env::temp_dir().join("grackle-git-non-ascii");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();

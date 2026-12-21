@@ -29,7 +29,7 @@ fn scratch(who: &str) -> PathBuf {
 }
 
 #[test]
-fn a_locked_font_builds_offline_and_a_changed_file_is_refused() {
+fn locked_font_offline() {
     let dir = scratch("lock");
     let (home, cache) = (dir.join("themes/t"), dir.join("_cache/fonts"));
     std::fs::create_dir_all(&home).unwrap();
@@ -100,7 +100,7 @@ fn a_locked_font_builds_offline_and_a_changed_file_is_refused() {
 }
 
 #[test]
-fn a_local_font_resolves_per_style_from_the_theme_then_the_site() {
+fn local_font_order() {
     let dir = scratch("local");
     let home = dir.join("themes/t");
     std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();

@@ -69,7 +69,7 @@ fn inp(rel: &str) -> Node {
 }
 
 #[test]
-fn a_pool_fold_that_selects_itself_is_not_a_cycle() {
+fn self_fold_acyclic() {
     let dir = site("cycle");
     let db = load(&dir);
 
@@ -94,7 +94,7 @@ fn a_pool_fold_that_selects_itself_is_not_a_cycle() {
 }
 
 #[test]
-fn a_changed_inputs_bytes_move_only_inside_its_fanout() {
+fn bytes_move_fanout() {
     let dir = site("fanout");
     let (before, db) = built(&dir, None);
 
