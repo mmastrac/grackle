@@ -1,10 +1,3 @@
-//! Theme fragments: parse the HTML once, validate its slots against the
-//! part schemas, then fill it from part maps at render.
-//!
-//! A fragment is one `.html` file. Its stem is the fragment name, and the
-//! stem before the first `--` is the kind of part map it renders. The base
-//! theme's fragments load first and a theme directory overlays them by name.
-
 use anyhow::{bail, Result};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -48,8 +41,6 @@ struct Element {
     children: Vec<Node>,
     void: bool,
     line: usize,
-    /// Bytes between the open and close tag, as offsets into the parser's
-    /// source. `0..0` for a void element.
     inner: std::ops::Range<usize>,
 }
 
@@ -60,27 +51,18 @@ enum Attr {
 }
 
 #[derive(Debug)]
-/// One parsed fragment. `row.html` and `row--card.html` both render the
-/// `row` kind. A caller picks the variant with `render_with`, or a part
-/// map's face picks it per item.
 pub struct Fragment {
-    /// The kind this fragment renders: its name before the first `--`.
     pub kind: String,
     nodes: Vec<Node>,
 }
 
 #[derive(Debug, Default)]
-/// A theme's fragments by name. After `validate_against` passes, `render`
-/// cannot fail.
 pub struct Fragments {
     map: BTreeMap<String, Fragment>,
     files: BTreeMap<String, String>,
-    /// Insertion order. Schema derivation reads slots in this order, so part
-    /// order within a kind follows the first fragment that names each part.
     order: Vec<String>,
 }
 
-/// One fragment's text. `file` is the path error messages name.
 #[derive(Debug, Clone)]
 pub struct Source {
     pub name: String,
@@ -89,32 +71,22 @@ pub struct Source {
 }
 
 #[derive(Debug, Clone)]
-/// One part's uses across a kind's fragments. `Schemas::derive` infers the
-/// part type from it: a fragment target means Stream or Map, a url
-/// attribute means Url, anything else Text or Html.
 pub struct SlotUse {
-    /// The part name.
     pub part: String,
-    /// The first `data-fragment` target seen on this part.
     pub fragment: Option<String>,
-    /// Named by `data-slot-href` or `data-slot-src`.
     pub as_url_attr: bool,
-    /// Named by `data-slot`.
     pub as_content: bool,
 }
 
 impl Fragments {
-    /// Returns true when a fragment named `name` is loaded.
     pub fn has(&self, name: &str) -> bool {
         self.map.contains_key(name)
     }
 
-    /// Returns true when the `row--{face}` fragment is loaded.
     pub fn has_face(&self, face: &str) -> bool {
         self.has(&format!("row--{face}"))
     }
 
-    /// Sorted face names, from the `row--*` fragments.
     pub fn faces(&self) -> Vec<&str> {
         let mut faces: Vec<&str> = self
             .map
@@ -125,7 +97,6 @@ impl Fragments {
         faces
     }
 
-    /// Sorted kind names, one entry per kind.
     pub fn kinds(&self) -> Vec<&str> {
         let mut kinds: Vec<&str> = self.map.keys().map(|n| kind_of_name(n)).collect();
         kinds.sort_unstable();
@@ -133,16 +104,12 @@ impl Fragments {
         kinds
     }
 
-    /// Parses `sources` without validating slots. The schemas derive from the
-    /// parsed fragments, so validation waits for `validate_against`.
     pub fn parse(sources: Vec<Source>) -> Result<Fragments> {
         let mut f = Fragments::default();
         f.overlay(sources)?;
         Ok(f)
     }
 
-    /// Replaces or adds fragments from `sources`. A replaced fragment keeps
-    /// its position and the inline fragments its earlier version defined.
     pub fn overlay(&mut self, sources: Vec<Source>) -> Result<()> {
         for Source { name, text, file } in sources {
             let kind = kind_of_name(&name).to_string();
@@ -159,7 +126,6 @@ impl Fragments {
 
     fn extract_inlines(&mut self) {
         let mut i = 0;
-        // `order` grows while this runs.
         while i < self.order.len() {
             let name = self.order[i].clone();
             self.extract_inlines_in(&name);
@@ -183,8 +149,6 @@ impl Fragments {
         }
     }
 
-    /// Checks every fragment's kind, slots and attribute slots against
-    /// `schemas`. Errors name the file and line.
     pub fn validate_against(&self, schemas: &crate::parts::Schemas) -> Result<()> {
         for name in &self.order {
             let frag = &self.map[name];
@@ -201,7 +165,6 @@ impl Fragments {
         Ok(())
     }
 
-    /// Slot uses per kind, in load order then document order.
     pub fn slot_uses(&self) -> BTreeMap<String, Vec<SlotUse>> {
         let mut out: BTreeMap<String, Vec<SlotUse>> = BTreeMap::new();
         for name in &self.order {
@@ -212,7 +175,6 @@ impl Fragments {
         out
     }
 
-    /// Parses `sources` and validates them against `schemas`.
     pub fn load(sources: Vec<Source>, schemas: &crate::parts::Schemas) -> Result<Fragments> {
         let f = Fragments::parse(sources)?;
         f.validate_against(schemas)?;
@@ -224,9 +186,6 @@ impl Fragments {
     }
 }
 
-/// A slot with `data-fragment="NAME"` and element children defines `NAME`
-/// from those children. A file fragment outranks it and the children are
-/// dropped. A later inline replaces an earlier one.
 fn extract_inline_nodes(nodes: &mut [Node], frags: &mut Fragments, parent_file: &str) {
     for n in nodes.iter_mut() {
         let Node::Element(el) = n else { continue };
@@ -280,8 +239,6 @@ fn kind_of_name(name: &str) -> &str {
     name.split_once("--").map(|(k, _)| k).unwrap_or(name)
 }
 
-/// Reads every `*.html` in `dir`, sorted by file name. The stem is the
-/// fragment name.
 pub fn dir_sources(dir: &Path) -> Result<Vec<Source>> {
     let mut sources = Vec::new();
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
@@ -299,19 +256,11 @@ pub fn dir_sources(dir: &Path) -> Result<Vec<Source>> {
     Ok(sources)
 }
 
-/// A theme root split into its halves. At least one is `Some`.
 pub struct Root {
-    /// The `<style>` bodies from `<head>`, newline-joined.
     pub style: Option<String>,
-    /// The body chrome, loaded as the `root` fragment. `None` means the theme
-    /// ships no chrome and the base's root is used.
     pub body: Option<String>,
 }
 
-/// Splits a theme `root.html` into head styles and body chrome. A file with
-/// no top-level `<head>` or `<body>` is all body. Errors on `<html>`, a
-/// doctype, a head element other than `<style>`, or anything else beside
-/// the two halves.
 pub fn split_root(src: &str, file: &str) -> Result<Root> {
     let nodes = Parser::new(src, file).parse_all()?;
     for n in &nodes {
@@ -525,8 +474,6 @@ impl Fragments {
         crate::util::join_or_none(&v)
     }
 
-    /// `(slot, tag)` for each content slot in the fragment named `name`. The
-    /// tag tells the caller whether the slot takes only phrasing content.
     pub fn slot_tags(&self, name: &str) -> Vec<(String, String)> {
         let mut out = Vec::new();
         if let Some(f) = self.map.get(name) {
@@ -535,20 +482,14 @@ impl Fragments {
         out
     }
 
-    /// Renders `m` through its kind's fragment. If the theme has none,
-    /// `canonical` renders it.
     pub fn render(&self, m: &PartMap) -> String {
         self.render_with(m, None)
     }
 
-    /// Like `render`, without the root stamps. `root_shell` writes
-    /// `<html data-kind="root">` itself.
     pub fn render_body(&self, m: &PartMap) -> String {
         self.render_frag(m, None, false)
     }
 
-    /// Renders through `{kind}--{variant}` when the theme has it. Otherwise the
-    /// kind's fragment, then `canonical`.
     pub fn render_with(&self, m: &PartMap, variant: Option<&str>) -> String {
         self.render_frag(m, variant, true)
     }
@@ -593,9 +534,6 @@ impl Fragments {
 
         for a in &el.attrs {
             if let Attr::Slot(attr, pname) = a {
-                // An element whose `data-slot-src` part is absent or empty is dropped.
-                // An <img> with no src is broken markup, and the wrapper then collapses
-                // below. An <a> with no href keeps its text.
                 if attr == "src" && !matches!(m.get(pname), Some(Part::Text(s)) if !s.is_empty()) {
                     return;
                 }
@@ -656,14 +594,10 @@ impl Fragments {
                 }
             }
             Some(Part::Map(sub)) => self.render_child(sub, el, out),
-            // Holds after `validate_against`. `parse` alone does not check it.
             Some(Part::Flag(_)) => unreachable!("flags cannot fill content (validated)"),
             None => self.render_nodes(&el.children, m, out, false),
         }
 
-        // Collapse: a wrapper with no slot whose element children all rendered
-        // empty is dropped, since an empty box still paints its border.
-        // `data-no-collapse` keeps it.
         if el.slot.is_none()
             && !root
             && !el.no_collapse
@@ -677,8 +611,6 @@ impl Fragments {
         let _ = write!(out, "</{}>", el.tag);
     }
 
-    // The child's face outranks the slot's data-fragment: chrome overrides
-    // pick a face per page.
     fn render_child(&self, child: &PartMap, el: &Element, out: &mut String) {
         let name = child
             .face()
@@ -741,8 +673,6 @@ fn merge_slot_use(
     }
 }
 
-/// Returns true for tags whose HTML content model is phrasing content. A
-/// part filled into one must render as inline content.
 pub fn is_phrasing_only(tag: &str) -> bool {
     matches!(
         tag,
@@ -777,16 +707,11 @@ fn known_kinds(schemas: &crate::parts::Schemas) -> String {
     schemas.kind_names().join(", ")
 }
 
-/// The HTML void elements. `slots.rs` block counting reads it too.
 pub const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
     "track", "wbr",
 ];
 
-/// Parses the HTML subset that fragments use. Attribute values must be
-/// double-quoted. A literal `<` in text is allowed only inside `<script>`
-/// and `<style>`. Comments and `<!` declarations stay as text. A `/>`
-/// self-close makes any element void.
 struct Parser<'a> {
     s: &'a str,
     pos: usize,

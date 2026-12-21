@@ -1,16 +1,3 @@
-// Content SKINS: the blockquote rule, the code panel, table borders, the
-// callout. `@import "skin";` to take them.
-//
-// Opt-in, and the boundary is measured rather than guessed. On grack.com's
-// blog listing these move a paragraph 19px and the page 61px — a blockquote
-// gains a left border and a code block gains a panel — because they are
-// *decoration*, and a theme with its own opinions about decoration will fight
-// them. The ladder in `_type.scss` does none of that and is therefore always
-// on. Same structure/decoration line the base draws against `vanilla`, one
-// level deeper.
-//
-// A site with no theme at all gets these automatically: nobody else will.
-
 blockquote {
 	margin-inline: 0;
 	padding-left: var(--space-md);
@@ -25,8 +12,6 @@ samp {
 	font-size: var(--size-sm);
 }
 
-// The code SKIN. The scroll that stops a long line breaking the page is in
-// the reset, not here — see `_base.scss`.
 pre {
 	background: var(--bg-sunken);
 	border: var(--rule);
@@ -64,7 +49,6 @@ small {
 	font-size: var(--size-sm);
 }
 
-// Custom widget wrapper declared in grackle.toml.
 callout {
 	display: block;
 	background: var(--bg-sunken);
@@ -74,9 +58,6 @@ callout {
 	margin: var(--space-md) 0;
 }
 
-// The chrome skins: the decorated widget look, for the sites with nobody
-// else to supply one — a tokens-only theme or no theme at all. A styled
-// theme's own [data-chrome] rules land later in its own layer and win.
 [data-chrome~="button"] {
 	border: var(--rule);
 	border-radius: var(--radius);

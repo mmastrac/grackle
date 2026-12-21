@@ -1,9 +1,3 @@
-//! The base config compiled into the engine, and the `--effective` printer
-//! that labels each line of a merged config with its writer.
-//!
-//! `examples/minimal` is an empty config. `examples/raw` is the base written
-//! out by hand under `extends = "none"` over the same content tree.
-
 use std::path::{Path, PathBuf};
 
 fn examples() -> PathBuf {
@@ -59,8 +53,6 @@ fn an_inherited_route_with_nothing_to_show_does_not_materialize() {
     }
 }
 
-/// A site `[schema.fields]` replaced the base table, so `queryable = '!hidden'`
-/// went with it and every hidden row published.
 #[test]
 fn a_site_field_joins_the_base_fields() {
     let dir = tmp_site(
@@ -89,10 +81,6 @@ fn a_site_field_joins_the_base_fields() {
     let _ = std::fs::remove_dir_all(dir.join("_cache"));
 }
 
-/// The base's `[schema]` declares `draft`. A `where` filter is checked against
-/// the schema when the db loads, so `Config::load` accepts the bare site and
-/// `grackle_source::load` refuses it. The bare site has no rows and the check
-/// still runs.
 #[test]
 fn the_flag_family_is_the_sites_vocabulary_not_the_engines() {
     let with_base = "[views.s]\nfrom = \"pages\"\nwhere = \"!draft\"\n";
@@ -163,9 +151,6 @@ fn the_empty_sites_effective_config_is_entirely_inherited() {
     );
 }
 
-/// `Config::effective_toml` prints the merged table before serde fills the
-/// `#[serde(default = "f")]` fields, so `engine_defaults()` re-lists those
-/// defaults by hand. This is the only check that the two lists agree.
 #[test]
 fn every_defaulted_scalar_is_printed() {
     let defaulted = defaulted_scalars();
@@ -274,8 +259,6 @@ fn the_uninheriting_sites_effective_config_is_entirely_its_own() {
     }
 }
 
-/// `effective` returns Ok for a profile name nothing declares and prints the
-/// merged table unprojected. `build --profile nosuch` is a load error.
 #[test]
 fn an_unknown_profile_is_named_in_the_effective_preamble() {
     let path = examples().join("field-notes/grackle.toml");
@@ -302,8 +285,6 @@ fn an_unknown_profile_is_named_in_the_effective_preamble() {
     assert!(!ok.contains("names no profile"));
 }
 
-/// A profile overlay replaces a view whole, so its note sits on the
-/// `[views.published]` header and the keys under it carry none.
 #[test]
 fn the_effective_config_shows_the_projection() {
     let path = examples().join("field-notes/grackle.toml");

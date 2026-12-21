@@ -1,12 +1,3 @@
-//! The loader skips the site-root `themes/` directory when it collects rows
-//! (`under_themes` in `load/walk.rs`) and when it collects `.schema.toml`,
-//! `.section` and marker files (`walker_declarations` in `store.rs`). The
-//! check is on the first path component, so a `themes` directory deeper in
-//! the tree is ordinary content. `[files] include` reverses the skip.
-//!
-//! `pages/mine` holds the same files as `themes/mine`, so the position is
-//! the only difference between what loads and what is skipped.
-
 use std::path::{Path, PathBuf};
 
 mod support;
@@ -57,8 +48,6 @@ fn declaration_files() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
-/// `support::site` clears the directory before writing, so two tests that
-/// share a `who` race.
 fn site(who: &str, config: &str) -> PathBuf {
     site_of(who, config, files())
 }
@@ -94,8 +83,6 @@ fn declarations(dir: &Path) -> Declarations {
     }
 }
 
-/// `/css/mine.css` is compiled from `themes/mine/theme.scss`, so the theme
-/// loader still reads the directory the row load skipped.
 #[test]
 fn a_site_root_themes_directory_is_not_content() {
     let dir = site("not-content", &format!("{CONFIG}{TREE}{CATCH_ALL}"));
@@ -155,12 +142,9 @@ fn the_tree_collections_exclude_still_works() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// A marker payload fills a declared field, so `draft` is declared beside it.
 const MARKERS: &str =
     "\n[schema]\ndraft = { type = \"bool\" }\n\n[markers]\n\".draft\" = { draft = true }\n";
 
-/// `db.declared` is site-wide, so a theme's `.schema.toml` field would be a
-/// valid name in the site's `where` clauses.
 #[test]
 fn a_themes_declarations_are_not_the_sites() {
     let dir = site_of(
@@ -183,8 +167,6 @@ fn a_themes_declarations_are_not_the_sites() {
     assert!(declared.contains(&"banner".to_string()), "{declared:?}");
     assert!(sections.contains(&"pages/mine".to_string()), "{sections:?}");
 
-    // No row under `themes/` loads, so the theme's marker is visible only
-    // in the count.
     assert_eq!(markers, 1, "the marker census counted a theme's marker");
 
     let _ = std::fs::remove_dir_all(&dir);

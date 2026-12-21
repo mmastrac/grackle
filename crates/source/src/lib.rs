@@ -1,5 +1,3 @@
-//! Config, filesystem, and load: turns a site directory into `grackle-db` rows.
-
 pub mod config;
 pub mod filename;
 pub mod git;

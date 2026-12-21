@@ -1,12 +1,8 @@
-//! The `sitemap` fold shell: XML serialization of the finished route set.
-
 use std::fmt::Write as _;
 
 use crate::model::SiteDb;
 use crate::render::{self, Site};
 
-/// The XML sitemap (sitemap.xml). Entries are `(absolute loc, optional
-/// lastmod)`, already in the order they should appear.
 pub fn xml(entries: &[(String, Option<String>)]) -> String {
     let mut s = String::with_capacity(64 * 1024);
     s.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -23,24 +19,13 @@ pub fn xml(entries: &[(String, Option<String>)]) -> String {
     s
 }
 
-/// One `shell = "sitemap"` fold's bytes.
-///
-/// The fold counted its matches at load; this reads them back. `lastmod` is
-/// emitted only for dated rows, from the content date. jekyll-sitemap also
-/// stamps static files with their file mtime, which is checkout-time noise
-/// (every clone differs), so that is dropped. The URL set is unaffected.
 pub(crate) fn one(db: &SiteDb, site: &Site<'_>, fold: &crate::model::Route) -> Vec<u8> {
-    // Resolved at load like every other view's, rather than re-derived
-    // from the filter's source text here.
     let entries: Vec<(String, Option<String>)> = fold
         .route_members
         .iter()
         .filter_map(|k| db.routes.get(k))
         .map(|r| {
             let loc = site.absolute(&r.url);
-            // `lastmod` follows the date rather than the table, so a
-            // dated tree row gets one too. Same `modified` source the
-            // feed's `<updated>` reads, so the two agree by construction.
             let lastmod = db
                 .row_by_url(&r.url)
                 .and_then(super::modified::of)

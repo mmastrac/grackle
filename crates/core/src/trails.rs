@@ -1,8 +1,3 @@
-//! Crumb trails for rows and listing routes.
-//!
-//! A trail is `(label, url)` pairs, root first. A pair with no url is the
-//! current page. Callers rewrite that pair's label, so it stays last.
-
 use anyhow::{Context, Result};
 
 use crate::config::{Config, View};
@@ -12,11 +7,6 @@ fn crumb_tmpl(v: &View) -> Option<&crate::config::LocalizedStr> {
     v.crumb.as_ref().or(v.title.as_ref())
 }
 
-/// Returns the url of `member`'s root index row, or "/" when `member` is
-/// the canonical member or has no rendered root index.
-///
-/// `logical` is the file name with axis captures removed, so `index.fr.md`
-/// matches `index.md` and the axis field tells the members apart.
 pub fn home_url(cfg: &Config, db: &SiteDb, member: &str) -> String {
     let pairing = cfg.pairing_axis();
     let canon = pairing.and_then(|(_, a)| a.canonical()).unwrap_or("");
@@ -37,7 +27,6 @@ pub fn home_url(cfg: &Config, db: &SiteDb, member: &str) -> String {
     "/".to_string()
 }
 
-/// Returns the home crumb: the `home` i18n string linked to `home_url`.
 pub fn trail_root(cfg: &Config, db: &SiteDb, member: &str) -> Vec<(String, Option<String>)> {
     vec![(
         cfg.i18n_string("home", member).to_string(),
@@ -53,11 +42,6 @@ fn base_trail(cfg: &Config, db: &SiteDb, member: &str, url: &str) -> Vec<(String
     trail
 }
 
-/// Returns the title and trail for a view route.
-///
-/// The title is the view's `title`, else the route's group key, else the
-/// i18n string keyed by the view's name, else "". A crumb or route template
-/// that names a token the route lacks is an error.
 #[allow(clippy::type_complexity)]
 pub fn listing_title_and_trail(
     cfg: &Config,
@@ -75,8 +59,6 @@ pub fn listing_title_and_trail(
             return None;
         }
         let raw = crate::template::param(&r.params, k)?;
-        // `group_specs` is root first, so `last` is this view's own group_by.
-        // A group value can be a record id, and the crumb shows its name.
         let field = if k == "key" {
             fields.last().map(String::as_str)
         } else if fields.iter().any(|f| f == k) {
@@ -107,7 +89,6 @@ pub fn listing_title_and_trail(
         },
     };
     let mut trail = base_trail(cfg, db, loc, &r.url);
-    // `ancestors` skips group routes. This loop adds them.
     for anc in cfg.grouped_chain(view).iter().filter(|n| *n != view) {
         let av = &cfg.views[anc.as_str()];
         if let (Some(t), Some(route_t)) = (crumb_tmpl(av), av.route.as_deref()) {
@@ -122,8 +103,6 @@ pub fn listing_title_and_trail(
     Ok((title, trail))
 }
 
-/// Returns the trail for a row: home, url ancestors, the trail view's group
-/// crumbs, then the date.
 pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<String>)> {
     let loc_owned = cfg.pairing_member(p);
     let loc = loc_owned.as_str();
@@ -135,8 +114,6 @@ pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<Str
             let v = &cfg.views[name.as_str()];
             let specs = cfg.group_specs(&name);
             let combos = crate::views::key_combos(p, &specs);
-            // A list field such as tags yields one combo per value. The first
-            // wins.
             let Some(combo) = combos.first() else { break };
             let params: Vec<(String, String)> =
                 combo.iter().flat_map(|k| k.params.clone()).collect();
@@ -159,7 +136,6 @@ pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<Str
         }
     }
     if let Some(d) = p.as_date("date") {
-        // The chain crumbs are assumed to carry the year and month.
         let tail = if chained {
             d.format("%-d").to_string()
         } else {
@@ -170,11 +146,6 @@ pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<Str
     t
 }
 
-/// Returns `(url, label)` for each ancestor path of `url`, root first.
-///
-/// A path yields a crumb from the rendered row at it, else from a view's
-/// ungrouped page-1 route at it. A rendered row with no title yields no
-/// crumb and hides the route.
 pub fn ancestors(cfg: &Config, db: &SiteDb, url: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut cur = url.trim_end_matches('/');
@@ -184,7 +155,6 @@ pub fn ancestors(cfg: &Config, db: &SiteDb, url: &str) -> Vec<(String, String)> 
             break;
         }
         let parent = format!("{cur}/");
-        // `/fr/` is the member's home, and `trail_root` already links it.
         if let Some((_, axis)) = cfg.pairing_axis() {
             if axis.values.iter().any(|l| parent == format!("/{l}/")) {
                 continue;
@@ -207,9 +177,6 @@ fn crumb_label(cfg: &Config, db: &SiteDb, parent: &str) -> Option<String> {
     {
         return p.title.clone();
     }
-    // Group routes come from the trail view or the grouped chain instead.
-    // Page 1 carries "page 1" in `key`, so `key` cannot stand in for
-    // `params` here.
     let r = db.routes.iter().find(|r| {
         r.view.is_some() && r.url == parent && r.params.is_empty() && r.page.is_none_or(|n| n == 1)
     })?;

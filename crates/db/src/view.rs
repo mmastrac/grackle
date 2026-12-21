@@ -1,19 +1,12 @@
 use crate::filter::Filter;
 
-/// One sort key: a field name and a direction.
-///
-/// `Value::order` compares the values. Two values of different types compare
-/// equal.
 #[derive(Debug, Clone)]
 pub struct Order {
-    /// The field name handed to `Row::field`.
     pub column: String,
-    /// Reverses the comparison. A `Null` sorts last in both directions.
     pub desc: bool,
 }
 
 impl Order {
-    /// Returns an ascending sort on `column`.
     pub fn asc(column: impl Into<String>) -> Order {
         Order {
             column: column.into(),
@@ -21,7 +14,6 @@ impl Order {
         }
     }
 
-    /// Returns a descending sort on `column`.
     pub fn desc(column: impl Into<String>) -> Order {
         Order {
             column: column.into(),
@@ -30,22 +22,14 @@ impl Order {
     }
 }
 
-/// A query over a table: filter, then sort, then truncate.
-///
-/// `Table::view` runs it. The sort is stable. Rows that tie on every `Order`,
-/// and every row when `order_by` is empty, keep the order they came in.
 #[derive(Debug, Clone)]
 pub struct View {
     pub filter: Filter,
-    /// Sort keys in priority order. A later key breaks ties left by an
-    /// earlier one.
     pub order_by: Vec<Order>,
-    /// Keeps only the first `n` keys after the sort.
     pub limit: Option<usize>,
 }
 
 impl View {
-    /// Returns a view with no filter, no sort and no limit.
     pub fn all() -> View {
         View {
             filter: Filter::always(),
@@ -54,19 +38,16 @@ impl View {
         }
     }
 
-    /// Sets the filter.
     pub fn filter(mut self, f: Filter) -> View {
         self.filter = f;
         self
     }
 
-    /// Sets the sort keys.
     pub fn order(mut self, order: Vec<Order>) -> View {
         self.order_by = order;
         self
     }
 
-    /// Sets the limit. `None` removes it.
     pub fn limit(mut self, n: Option<usize>) -> View {
         self.limit = n;
         self

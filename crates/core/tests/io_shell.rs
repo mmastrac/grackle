@@ -1,19 +1,8 @@
-//! The `shell` field on routes, read through sitemap folds. Each probe view
-//! is a fold with no `from`, filtered on one `shell` value, so the probe that
-//! lists a route says which shell the route carries.
-
 use std::path::PathBuf;
 
 mod support;
 use support::sitemap_urls as urls;
 
-/// The base rules supply most shells. The posts rule and the front-matter
-/// page rule declare `html`, and a partial rule gives an `.html` or `.md`
-/// file with no front matter `raw`. Under the base page rules only `index.*`
-/// and front-mattered files get a route, so `legacy.html` and `notes.txt`
-/// need the site rule for one. The loader tries the site's `objects`
-/// collection before the base's `images` collection, so an image takes this
-/// rule's route and shell.
 fn site(who: &str) -> PathBuf {
     let files = [
         (
@@ -49,8 +38,6 @@ fn site(who: &str) -> PathBuf {
     support::site("io-shell", who, &files)
 }
 
-/// `/` and `/blog/` are the base listings. A view with no `shell =` takes
-/// `html`.
 #[test]
 fn the_html_shell_selects_documents_and_listings() {
     let dir = site("html");
@@ -68,9 +55,6 @@ fn the_html_shell_selects_documents_and_listings() {
     );
 }
 
-/// `frozen/index.html` has no site rule. The base index rule routes it to
-/// `/frozen/` and declares no shell, and the partial base rule gives a file
-/// with no front matter `raw`.
 #[test]
 fn the_raw_shell_is_the_byte_copies_static_indexes_included() {
     let dir = site("raw");
@@ -87,7 +71,6 @@ fn a_feed_route_answers_atom() {
     assert_eq!(urls(&dir, "/atom-probe.xml"), ["/atom.xml"]);
 }
 
-/// Image rows once skipped the rule cascade, so every image had no shell.
 #[test]
 fn a_former_object_row_answers_the_shell_its_rule_declares() {
     let dir = site("null");
@@ -111,10 +94,6 @@ fn a_former_object_row_answers_the_shell_its_rule_declares() {
     }
 }
 
-/// The row takes `html` from the base front-matter rule, and the member's
-/// axis value replaces it on the route. A fold with no `from` lists only
-/// routes whose axis members are all canonical, and the first declared value
-/// is canonical, so the `/tiers/html/` route exists but no probe lists it.
 #[test]
 fn an_axis_member_answers_its_own_shell() {
     let files = [

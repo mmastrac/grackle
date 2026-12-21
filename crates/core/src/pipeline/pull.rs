@@ -1,10 +1,3 @@
-//! The pull half of `serve`: one output on request, and what a save
-//! invalidates. `route` renders one planned route through the emitters.
-//! `on_demand` reads a lazily-routed row a request reached before any
-//! citation did, so `serve` can publish rows an AOT build would not.
-//! [`Facts`] and [`invalidation`] scope a save: `Graph::fanout` for a body
-//! edit, everything for a change planning can see.
-
 use anyhow::{Context, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -15,20 +8,14 @@ use crate::passes::Ctx;
 use crate::pipeline::types::{SiteOutput, Stats};
 use crate::pipeline::{emit, postpass, Backlink, Prep};
 
-/// Materialized `(url, bytes)` pairs from one render.
 pub type Outputs = Vec<(String, Vec<u8>)>;
 
-/// Renders one route. Returns every pair the render produced: one for most
-/// shapes, several for a search fold (index, loader, wasm). Returns `None`
-/// for a route that emits nothing (a skipped page).
 pub fn route(ctx: &Ctx, r: &Route, trees: &mut emit::Trees) -> Result<Option<Outputs>> {
     let one = |bytes: Vec<u8>| Some(vec![(r.url.clone(), bytes)]);
     if let Some(view) = &r.view {
         let Some(v) = ctx.cfg.views.get(view) else {
             return Ok(None);
         };
-        // Emit order decides collisions in `run`, so a fold shell beats a
-        // layout here too.
         if v.shell.as_deref() == Some("search") {
             return Ok(Some(search(ctx)?));
         }
@@ -62,9 +49,6 @@ pub fn route(ctx: &Ctx, r: &Route, trees: &mut emit::Trees) -> Result<Option<Out
     })
 }
 
-/// Every search artifact from one index build: each fold's index, the loader
-/// and the wasm. One pass reads every body, so `serve` refreshes these per
-/// version rather than per request.
 pub fn search(ctx: &Ctx) -> Result<Outputs> {
     let mut scratch = SiteOutput::new();
     let mut stats = Stats::default();
@@ -84,9 +68,6 @@ fn stripped(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// A lazily-published row's bytes for a URL no planned route answers:
-/// its strong address, or an `on_demand` rule's URL. Returns `None` when no
-/// row publishes there.
 pub fn on_demand(db: &SiteDb, url: &str) -> Result<Option<(Key, Vec<u8>)>> {
     for key in postpass::resolve_citation(db, url) {
         let Some(row) = db.rows.get(&key) else {
@@ -103,16 +84,11 @@ pub fn on_demand(db: &SiteDb, url: &str) -> Result<Option<(Key, Vec<u8>)>> {
     Ok(None)
 }
 
-/// The rows a rendered output's citations resolve to, rendition addresses
-/// included. `serve` records these per materialized URL: they are the edges
-/// `join_citations` would add at build, discovered the same way, so a change
-/// to a cited row invalidates its citers.
 pub fn cited_keys(ctx: &Ctx, url: &str, bytes: &[u8]) -> HashSet<Key> {
     let mut keys = HashSet::new();
     let Ok(text) = std::str::from_utf8(bytes) else {
         return keys;
     };
-    // A rendition address names its source rows, as `join_renditions` reads it.
     let mut thumb_src: HashMap<&str, &str> = HashMap::new();
     for (ask, t) in ctx.thumbs {
         thumb_src.insert(t.address.as_str(), ask.src.as_str());
@@ -127,23 +103,15 @@ pub fn cited_keys(ctx: &Ctx, url: &str, bytes: &[u8]) -> HashSet<Key> {
     keys
 }
 
-/// One version's planning outcome, kept across rebuilds so [`invalidation`]
-/// can compare the world before a save with the world after it.
 pub struct Facts {
-    /// The planning graph, for the fanout and the pull order.
     pub graph: Graph,
-    /// Per-row planning fingerprint: every fact except the body-tracking
-    /// columns (`version`, `body_bytes`, `size`) and the load-derived output
-    /// links.
     prints: HashMap<Key, u64>,
-    /// Every planned URL.
     pub urls: BTreeSet<String>,
     backlinks: HashMap<String, Vec<Backlink>>,
     rel_groups: HashMap<String, Vec<crate::relate::Group>>,
 }
 
 impl Facts {
-    /// Reads one loaded version's planning outcome.
     pub fn of(db: &SiteDb, prep: &Prep) -> Facts {
         Facts {
             graph: Graph::of(db),
@@ -159,8 +127,6 @@ impl Facts {
     }
 }
 
-/// The row's serialized form minus the columns a body edit moves, hashed.
-/// Equal prints across a save mean planning saw the same row.
 fn row_print(p: &Row) -> u64 {
     let mut v = serde_json::to_value(p).unwrap_or_default();
     if let Some(m) = v.as_object_mut() {
@@ -180,20 +146,11 @@ fn row_print(p: &Row) -> u64 {
     h.finish()
 }
 
-/// What a save invalidates.
 pub enum Invalidate {
-    /// Every cached output.
     All,
-    /// Only these URLs.
     Urls(BTreeSet<String>),
 }
 
-/// Decides what `changed` row keys invalidate, comparing planning on each
-/// side of the save. A body-only edit invalidates the changed inputs'
-/// `Graph::fanout`, the URLs whose recorded citations reach a changed row,
-/// and the URLs whose backlinks or relation groups moved. Anything else — a
-/// planning fact, a file that is no row, an empty change set — invalidates
-/// all, because planning facts can reach any output.
 pub fn invalidation(
     old: &Facts,
     new: &Facts,
@@ -208,8 +165,6 @@ pub fn invalidation(
         return Invalidate::All;
     }
     let mut urls: BTreeSet<String> = BTreeSet::new();
-    // Equal prints and URLs mean both sides planned the same graph, so the
-    // new one answers for both.
     for k in changed {
         for out in new.graph.fanout(&Node::Input(k.clone())) {
             urls.insert(out.key().to_string());
@@ -220,8 +175,6 @@ pub fn invalidation(
             urls.insert(url.clone());
         }
     }
-    // Cross-page reads the graph does not carry: a backlink box reads its
-    // citers' titles, a relation group its neighbours' bodies.
     for url in old.backlinks.keys().chain(new.backlinks.keys()) {
         if old.backlinks.get(url) != new.backlinks.get(url) {
             urls.insert(url.clone());
@@ -235,9 +188,6 @@ pub fn invalidation(
     Invalidate::Urls(urls)
 }
 
-/// Changed paths as row keys, root-relative. `None` when a path is outside
-/// the root (a watched theme symlink target, the dev base), which no row key
-/// can name.
 pub fn changed_keys(root: &std::path::Path, paths: &[std::path::PathBuf]) -> Option<Vec<Key>> {
     paths
         .iter()

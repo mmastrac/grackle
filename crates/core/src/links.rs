@@ -1,10 +1,3 @@
-//! Resolves the hrefs in a body against the loaded database. URLs are derived
-//! at build time, so a body names a source path or a view and the engine
-//! renders the URL. A `view:name/key...` href renders a view's route. A source
-//! path, relative to the linking file or root-relative, gives the row's URL,
-//! with an optional `?axis=member` selector. Anything else falls to
-//! `[links] policy`, and in strict mode a raw URL to a route fails the build.
-
 use anyhow::{bail, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -15,43 +8,17 @@ use crate::model::SiteDb;
 use crate::util::decode_url;
 use grackle_source::load::{select_path, spends, Coord};
 
-/// Which form of citation is asking. `Link` demands a route and fails the
-/// build without one. `Embed` resolves only to a content address, and
-/// `[links] policy` never applies to it.
 pub use grackle_model::Cite;
 
-/// Lookup tables built once per build. Every href in every body resolves
-/// against them from rayon worker threads.
 pub struct LinkSpace {
     source_to_url: HashMap<String, String>,
-    /// Every route URL, plus on-demand rows that no reference has reached
-    /// yet. A link is such a reference, so it must resolve before the route
-    /// exists.
     routes: HashSet<String>,
-    /// URL -> the form strict mode suggests for a raw URL: `view:name/keys`
-    /// or `/source/path`.
     url_form: HashMap<String, String>,
-    /// Source path -> the axes the row's route templates consume. A selector
-    /// on an axis absent here names a member the row cannot have.
     source_to_axis: HashMap<String, Vec<grackle_model::RowAxis>>,
-    /// Source path plus axis member -> the URL the build issued for that
-    /// member with every other axis at its canonical member. A lookup,
-    /// because `select_path` picks the shortest template covering the
-    /// non-canonical members, and rebuilding the URL from the first template
-    /// names a URL the build never issued.
     member_url: HashMap<MemberKey, String>,
-    /// Collected under a lock because `resolve` runs on rayon workers. A set,
-    /// so a link repeated across pages warns once.
     warnings: Mutex<BTreeSet<String>>,
-    /// Source path -> the logical path its file-axis twins share.
     source_to_logical: HashMap<String, String>,
-    /// Logical path plus axis member -> URL. A file axis puts each member in
-    /// its own row, so a selector on one resolves to a sibling row here.
     sibling: HashMap<MemberKey, String>,
-    /// Source path -> content address, for rows an `embed = true` rule left
-    /// unrouted. Kept apart from `source_to_url` so an embed can reach it and
-    /// an authored link cannot. The address changes with the bytes, so a link
-    /// to it would break on the next edit.
     source_to_strong: HashMap<String, String>,
 }
 
@@ -79,20 +46,14 @@ struct AxisSel<'a> {
 }
 
 impl LinkSpace {
-    /// Returns the content address of an unrouted source path. `{% image %}`
-    /// puts it in the `<a href>` around the image, where an authored link to
-    /// the same row would be refused.
     pub fn strong_of_source(&self, rel: &str) -> Option<&str> {
         self.source_to_strong.get(rel).map(String::as_str)
     }
 
-    /// Returns true when `url` is a route or an on-demand row's URL. The body
-    /// passes use it to leave `{% view %}` output alone.
     pub fn is_route(&self, url: &str) -> bool {
         self.routes.contains(&decode_url(url))
     }
 
-    /// Drains the axis-selector warnings, sorted and deduplicated.
     pub fn take_warnings(&self) -> Vec<String> {
         std::mem::take(&mut *self.warnings.lock().unwrap())
             .into_iter()
@@ -103,8 +64,6 @@ impl LinkSpace {
         self.warnings.lock().unwrap().insert(w);
     }
 
-    /// Indexes `db` for `resolve`. `root` is the directory route source paths
-    /// are made relative to.
     pub fn new(cfg: &Config, db: &SiteDb, root: &Path) -> LinkSpace {
         let mut source_to_url = HashMap::new();
         let mut source_to_axis: HashMap<String, Vec<grackle_model::RowAxis>> = HashMap::new();
@@ -132,8 +91,6 @@ impl LinkSpace {
             }
             source_to_logical.insert(rel, p.logical.clone());
             for &(axis_name, field) in &file_axes {
-                // The canonical twin carries no axis token in its filename,
-                // so load stamps no field on it.
                 let member = match p.string(field) {
                     Some(s) if !s.is_empty() => s.to_owned(),
                     _ => match cfg.axes.get(axis_name).and_then(|a| a.canonical()) {
@@ -155,9 +112,6 @@ impl LinkSpace {
         }
         for r in &db.routes {
             routes.insert(r.url.clone());
-            // Group values come from `params`. `key` is one display string
-            // (`page 2` for a paginated view, all levels joined for a nested
-            // group), and `view_link` refuses both.
             let form = match &r.view {
                 Some(v) => {
                     let chain = cfg.group_specs(v);
@@ -196,8 +150,6 @@ impl LinkSpace {
             else {
                 continue;
             };
-            // Only routes whose other axes are all canonical, which is what a
-            // one-axis selector means.
             for m in &r.axis {
                 if r.axis.iter().any(|o| o.axis != m.axis && !o.canonical) {
                     continue;
@@ -244,8 +196,6 @@ fn closest_source<'a>(space: &'a LinkSpace, wanted: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
-/// Returns a warning when `key` reads as a typo for a declared axis name or
-/// names an axis's field. A declared name or an unrelated key returns None.
 pub fn misspelled_axis(cfg: &Config, source: &str, href: &str, key: &str) -> Option<String> {
     let names: Vec<&str> = cfg.axes.keys().map(String::as_str).collect();
     if names.contains(&key) {
@@ -276,17 +226,11 @@ pub fn misspelled_axis(cfg: &Config, source: &str, href: &str, key: &str) -> Opt
     names
         .iter()
         .map(|n| (crate::filter::levenshtein(key, n), *n))
-        // The edit must be smaller than the shorter word, or a short key
-        // (`id`) matches a short axis (`ab`) while sharing no letter.
         .filter(|(d, n)| *d <= 2 && *d < key.len().min(n.len()))
         .min_by_key(|(d, _)| *d)
         .map(|(_, n)| say(format!(" (did you mean `?{n}=`?)")))
 }
 
-/// Resolves one href. `Ok(Some(url))` replaces the href, `Ok(None)` leaves
-/// it as written, and `Err` fails the build. `linking_dir` is the linking
-/// row's source directory, `url_dir` its URL, `locale` its pairing-axis
-/// member, and `source` a label for messages.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve(
     cfg: &Config,
@@ -313,8 +257,6 @@ pub fn resolve(
         return view_link(cfg, space, locale, source, rest).map(Some);
     }
 
-    // An embed resolves to a content address or stays as written.
-    // `[links] policy` never applies to a `src`.
     if form == Cite::Embed {
         return Ok(embed_target(space, linking_dir, href));
     }
@@ -349,9 +291,6 @@ pub fn resolve(
         }
     }
 
-    // With a selector, `.` and an empty path name the linking row itself, so
-    // `.?look=fancy` is the row's own member. Without one, `.` is the
-    // directory index.
     let mut candidates: Vec<(String, bool)> = Vec::new();
     if (path_part.is_empty() || path_part == "." || path_part == "./") && axis_sel.is_some() {
         candidates.push((source.to_string(), false));
@@ -384,8 +323,6 @@ pub fn resolve(
                     normalize(&Path::new(url_dir.trim_matches('/')).join(path_part))
                         .to_string_lossy()
                 );
-                // A relative link the browser already resolves to this URL
-                // stays as written.
                 if browser == *url {
                     return Ok(None);
                 }
@@ -406,7 +343,7 @@ pub fn resolve(
                         "{source}: link {href:?} is a raw URL to routable content — \
                          URLs are derived; link the source instead: {form:?}"
                     ),
-                    None => Ok(None), // nothing better to suggest
+                    None => Ok(None),
                 }
             } else {
                 match closest_source(space, path_part) {
@@ -421,7 +358,6 @@ pub fn resolve(
     }
 }
 
-// The bool marks the candidate relative to `linking_dir`.
 fn source_candidates(linking_dir: &Path, path_part: &str) -> Vec<(String, bool)> {
     let mut candidates = Vec::new();
     if !path_part.starts_with('/') {
@@ -436,8 +372,6 @@ fn source_candidates(linking_dir: &Path, path_part: &str) -> Vec<(String, bool)>
     candidates
 }
 
-// A file-axis member is a sibling row. A route-axis member is a route of
-// this row.
 fn member_url_for(
     cfg: &Config,
     space: &LinkSpace,
@@ -479,8 +413,6 @@ fn member_url_for(
     if let Some(u) = space.member_url.get(&MemberKey::new(path, sel_name, value)) {
         return Ok(u.clone());
     }
-    // A row absent from `member_url` (on demand, with no route yet) still
-    // answers for its canonical member with its own URL.
     if cfg.axes.get(sel_name).and_then(|a| a.canonical()) == Some(value) {
         return Ok(url.to_string());
     }
@@ -569,10 +501,6 @@ fn view_link(
             );
         }
     }
-    // Read every template, as `build_view` does. With a path list the
-    // canonical member takes the shorter template, so reading only the first
-    // renders `/plain/all/` where the route is `/all/`. `{n}` templates are
-    // pagination, and a link names page one.
     let tmpls: Vec<String> = if v.routes.is_empty() {
         v.route.iter().cloned().collect()
     } else {
@@ -596,16 +524,11 @@ fn view_link(
                 chain.len()
             );
         }
-        // Innermost level first: `group_params` emits `key` at every level
-        // and `template::param` takes the first match.
         for (field, key) in chain.iter().zip(&keys).rev() {
             let value = cfg.record_slug(field, key).to_string();
             params.extend(grackle_source::views::group_params(field, &value));
         }
     }
-    // Axis tokens go back verbatim for `select_path` to fill, because
-    // `render` fails on a token with no value. Reusing `select_path` keeps a
-    // link on the template the build chose.
     let rendered: Vec<String> = page1
         .iter()
         .map(|t| {
@@ -629,9 +552,6 @@ fn view_link(
                 canonical: *canonical,
             })
             .collect();
-        // The pairing axis counts only when a template consumes it. A view at
-        // one URL for every locale would otherwise refuse a non-canonical
-        // locale.
         if let Some((axis_name, axis)) = cfg.pairing_axis() {
             if rendered.iter().any(|t| spends(t, axis_name)) {
                 let canon = axis.canonical().unwrap_or("");
@@ -645,8 +565,6 @@ fn view_link(
         select_path(&rendered, &coords)
     };
     let canon = cfg.pairing_canonical().unwrap_or("");
-    // The row's own locale first, then the canonical locale when that
-    // variant did not materialize.
     let url = pick(locale)?;
     let url = if locale != canon && !space.routes.contains(&url) {
         pick(canon)?
@@ -926,8 +844,6 @@ mod axis_tests {
     }
 
     #[test]
-    /// Guards against reading only the first path, which renders
-    /// `/plain/all/` where the route is `/all/`.
     fn a_view_link_reads_both_axis_spellings_and_the_whole_path_list() {
         for spell in ["look", "axis:look"] {
             let cfg = cfg_with(spell);

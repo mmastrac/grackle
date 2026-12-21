@@ -1,18 +1,12 @@
-//! Shell axis: a map shell wraps one output, a fold shell serializes a query.
-
 use anyhow::{bail, Result};
 use std::path::Path;
 
-/// Map shells: one output in, one file out.
 pub const MAP: &[&str] = &["raw", "html", "light_html"];
 
-/// Built-in fold shells. Script shells register via `[shells.*]`.
 pub const FOLD: &[&str] = &["atom", "sitemap", "search"];
 
-/// Default when a view omits `shell =`.
 pub const VIEW_DEFAULT: &str = "html";
 
-/// Map shells that wrap HTML documents. A new map shell has to opt in here.
 pub const DOCUMENT: &[&str] = &["html", "light_html"];
 
 pub fn is_map(name: &str) -> bool {
@@ -23,13 +17,10 @@ pub fn is_document(name: &str) -> bool {
     DOCUMENT.contains(&name)
 }
 
-/// True when the row has a front-matter block or a document shell. Reads the
-/// block itself, because a sidecar grants identity without one.
 pub fn renders(has_block: bool, shell: Option<&str>) -> bool {
     has_block || shell.is_some_and(is_document)
 }
 
-/// Identity-less row that still renders via a document shell. Returns the shell for the warning.
 pub fn degenerate(has_identity: bool, shell: Option<&str>) -> Option<&str> {
     shell.filter(|s| !has_identity && is_document(s))
 }
@@ -72,7 +63,6 @@ pub fn check_row(name: &str, whose: &Path) -> Result<()> {
     );
 }
 
-/// Per-member route shell check: axis values are map shells only.
 pub fn check_axis_value(name: &str, axis: &str) -> Result<()> {
     if is_map(name) {
         return Ok(());
@@ -93,7 +83,6 @@ pub fn check_axis_value(name: &str, axis: &str) -> Result<()> {
     );
 }
 
-/// The check a view's `shell =` takes. `registered` is `[shells.*]`.
 pub fn check_view(name: &str, view: &str, registered: &[&str]) -> Result<()> {
     if is_fold(name) || registered.contains(&name) {
         return Ok(());
@@ -117,8 +106,6 @@ pub fn check_view(name: &str, view: &str, registered: &[&str]) -> Result<()> {
     bail!("view {view}: unknown shell {name:?} — a view takes a {folds}");
 }
 
-/// View with no `from`. Only an engine fold shell may omit it, and a script
-/// shell needs a pool.
 pub fn check_absent_from(shell: Option<&str>, view: &str, registered: &[&str]) -> Result<()> {
     if shell.is_some_and(is_fold) {
         return Ok(());
@@ -146,7 +133,6 @@ pub fn check_absent_from(shell: Option<&str>, view: &str, registered: &[&str]) -
     )
 }
 
-/// Built-in names shadow registered script shells.
 pub fn check_registered_name(name: &str) -> Result<()> {
     if is_map(name) || is_fold(name) {
         bail!(
@@ -164,9 +150,6 @@ pub fn check_registered_name(name: &str) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// The two families are disjoint, and the vocabulary is the union. A name
-    /// in both would make `check_row` and `check_view` disagree about which
-    /// error a typo gets.
     #[test]
     fn the_families_do_not_overlap() {
         for m in MAP {
@@ -175,9 +158,6 @@ mod tests {
         assert!(is_map(VIEW_DEFAULT), "the view default is a map shell");
     }
 
-    /// The document family is the html half of [`MAP`]: `raw` wraps nothing,
-    /// and a fold shell belongs to a view. Spelled as a partition so a new
-    /// map shell has to pick a side.
     #[test]
     fn the_document_family_is_the_non_raw_map_shells() {
         for name in DOCUMENT {
@@ -189,10 +169,6 @@ mod tests {
         }
     }
 
-    /// All four corners. The two that identity alone does not decide are the
-    /// ones the corpus writes: a front-mattered `raw` row renders
-    /// (field-notes' `demos/pane.html`), and an identity-less `html` row
-    /// renders as the degenerate case (grack.com's caret draft).
     #[test]
     fn a_row_renders_iff_it_has_identity_or_a_document_shell() {
         assert!(renders(true, None));
@@ -203,9 +179,6 @@ mod tests {
         assert!(!renders(false, None));
     }
 
-    /// The second clause on its own, and the three ways not to be it: identity
-    /// (an ordinary document), `raw` without identity (an ordinary byte row),
-    /// and no shell at all.
     #[test]
     fn only_an_identity_less_document_shell_is_degenerate() {
         assert_eq!(degenerate(false, Some("html")), Some("html"));
@@ -215,8 +188,6 @@ mod tests {
         assert_eq!(degenerate(false, None), None);
     }
 
-    /// The retired spellings are hard cutoffs: out of the
-    /// vocabulary entirely, in both families.
     #[test]
     fn the_retired_spellings_are_gone() {
         for old in ["none", "light"] {

@@ -1,26 +1,8 @@
-//! A view's ordered members as a forest, and the adjacency read off it.
-//!
-//! The parent of a member is the member whose url is the longest proper
-//! prefix of its own. Two front matter fields override that: `parent`
-//! reparents a row and `prev_sibling` moves it directly after the named row.
-//! Both are declared as string fields in the base schema.
-//!
-//! Relation filters read the `Tables`. The tree listing reads the `Forest`,
-//! rewrites its edges with the view's expressions and rebuilds it with
-//! `forest_from_edges`.
-//!
-//! Callers pass the members in view order with unique urls. Root order and
-//! sibling order keep that order. Two members with one url collide in
-//! `Tables`, so relation code dedups by url before calling.
 use std::collections::HashMap;
 
 use anyhow::{bail, Result};
 use grackle_model::Row;
 
-/// One member's walk lists, looked up by name through `list`.
-///
-/// Each list holds zero or one url. They are lists because relation filters
-/// read them as lists (`candidate in next`).
 #[derive(Debug, Default, Clone)]
 pub struct Family {
     pub next: Vec<String>,
@@ -32,8 +14,6 @@ pub struct Family {
 }
 
 impl Family {
-    /// Returns the list for a walk name. The accepted names are
-    /// `WALK_RELATIONS` in `grackle_model`. Any other name returns `None`.
     pub fn list(&self, name: &str) -> Option<&Vec<String>> {
         match name {
             "next" => Some(&self.next),
@@ -47,12 +27,8 @@ impl Family {
     }
 }
 
-/// Walk lists for every member of a view, keyed by member url. A member
-/// with no relatives has an entry with every list empty.
 pub type Tables = HashMap<String, Family>;
 
-// Only a url ending in `/` can be a parent. A file url such as `/feed.xml`
-// parents nothing, and a prefix match cannot end inside a segment.
 fn nearest_ancestor<'a>(url: &str, urls: &'a [String]) -> Option<&'a str> {
     urls.iter()
         .filter(|u| u.ends_with('/') && u.len() < url.len() && url.starts_with(u.as_str()))
@@ -60,32 +36,16 @@ fn nearest_ancestor<'a>(url: &str, urls: &'a [String]) -> Option<&'a str> {
         .map(|u| u.as_str())
 }
 
-/// A view's members as a forest. Every index is a position in the member
-/// slice the forest was built from.
 pub struct Forest {
-    /// Top-level members in view order.
     pub roots: Vec<usize>,
-    /// Each member's children in view order.
     pub children: Vec<Vec<usize>>,
-    /// Depth-first preorder over `roots`.
     pub seq: Vec<usize>,
 }
 
-/// Builds the walk lists for one view's members. `view` names the view in
-/// error text.
-///
-/// Errors: an override that names no member or names its own row, a row
-/// declaring both `parent` and `prev_sibling`, and a `parent` cycle.
 pub fn tables(view: &str, rows: &[&Row]) -> Result<Tables> {
     Ok(family(rows, &forest(view, rows)?))
 }
 
-/// Builds the forest from url nesting and the `parent` and `prev_sibling`
-/// overrides.
-///
-/// An override value is another member's source path. A leading `/` is root
-/// form. Otherwise the path is tried relative to the row's directory, then
-/// the root. Errors are those of `tables`.
 pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
     let urls: Vec<String> = rows.iter().map(|r| r.url.clone()).collect();
     let by_rel: HashMap<String, usize> = rows
@@ -149,16 +109,12 @@ pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
             after[i] = Some(j);
         }
     }
-    // A prev_sibling target may itself be moved by prev_sibling. The chain
-    // head is the one member with no override, and every member of the chain
-    // adopts its parent.
     for i in 0..rows.len() {
         if let Some(mut j) = after[i] {
             let mut hops = 0;
             while let Some(k) = after[j] {
                 j = k;
                 hops += 1;
-                // A cycle has no head. `traverse` reports it.
                 if hops > rows.len() {
                     break;
                 }
@@ -167,9 +123,6 @@ pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
         }
     }
 
-    // Rows without a prev_sibling override keep view order. Each override
-    // row then goes directly after its target, behind override rows already
-    // placed there, so two rows naming one target keep view order.
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
     let mut roots: Vec<usize> = Vec::new();
     let mut slot = |i: usize, parent: Option<usize>| match parent {
@@ -181,8 +134,6 @@ pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
             slot(i, parent[i]);
         }
     }
-    // An override row waits for its target, so a target later in view order
-    // still lands ahead of it. Rows left waiting form a cycle.
     let mut pending: Vec<usize> = (0..rows.len()).filter(|&i| after[i].is_some()).collect();
     while !pending.is_empty() {
         let mut waiting = Vec::new();
@@ -211,8 +162,6 @@ pub fn forest(view: &str, rows: &[&Row]) -> Result<Forest> {
     traverse(view, rows, roots, children)
 }
 
-// Each row is placed in a single list, so a row missing from `seq` sits on a
-// `parent` or `prev_sibling` chain that never reaches a root.
 fn traverse(
     view: &str,
     rows: &[&Row],
@@ -244,15 +193,6 @@ fn traverse(
     })
 }
 
-/// Builds the forest from explicit `first_child` and `next_sibling` edges.
-/// Each slice has one entry per member: the target's index, or `None`.
-///
-/// A root is a member no edge points to. Each root heads a sibling chain,
-/// and root chains are concatenated in index order of their heads.
-///
-/// Errors: a member that two parents name as `first_child`, that two members
-/// name as `next_sibling`, or that is both a `first_child` and a
-/// `next_sibling`. A member no chain reaches is a cycle error.
 pub fn forest_from_edges(
     view: &str,
     rows: &[&Row],
@@ -320,9 +260,6 @@ pub fn forest_from_edges(
     traverse(view, rows, roots, children)
 }
 
-/// Reads the `first_child` and `next_sibling` edges off a forest. Roots are
-/// linked into one `next_sibling` chain, so `forest_from_edges` rebuilds the
-/// same forest from the result.
 pub fn edges(f: &Forest) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
     let n = f.children.len();
     let mut first_child: Vec<Option<usize>> = vec![None; n];
@@ -478,7 +415,6 @@ mod tests {
         assert!(e.contains("a/index.md") && e.contains("a/x.md"), "{e}");
     }
 
-    /// Both rows were appended, so the cycle built a walk instead of failing.
     #[test]
     fn a_sibling_cycle_is_refused() {
         let rows = [
@@ -491,7 +427,6 @@ mod tests {
         assert!(e.contains("a.md") && e.contains("b.md"), "{e}");
     }
 
-    /// A target later in view order was unplaced, so the row went to the end.
     #[test]
     fn a_forward_target_still_lands() {
         let rows = [

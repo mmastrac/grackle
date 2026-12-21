@@ -1,19 +1,11 @@
-//! Markdown to HTML through comrak, set up to approximate Jekyll's kramdown.
-
 use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
 use comrak::{format_html, parse_document, Arena, Options};
 
-/// Returns the comrak options every render here uses. They approximate
-/// kramdown's defaults where comrak has a matching switch.
 fn options() -> Options<'static> {
     let mut o = Options::default();
 
-    // comrak writes heading ids only when this is Some. The empty prefix gives
-    // `id="foo-bar"`, which is kramdown's auto_ids form. comrak also writes an
-    // `<a class="anchor">` inside each heading, and has no switch for that.
     o.extension.header_id_prefix = Some(String::new());
 
-    // kramdown converts quotes and dashes to typographic forms by default.
     o.parse.smart = true;
 
     o.extension.table = true;
@@ -21,9 +13,6 @@ fn options() -> Options<'static> {
     o.extension.footnotes = true;
     o.extension.description_lists = true;
 
-    // Raw HTML in a source passes through. rouge_code_blocks depends on this
-    // too: with it off, comrak writes `<!-- raw HTML omitted -->` in place of
-    // every HtmlBlock and HtmlInline literal.
     o.render.r#unsafe = true;
 
     o
@@ -31,15 +20,6 @@ fn options() -> Options<'static> {
 
 const DEFAULT_LANG: &str = "text";
 
-/// Replaces every code block and backtick span with raw HTML in the shape
-/// Jekyll's rouge highlighter writes, so a stylesheet built for a Jekyll site
-/// styles the output. `crate::highlight` escapes the code text and adds
-/// rouge's token classes.
-///
-/// The node is swapped for an `HtmlBlock` because neither comrak plugin fits:
-/// a codefence renderer runs only for a block with a language in its info
-/// string, and the syntax highlighter adapter has no hook after comrak's own
-/// `</code></pre>`, so it cannot close the two wrapper divs.
 fn rouge_code_blocks<'a>(root: &'a AstNode<'a>) {
     for node in root.descendants() {
         let repl = {
@@ -51,9 +31,6 @@ fn rouge_code_blocks<'a>(root: &'a AstNode<'a>) {
                         _ => DEFAULT_LANG,
                     };
                     Some(NodeValue::HtmlBlock(NodeHtmlBlock {
-                        // comrak's formatter writes the literal and ignores
-                        // block_type. 6 is CommonMark's kind for a block-level
-                        // tag such as div.
                         block_type: 6,
                         literal: format!(
                             "<div class=\"language-{lang} highlighter-rouge\"><div class=\"highlight\"><pre class=\"highlight\"><code>{}</code></pre></div></div>",
@@ -80,26 +57,12 @@ fn to_html<'a>(node: &'a AstNode<'a>, opts: &Options) -> String {
     html
 }
 
-/// A rendered markdown document.
-///
-/// Pages emit `whole`. `blocks` is the same content split for slicing and
-/// previews, and carries its own heading ids.
 pub struct Doc {
-    /// The full render.
     pub whole: String,
-    /// One HTML string per top-level node, each from its own formatter run.
     pub blocks: Vec<String>,
-    /// Head fragments from the widgets the body used. The body pass fills this
-    /// after rendering. Rendering leaves it empty.
     pub heads: Vec<String>,
 }
 
-/// Renders markdown with every url passed through `resolve`.
-///
-/// `resolve` sees each markdown link as `Cite::Link` and each image as
-/// `Cite::Embed`, plus every link inside raw HTML through the HTML rewriter.
-/// `Ok(Some(url))` replaces the url. `Ok(None)` keeps it. An error aborts the
-/// render.
 pub fn render_doc_with(
     src: &str,
     resolve: &dyn Fn(crate::markup::Cite, &str) -> anyhow::Result<Option<String>>,
@@ -121,8 +84,6 @@ pub fn render_doc_with(
                     img.url = url;
                 }
             }
-            // comrak keeps raw HTML as an opaque literal, so the links inside
-            // it go through the same rewriter as the non-markdown path.
             comrak::nodes::NodeValue::HtmlBlock(ref mut block) => {
                 block.literal = crate::rewrite::resolve_links(&block.literal, resolve)?;
             }
@@ -141,11 +102,6 @@ pub fn render_doc_with(
     })
 }
 
-/// Renders a source body that is markdown or raw HTML, with links resolved
-/// either way.
-///
-/// If `markdown`, the string is `Doc::whole` and the `Doc` comes with it.
-/// Otherwise the string is `src` with its links resolved and there is no `Doc`.
 pub fn render_source(
     src: &str,
     markdown: bool,
@@ -162,11 +118,6 @@ pub fn render_source(
 pub use grackle_model::Heading;
 
 impl Doc {
-    /// Returns the headings of `whole`, with the ids comrak wrote there.
-    ///
-    /// Pages emit `whole`, so these ids are the ones a fragment link can
-    /// reach. The same heading rendered into `blocks` may carry a different
-    /// id, since comrak dedups per formatter run.
     pub fn headings(&self) -> Vec<Heading> {
         grackle_db::Content::from_html_document(&self.whole)
             .headings()
@@ -180,13 +131,11 @@ impl Doc {
     }
 }
 
-/// Renders with a resolver that keeps every url as written.
 #[cfg(test)]
 fn render_doc(src: &str) -> Doc {
     render_doc_with(src, &|_, _| Ok(None)).expect("no-op resolver cannot fail")
 }
 
-/// Renders markdown to one HTML string. Every url stays as written.
 #[cfg(test)]
 fn render(src: &str) -> String {
     render_doc(src).whole
@@ -234,8 +183,6 @@ mod tests {
         assert!(render("<div class=\"x\">hi</div>").contains(r#"<div class="x">"#));
     }
 
-    /// grackle_db reads headings back out of the HTML text, so this pins its
-    /// parser to comrak's output shape.
     #[test]
     fn headings_extract_in_sync_with_emitted_ids() {
         let d = render_doc("## Alpha & Beta\n\ntext\n\n### Gamma \"quoted\"\n\n## Delta");
@@ -250,7 +197,6 @@ mod tests {
         }
     }
 
-    /// Both headings read `notes`, so every toc link hit the first one.
     #[test]
     fn repeated_heading_text_dedups() {
         let d = render_doc("## Notes\n\ntext\n\n## Notes\n\nmore\n");
@@ -270,7 +216,6 @@ mod tests {
 mod block_tests {
     use super::*;
 
-    /// Previews emit blocks, so their concat must rebuild the page.
     #[test]
     fn concat_equals_whole_over_corpus() {
         let root = crate::workspace_root().join("examples/field-notes");

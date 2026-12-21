@@ -1,7 +1,3 @@
-//! Joins a rendered body to the theme. `document_page` and `wrap` produce a
-//! whole page. `light_page` is the page for a `shell = "light_html"` route.
-//! `member_faces` and `tree_faces` produce the html for a view's members.
-
 use anyhow::Result;
 use grackle_model::AxisMember;
 use std::path::Path;
@@ -11,20 +7,13 @@ use super::theme::Theme;
 use crate::model::Row;
 use crate::render;
 
-/// Which fragment the row's body goes into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
-    /// The body fills the `row` fragment, which fills the `root` fragment.
     Document,
-    /// The body fills the `root` fragment directly. The `row` fragment is
-    /// skipped.
     Root,
 }
 
 impl Slot {
-    /// Returns `Root` for `Some("root")` and `Document` for every other
-    /// value. Nothing else validates the `slot` field, so a misspelling is
-    /// quietly `Document`.
     pub fn parse(s: Option<&str>) -> Slot {
         match s {
             Some("root") => Slot::Root,
@@ -32,8 +21,6 @@ impl Slot {
         }
     }
 
-    /// Reads the row's `slot` field. A sourceless route (`None`) is
-    /// `Document`.
     pub fn of_row(row: Option<&Row>) -> Slot {
         let Some(row) = row else {
             return Slot::Document;
@@ -45,36 +32,23 @@ impl Slot {
     }
 }
 
-/// The per-page inputs to `Theme::page`.
 pub struct Page<'a> {
     pub theme: &'a Theme,
     pub head_html: String,
     pub site_title: &'a str,
-    /// Searched upward to the site root for `.slots/` fills and a chrome
-    /// override.
     pub source_dir: &'a Path,
-    /// Selects a `<slot>.<lang>` fill over `<slot>`.
     pub lang: &'a str,
-    /// Evaluated `[html.html.attribute]` and `[html.body.attribute]`.
     pub html_attrs: Vec<(String, String)>,
     pub body_attrs: Vec<(String, String)>,
     #[allow(clippy::type_complexity)]
     pub resolve_link: &'a dyn Fn(crate::links::Cite, &Path, &str) -> Result<Option<String>>,
-    /// Space-joined subtheme tokens, as `split_spec` returns them. Becomes
-    /// `data-subtheme` on `<html>`.
     pub subtheme: Option<&'a str>,
     pub profile: Option<&'a str>,
-    /// The route's axis members. Each becomes a `data-axis-<name>` attribute
-    /// on `<html>`.
     pub axis: &'a [AxisMember],
-    /// The rendered axis switcher, which the chrome places. Distinct from
-    /// `axis`.
     pub axes: Vec<PartMap>,
     pub chrome: super::theme::ChromeInput,
 }
 
-/// Wraps `inner`, already rendered html, in the theme's `root` fragment and
-/// the root shell.
 pub fn wrap(page: Page<'_>, inner: String) -> Result<String> {
     page.theme.page(
         page.head_html,
@@ -93,10 +67,6 @@ pub fn wrap(page: Page<'_>, inner: String) -> Result<String> {
     )
 }
 
-/// Renders a page for `row`, or for a sourceless route when `row` is `None`.
-/// With a row, `doc` is filled from the row's fields first. The row's `slot`
-/// picks whether the rendered `doc` or the bare `body` goes into the `root`
-/// fragment.
 pub fn document_page(
     page: Page<'_>,
     cfg: &crate::config::Config,
@@ -124,8 +94,6 @@ pub fn document_page(
     wrap(page, inner)
 }
 
-/// Wraps `body` in `root_shell` with `light_head`. The theme plays no part,
-/// so `subtheme` is `None`.
 pub fn light_page(
     head: &render::Head,
     html_attrs: &[(String, String)],
@@ -145,32 +113,13 @@ pub fn light_page(
     )
 }
 
-/// The view keys the tree layout reads.
 pub struct TreeSpec<'a> {
-    /// Names the view in error text.
     pub view: &'a str,
-    /// Edge expressions over `self`, `children`, `siblings` and `parent`.
-    /// Each returns a member url, or the empty string for no edge. Either
-    /// may be given alone.
     pub first_child: Option<&'a str>,
     pub next_sibling: Option<&'a str>,
-    /// Levels kept. 1 keeps the roots alone.
     pub depth: Option<usize>,
 }
 
-/// Renders a view's members as nested `outline_entry` fragments, for
-/// `layout = "tree"`.
-///
-/// The forest comes from `walk::forest`. When `spec` gives an edge
-/// expression, the expression replaces that one edge list of the forest. A
-/// row whose `toc` field is the boolean `true` gets `outline_of(row)` nested
-/// under its entry, with `#id` urls prefixed by the row url because the tree
-/// renders on other pages. The entry whose url is `page_url` is marked
-/// current.
-///
-/// Errors: an expression that does not parse, an expression result that is
-/// no member's url, and the errors of `walk::forest` and
-/// `walk::forest_from_edges`.
 pub fn tree_faces(
     spec: TreeSpec<'_>,
     theme: &Theme,
@@ -201,8 +150,6 @@ pub fn tree_faces(
                     parent[k] = Some(p);
                 }
             }
-            // The env lists read `base`, so an expression sees the edges it
-            // replaces.
             let chain_of = |i: usize| -> Vec<String> {
                 let list = match parent[i] {
                     Some(p) => &base.children[p],
@@ -311,10 +258,6 @@ fn anchored(mut n: crate::outline::Node, page: &str) -> crate::outline::Node {
     n
 }
 
-/// The expression env for one member. `self`, `children`, `siblings` and
-/// `parent` shadow row fields of the same name. `siblings` includes the row
-/// itself so an expression can index from its own position. The relation
-/// env's `siblings` leaves the row out.
 struct WalkBind<'a> {
     row: &'a Row,
     children: Vec<String>,
@@ -335,9 +278,6 @@ impl grackle_db::filter::Row for WalkBind<'_> {
     }
 }
 
-/// Renders each of `items` with the face `member_face` picks and
-/// concatenates the results. Errors when the theme has no `row--{layout}`
-/// face. Callers add the view name to that error.
 pub fn member_faces(
     theme: &Theme,
     layout: &str,

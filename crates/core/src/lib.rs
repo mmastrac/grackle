@@ -1,19 +1,7 @@
-//! The site engine, as a library (`grackle-core`).
-//!
-//! The CLI (`crates/cli`) and the fixture tests call the same entry points.
-//! Modules are `pub` so tests can reach them. None of it is a stability
-//! promise.
-//!
-//! Crate-root aliases: `crate::model` is the domain SiteDb/Row/Route layer
-//! (`grackle-model`) and `crate::filter` is the generic mini-DB (`grackle-db`).
-
 pub use grackle_db::{filter, template};
 pub use grackle_model as model;
 pub use grackle_source::{config, load, shell, store, views};
 
-/// The engine workspace root (`grackle/`). The site corpus sits one level
-/// above (`root = ".."` in `grackle.toml`). Tests that read the real corpus
-/// anchor here rather than the CWD (Cargo sets CWD to this package).
 #[cfg(test)]
 pub(crate) fn workspace_root() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

@@ -1,47 +1,19 @@
-//! The expression language over rows: a filter (bool), a rank (number or
-//! ordering key), a text (string), and a typed field expression. Each is parsed
-//! and type-checked against a `Schema` at load time and evaluated per row.
-//!
-//! ```text
-//! !draft && !hidden
-//! hidden || draft
-//! year >= 2020 && "rust" in tags
-//! layout == "post" && !(draft || hidden)
-//! under(path, "recipes") && !draft
-//! *
-//! ```
-//!
-//! Precedence, loosest first: `||`, `&&`, `!`, comparison and `in`, `+ -`,
-//! `* / %`, unary `-`, then `[index]`. `*` alone matches every row. A
-//! conditional `c ? a : b` is allowed at the top of a rank, text or field
-//! expression, or inside parentheses.
-//!
-//! Every function is an entry in `FUNCS`.
-
 use anyhow::{anyhow, bail, Result};
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// The static type of an operand, checked at parse time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {
     Bool,
     Int,
-    /// Produced by arithmetic and the score functions. No row column is a double.
     Double,
     Str,
     List,
     Content,
     Outline,
-    /// The text a row embeds as, from `embed`. No function takes one and
-    /// arithmetic rejects it.
     Embedding,
-    /// An ordering key from `rank`. Only a relation's `rank` consumes it.
     Rank,
     Map,
-    /// The type of a list index result and of a `rank`, `index_of` or `to_json`
-    /// argument. It passes any argument check. A comparison against a concrete
-    /// type rejects it.
     Any,
 }
 
@@ -69,7 +41,6 @@ impl fmt::Display for Type {
     }
 }
 
-/// One top-level HTML element: its lowercase name and its outer HTML.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Block {
     pub tag: String,
@@ -77,7 +48,6 @@ pub struct Block {
 }
 
 impl Block {
-    /// A block from a tag and its outer HTML.
     pub fn tagged(tag: impl Into<String>, html: impl Into<String>) -> Self {
         Self {
             tag: tag.into(),
@@ -86,16 +56,12 @@ impl Block {
     }
 }
 
-/// Prose for expressions: HTML blocks, markdown source, or plain text.
-/// `truncated` is true once any block was cut or dropped, and every wrapper
-/// carries it forward. Callers bind a row's body as the `content` field.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Content {
     pub body: ContentBody,
     pub truncated: bool,
 }
 
-/// The three forms a [`Content`] can hold.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub enum ContentBody {
     Html { blocks: Vec<Block> },
@@ -104,7 +70,6 @@ pub enum ContentBody {
 }
 
 impl Content {
-    /// HTML content from typed blocks.
     pub fn html(blocks: Vec<Block>) -> Self {
         Self {
             body: ContentBody::Html { blocks },
@@ -112,19 +77,14 @@ impl Content {
         }
     }
 
-    /// One block per fragment. The tag is the fragment's opening element, or
-    /// `p` for bare text.
     pub fn new(frags: Vec<String>) -> Self {
         Self::html(frags.into_iter().map(block_from_fragment).collect())
     }
 
-    /// Splits a whole HTML document into blocks. `div` wrappers are unwrapped,
-    /// comments and `<!...>` are dropped, and bare text becomes a `p`.
     pub fn from_html_document(html: &str) -> Self {
         Self::html(html_to_blocks(html))
     }
 
-    /// Markdown source. The `as_*` coercions render it on demand.
     pub fn markdown(src: impl Into<String>) -> Self {
         Self {
             body: ContentBody::Markdown(src.into()),
@@ -132,7 +92,6 @@ impl Content {
         }
     }
 
-    /// Plain text.
     pub fn text(src: impl Into<String>) -> Self {
         Self {
             body: ContentBody::Text(src.into()),
@@ -140,7 +99,6 @@ impl Content {
         }
     }
 
-    /// "html", "markdown" or "text".
     pub fn kind_name(&self) -> &'static str {
         match &self.body {
             ContentBody::Html { .. } => "html",
@@ -149,7 +107,6 @@ impl Content {
         }
     }
 
-    /// The blocks joined. Markdown and text give "".
     pub fn html_string(&self) -> String {
         match &self.body {
             ContentBody::Html { blocks } => blocks.iter().map(|b| b.html.as_str()).collect(),
@@ -157,7 +114,6 @@ impl Content {
         }
     }
 
-    /// The blocks. Markdown and text give `None`.
     pub fn blocks(&self) -> Option<&[Block]> {
         match &self.body {
             ContentBody::Html { blocks } => Some(blocks),
@@ -165,13 +121,10 @@ impl Content {
         }
     }
 
-    /// Keeps the first `n` blocks. Markdown and text give `None`.
     pub fn truncate_blocks(&self, n: usize) -> Option<Self> {
         self.truncate_with(Some(n), None)
     }
 
-    /// Keeps blocks while their visible text fits in `n` characters. The first
-    /// block is always kept. Markdown and text give `None`.
     pub fn truncate_chars(&self, n: usize) -> Option<Self> {
         self.truncate_with(None, Some(n))
     }
@@ -189,9 +142,6 @@ impl Content {
         })
     }
 
-    /// One single-block `Content` per block whose tag is in `tags`, in order.
-    /// Tags match ASCII case-insensitively. Markdown renders first, and text
-    /// splits into `p` blocks at blank lines.
     pub fn filter_blocks(&self, tags: &[&str]) -> Vec<Content> {
         let want = tag_set(tags);
         self.blocks_for_filter()
@@ -204,8 +154,6 @@ impl Content {
             .collect()
     }
 
-    /// One `Content` holding the blocks whose tag is in `tags`, marked truncated
-    /// when any block was dropped. Input handling is [`Self::filter_blocks`]'s.
     pub fn keep_blocks(&self, tags: &[&str]) -> Content {
         let want = tag_set(tags);
         let all = self.blocks_for_filter();
@@ -221,8 +169,6 @@ impl Content {
         }
     }
 
-    /// The headings of HTML content. A heading with no `id` attribute is
-    /// skipped. Markdown and text give none.
     pub fn headings(&self) -> Vec<Heading> {
         match &self.body {
             ContentBody::Html { blocks } => {
@@ -232,12 +178,10 @@ impl Content {
         }
     }
 
-    /// The heading tree for levels 2 through `max`.
     pub fn outline(&self, max: u8) -> Vec<OutlineNode> {
         heading_tree(&self.headings(), 2, max)
     }
 
-    /// The HTML form. Markdown renders through comrak. Text gives `None`.
     pub fn as_html(&self) -> Option<Self> {
         match &self.body {
             ContentBody::Html { .. } => Some(self.clone()),
@@ -254,7 +198,6 @@ impl Content {
         }
     }
 
-    /// The markdown form. Only markdown content has one.
     pub fn as_markdown(&self) -> Option<Self> {
         match &self.body {
             ContentBody::Markdown(_) => Some(self.clone()),
@@ -262,8 +205,6 @@ impl Content {
         }
     }
 
-    /// The text form. HTML strips tags and unescapes `&lt; &gt; &quot; &amp;`.
-    /// Markdown renders first.
     pub fn as_text(&self) -> Option<Self> {
         match &self.body {
             ContentBody::Text(_) => Some(self.clone()),
@@ -279,7 +220,6 @@ impl Content {
         }
     }
 
-    /// Whitespace-separated words of the text form.
     pub fn word_count(&self) -> Option<i64> {
         let text = self.as_text()?;
         let ContentBody::Text(s) = &text.body else {
@@ -288,7 +228,6 @@ impl Content {
         Some(s.split_whitespace().count() as i64)
     }
 
-    /// Quoted `href` values of `<a>` tags, in order. Text gives none.
     pub fn links(&self) -> Vec<String> {
         match self.html_for_scan() {
             Some(html) => attr_values(&html, "a", "href"),
@@ -296,7 +235,6 @@ impl Content {
         }
     }
 
-    /// Quoted `src` values of `<img>` tags, in order. Text gives none.
     pub fn images(&self) -> Vec<String> {
         match self.html_for_scan() {
             Some(html) => attr_values(&html, "img", "src"),
@@ -372,8 +310,6 @@ fn html_to_blocks(html: &str) -> Vec<Block> {
     out
 }
 
-// Every scanner slices `html[i..]`, which panics inside a multi-byte char,
-// so a step through text must advance by a whole char.
 fn next_char(html: &str, i: usize) -> usize {
     i + html[i..].chars().next().map_or(1, char::len_utf8)
 }
@@ -413,8 +349,6 @@ fn collect_html_blocks(html: &str, out: &mut Vec<Block>) {
         };
         let outer = html[i..end].to_string();
         i = end;
-        // The markdown renderer wraps highlighted code in nested divs, so a
-        // `div` is flattened and its `pre` becomes the block.
         if tag == "div" {
             if let Some(inner) = element_inner(&outer) {
                 collect_html_blocks(inner, out);
@@ -473,8 +407,6 @@ fn take_element(html: &str, start: usize) -> Option<(String, usize)> {
     if is_void_tag(&tag) || open.trim_end().ends_with("/>") {
         return Some((tag, open_end));
     }
-    // The scanner tracks nesting by tag name only. An unclosed element runs
-    // to the end of the input.
     let mut depth = 1usize;
     let mut i = open_end;
     let open_pat = format!("<{tag}");
@@ -550,8 +482,6 @@ fn quoted_attr(open: &str, attr_eq: &str) -> Option<String> {
     Some(body[..end].to_string())
 }
 
-// Only for `as_html(markdown(..))` inside an expression. Site pages render
-// in core with the full option set.
 fn render_markdown(src: &str) -> String {
     let mut opts = comrak::Options::default();
     opts.extension.strikethrough = true;
@@ -564,7 +494,6 @@ fn render_markdown(src: &str) -> String {
     out
 }
 
-/// One heading of HTML content: level, `id` attribute, visible text.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Heading {
     pub level: u8,
@@ -572,7 +501,6 @@ pub struct Heading {
     pub text: String,
 }
 
-/// One node of a heading tree. `url` is `#id`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct OutlineNode {
     pub label: String,
@@ -580,7 +508,6 @@ pub struct OutlineNode {
     pub children: Vec<OutlineNode>,
 }
 
-// An `id` attribute is required because the outline links to `#id`.
 fn heading_of(html: &str) -> Option<Heading> {
     let h = html.trim_start();
     let rest = h.strip_prefix("<h")?;
@@ -620,8 +547,6 @@ fn unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// Nests headings by level after keeping levels `min..=max`. A jump (h2 then
-/// h4) nests the h4 under the h2.
 pub fn heading_tree(hs: &[Heading], min: u8, max: u8) -> Vec<OutlineNode> {
     fn build(hs: &[&Heading], i: &mut usize, parent: u8) -> Vec<OutlineNode> {
         let mut out = Vec::new();
@@ -659,7 +584,6 @@ fn cut_prefix(blocks: &[Block], max_blocks: Option<usize>, max_chars: Option<usi
         }
         if let Some(mc) = max_chars {
             chars += text_len(&b.html);
-            // The first block is kept even when it alone exceeds `max_chars`.
             if chars > mc && i > 0 {
                 cut = i;
                 break;
@@ -669,12 +593,10 @@ fn cut_prefix(blocks: &[Block], max_blocks: Option<usize>, max_chars: Option<usi
     cut
 }
 
-// Entities count by their source length (`&amp;` is 5).
 fn text_len(html: &str) -> usize {
     visible_chars(html).count()
 }
 
-/// A runtime value. `Null` is a missing field or a missing input.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(untagged)]
 pub enum Value {
@@ -682,29 +604,20 @@ pub enum Value {
     Int(i64),
     Double(f64),
     Str(String),
-    /// Strings, or `Content` from `filter_blocks`.
     List(Vec<Value>),
     Content(Content),
     Outline(Vec<OutlineNode>),
-    /// The text a row embeds as. The vector lives in the engine.
     Embedding(String),
-    /// Entries of (dimension, key, ascending), sorted by dimension. Dimension 0
-    /// decides and 1 breaks its ties. `-` flips every direction and `+` merges
-    /// disjoint dimensions.
     Rank(Vec<(u32, Value, bool)>),
-    /// Key/value pairs in literal order. Keys are int, bool or string.
     Map(Vec<(Value, Value)>),
     Null,
 }
 
 impl Value {
-    /// A list of strings.
     pub fn str_list(items: impl IntoIterator<Item = String>) -> Self {
         Value::List(items.into_iter().map(Value::Str).collect())
     }
 
-    /// The string elements of a list. Other elements and non-lists give an
-    /// empty list.
     pub fn as_str_list(&self) -> Vec<String> {
         match self {
             Value::List(items) => items
@@ -718,7 +631,6 @@ impl Value {
         }
     }
 
-    /// The type with an article, for error messages.
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Bool(_) => "a bool",
@@ -735,7 +647,6 @@ impl Value {
         }
     }
 
-    /// Int and Double as `f64`. Anything else gives `None`.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::Int(i) => Some(*i as f64),
@@ -744,9 +655,6 @@ impl Value {
         }
     }
 
-    /// A sort order. `Null` sorts last in both directions, and values of
-    /// different types compare equal. Filters compare differently: in
-    /// `cmp_values` a `Null` is unequal to everything, itself included.
     pub fn order(&self, other: &Value, desc: bool) -> std::cmp::Ordering {
         use std::cmp::Ordering::*;
         let ord = match (self, other) {
@@ -802,17 +710,12 @@ fn cmp_str_lists(a: &[Value], b: &[Value]) -> std::cmp::Ordering {
     a.len().cmp(&b.len())
 }
 
-/// Field name to type. Keys are `&'static str` because callers intern
-/// generated names such as `self.title`.
 pub type Schema = BTreeMap<&'static str, Type>;
 
-/// A value source. A name the row does not hold returns `Value::Null`.
 pub trait Row {
-    /// The value of `name`.
     fn field(&self, name: &str) -> Value;
 }
 
-/// Comparison operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
     Eq,
@@ -876,8 +779,6 @@ impl ArithOp {
         }
     }
 
-    // `/` always goes through f64: `3 / 2` is 1.5 here where CEL truncates
-    // to 1.
     fn apply_int(self, a: i64, b: i64) -> Option<i64> {
         match self {
             ArithOp::Add => a.checked_add(b),
@@ -919,15 +820,9 @@ enum Expr {
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
     Cmp(Operand, Op, Operand),
-    // `"rust" in tags`, or `candidate in earlier` where a relation name
-    // resolves to a list of URLs.
     In(Operand, Operand),
 }
 
-/// One callable in `FUNCS`. `params` are the fixed arguments. `rest` allows
-/// one or more trailing arguments of that type, and `opt` allows one optional
-/// trailing argument. `prepare` runs once at parse time over the operands, so
-/// a glob compiles once instead of once per row. `eval` runs per row.
 pub struct Func {
     name: &'static str,
     params: &'static [Type],
@@ -938,22 +833,15 @@ pub struct Func {
     eval: fn(&Prepared, &[Value], &dyn Ctx) -> Value,
 }
 
-/// What a row cannot answer alone: embedding similarity and year gap by URL.
-/// The engine implements it for relations. The defaults return `None`, which
-/// makes the score functions return `Null`.
 pub trait Ctx {
-    /// Cosine similarity of two rows' embeddings. `None` when either has no
-    /// vector.
     fn similarity(&self, _a: &str, _b: &str) -> Option<f64> {
         None
     }
-    /// Whole years between two rows' dates. `None` when either is undated.
     fn year_gap(&self, _a: &str, _b: &str) -> Option<f64> {
         None
     }
 }
 
-/// A `Ctx` that answers nothing, for expressions outside a relation.
 pub struct NoCtx;
 impl Ctx for NoCtx {}
 
@@ -1001,8 +889,6 @@ fn eval_levenshtein(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     url_pair(args).map_or(Value::Null, |(a, b)| Value::Int(levenshtein(a, b) as i64))
 }
 
-// The head binds `url` absolute, so `relative(url)` recovers the path.
-// Input without `://` passes through, so the function is idempotent.
 fn eval_relative(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     let Some(s) = str_arg(args) else {
         return Value::Null;
@@ -1017,9 +903,6 @@ fn eval_relative(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     })
 }
 
-// A Null key gives Null, which Nulls the whole rank and drops the pair from
-// the relation. A sparse tiebreak spells its own fallback:
-// `rank(title ? title : "", 1)`.
 fn eval_rank(prep: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     let dim = match prep {
         Prepared::Dim(d) => *d,
@@ -1078,7 +961,6 @@ fn eval_truncate_chars(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
         .map_or(Value::Null, Value::Content)
 }
 
-// Markdown and text give Null. Their rendered headings carry no ids.
 fn eval_outline(_: &Prepared, args: &[Value], _: &dyn Ctx) -> Value {
     content_int_arg(args)
         .filter(|(c, _)| c.blocks().is_some())
@@ -1191,8 +1073,6 @@ fn value_to_json(v: &Value) -> String {
     serde_json::to_string(&value_to_json_value(v)).unwrap_or_else(|_| "null".into())
 }
 
-// Content serializes as kind and truncated only. Map keys become strings
-// because JSON objects have no int or bool keys.
 fn value_to_json_value(v: &Value) -> serde_json::Value {
     use serde_json::{json, Map as JsonMap, Value as J};
     match v {
@@ -1252,8 +1132,6 @@ impl fmt::Debug for Func {
     }
 }
 
-// Whole segments, so `recipes` does not claim `recipes-old`. An empty base
-// holds everything.
 fn path_under(p: &str, base: &str) -> bool {
     let base = base.trim_matches('/');
     if base.is_empty() {
@@ -1410,8 +1288,6 @@ const FUNCS: &[Func] = &[
         Type::Content,
         eval_keep_blocks,
     ),
-    // A Null needle and an out-of-range index both give Null, so
-    // `list[index_of(list, self) + 1]` is Null at either end.
     Func::simple(
         "index_of",
         &[Type::List, Type::Any],
@@ -1439,8 +1315,6 @@ fn lookup_func(name: &str) -> Result<&'static Func> {
     ))
 }
 
-// The closest known name within edit distance 2, as a hint suffix. Empty
-// when nothing is close.
 fn suggest(name: &str, known: &[&str]) -> String {
     known
         .iter()
@@ -1504,7 +1378,6 @@ fn lex(src: &str) -> Result<Vec<Tok>> {
                 });
                 i += 1;
             }
-            // Always an operator. The parser applies unary minus to a literal.
             '-' => {
                 out.push(Tok::Minus);
                 i += 1;
@@ -1585,8 +1458,6 @@ fn lex(src: &str) -> Result<Vec<Tok>> {
                     out.push(Tok::Int(s.parse()?));
                 }
             }
-            // A `.` is part of an identifier, so `self.year` and `candidate.date.year`
-            // are single field names.
             c if c.is_alphabetic() || c == '_' => {
                 let start = i;
                 while i < b.len() && (b[i].is_alphanumeric() || b[i] == '_' || b[i] == '.') {
@@ -1595,8 +1466,6 @@ fn lex(src: &str) -> Result<Vec<Tok>> {
                 let s: String = b[start..i].iter().collect();
                 out.push(match s.as_str() {
                     "in" => Tok::In,
-                    // `true` and `false` stay identifiers. The parser reads them as a
-                    // condition or as a literal by position.
                     "true" => Tok::Ident("true".into()),
                     "false" => Tok::Ident("false".into()),
                     _ => Tok::Ident(s),
@@ -1657,9 +1526,6 @@ impl Parser {
     }
 
     fn parse_primary(&mut self) -> Result<Expr> {
-        // A leading `(` may group a condition (`(a || b) && c`) or an operand
-        // (`(a + b) > 4`). The operand reading is tried first and stands only when
-        // a comparison or `in` follows. Otherwise the position rewinds.
         if matches!(self.peek(), Some(Tok::LParen)) {
             let start = self.pos;
             if let Ok(left) = self.parse_arith() {
@@ -1766,8 +1632,6 @@ impl Parser {
 
     fn parse_atom(&mut self) -> Result<Operand> {
         let mut base = match self.next() {
-            // The group takes the field grammar, so
-            // `(c ? rank(a) : rank(b, 1)) + rank(c, 2)` parses.
             Some(Tok::LParen) => {
                 let e = parse_field_operand(self)?;
                 if !self.eat(&Tok::RParen) {
@@ -1838,9 +1702,6 @@ impl Parser {
                 }
             }
         }
-        // Arity is checked before `prepare`, which indexes arguments by position
-        // and would otherwise report a missing literal instead of a missing
-        // argument.
         let min = func.params.len() + usize::from(func.rest.is_some());
         let ok = if func.rest.is_some() {
             args.len() >= min
@@ -1872,8 +1733,6 @@ impl Parser {
     }
 }
 
-/// Edit distance over chars. O(|a| * |b|) time, O(|b|) space. Shared by the
-/// `levenshtein` function and every "did you mean" hint in the workspace.
 pub fn levenshtein(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut prev: Vec<usize> = (0..=b.len()).collect();
@@ -1960,7 +1819,6 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
         }
         Operand::Neg(o) => {
             let t = operand_type(o, schema)?;
-            // Minus on a key flips its direction.
             if t == Type::Rank {
                 return Ok(Type::Rank);
             }
@@ -2018,8 +1876,6 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
             if it != Type::Int {
                 bail!("list index `{idx}` is {it}, but must be int");
             }
-            // The element type is untracked because a list holds strings or
-            // `Content`. The use site checks the result's type.
             Ok(Type::Any)
         }
         Operand::Cond(cond, then, otherwise) => {
@@ -2038,7 +1894,6 @@ fn operand_type(o: &Operand, schema: &Schema) -> Result<Type> {
     }
 }
 
-// `i` is the zero-based argument position. `Any` accepts every type.
 fn check_arg(func: &Func, i: usize, arg: &Operand, want: Type, schema: &Schema) -> Result<()> {
     let got = operand_type(arg, schema)?;
     if want != Type::Any && got != want {
@@ -2100,22 +1955,18 @@ fn check(e: &Expr, schema: &Schema) -> Result<()> {
     }
 }
 
-/// A parsed and type-checked predicate over one row.
 #[derive(Debug, Clone)]
 pub struct Filter {
     ast: Expr,
 }
 
 impl Filter {
-    /// The conjunction of two filters.
     pub fn and(self, other: Filter) -> Filter {
         Filter {
             ast: Expr::And(Box::new(self.ast), Box::new(other.ast)),
         }
     }
 
-    /// Parses and type-checks `src` against `schema`. Empty source matches
-    /// every row.
     pub fn parse(src: &str, schema: &Schema) -> Result<Self> {
         let toks = lex(src)?;
         if toks.is_empty() {
@@ -2130,53 +1981,38 @@ impl Filter {
         Ok(Filter { ast })
     }
 
-    /// A filter that matches every row.
     pub fn always() -> Self {
         Filter { ast: Expr::True }
     }
 
-    /// Every field name the filter reads, with repeats. Relations use it to
-    /// find the relation names a `where` depends on.
     pub fn referenced_fields(&self) -> Vec<String> {
         let mut out = Vec::new();
         collect_fields_expr(&self.ast, &mut out);
         out
     }
 
-    /// Evaluates with [`NoCtx`], so a score function returns `Null`.
     pub fn eval(&self, row: &impl Row) -> bool {
         eval(&self.ast, row, &NoCtx)
     }
 
-    /// Evaluates with `ctx`, for a relation's `where`.
     pub fn eval_ctx(&self, row: &impl Row, ctx: &dyn Ctx) -> bool {
         eval(&self.ast, row, ctx)
     }
 }
 
-/// A parsed rank expression: a numeric score, or an ordering key from
-/// `rank(...)`.
 #[derive(Debug, Clone)]
 pub struct Rank {
     op: Operand,
     keyed: bool,
 }
 
-/// One row's rank: a number where larger is better, or an ordering key.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Score {
     Num(f64),
-    Key {
-        /// (dimension, key, ascending), sorted by dimension.
-        entries: Vec<(u32, Value, bool)>,
-    },
+    Key { entries: Vec<(u32, Value, bool)> },
 }
 
 impl Score {
-    /// The `sort_by` order that puts the best row first. Numbers: larger first.
-    /// Keys: dimension by dimension from 0, larger first unless ascending. A
-    /// `Null` key, or a dimension present on one side only, sorts last. A number
-    /// against a key is `Equal`.
     pub fn best_first(&self, other: &Self) -> std::cmp::Ordering {
         match (self, other) {
             (Score::Num(a), Score::Num(b)) => b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal),
@@ -2198,7 +2034,6 @@ impl Score {
         }
     }
 
-    /// The numeric score. A key gives `None`.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Score::Num(x) => Some(*x),
@@ -2207,9 +2042,6 @@ impl Score {
     }
 }
 
-// Parse-time check that `+` joins disjoint dimensions. A conditional's
-// branches are alternatives, so they may share dimensions, and their union
-// flows up to an enclosing `+`.
 fn rank_dims(op: &Operand) -> Result<Vec<(u32, String)>> {
     Ok(match op {
         Operand::Call(f, _, prep) if f.name == "rank" && f.returns == Type::Rank => {
@@ -2256,8 +2088,6 @@ fn key_at(entries: &[(u32, Value, bool)], dim: u32) -> (&Value, Option<bool>) {
 }
 
 impl Rank {
-    /// Parses and type-checks a rank. The result must be a number or an
-    /// ordering key.
     pub fn parse(src: &str, schema: &Schema) -> Result<Self> {
         let toks = lex(src)?;
         if toks.is_empty() {
@@ -2284,13 +2114,10 @@ impl Rank {
         })
     }
 
-    /// True for a numeric score. `min_rank` needs one.
     pub fn numeric(&self) -> bool {
         !self.keyed
     }
 
-    /// The row's score. `None` when an input was missing, and the relation
-    /// drops the row.
     pub fn eval(&self, row: &impl Row, ctx: &dyn Ctx) -> Option<Score> {
         match operand_value(&self.op, row, ctx) {
             Value::Rank(entries) => Some(Score::Key { entries }),
@@ -2298,7 +2125,6 @@ impl Rank {
         }
     }
 
-    /// Every field name the rank reads.
     pub fn referenced_fields(&self) -> Vec<String> {
         let mut out = Vec::new();
         collect_fields_operand(&self.op, &mut out);
@@ -2306,14 +2132,12 @@ impl Rank {
     }
 }
 
-/// A parsed string expression, for head metadata.
 #[derive(Debug, Clone)]
 pub struct Text {
     op: Operand,
 }
 
 impl Text {
-    /// Parses and type-checks. The result must be a string.
     pub fn parse(src: &str, schema: &Schema) -> Result<Self> {
         let toks = lex(src)?;
         if toks.is_empty() {
@@ -2331,8 +2155,6 @@ impl Text {
         Ok(Text { op })
     }
 
-    /// The string. `Null` and non-scalars give "", and the head emits no tag
-    /// for "".
     pub fn eval(&self, row: &impl Row) -> String {
         match operand_value(&self.op, row, &NoCtx) {
             Value::Str(s) => s,
@@ -2343,7 +2165,6 @@ impl Text {
         }
     }
 
-    /// Every field name the expression reads.
     pub fn referenced_fields(&self) -> Vec<String> {
         let mut out = Vec::new();
         collect_fields_operand(&self.op, &mut out);
@@ -2351,7 +2172,6 @@ impl Text {
     }
 }
 
-/// A parsed computed-field expression with its return type.
 #[derive(Debug, Clone)]
 pub struct FieldExpr {
     op: Operand,
@@ -2359,7 +2179,6 @@ pub struct FieldExpr {
 }
 
 impl FieldExpr {
-    /// Parses and infers the return type.
     pub fn infer(src: &str, schema: &Schema) -> Result<Self> {
         let toks = lex(src)?;
         if toks.is_empty() {
@@ -2374,8 +2193,6 @@ impl FieldExpr {
         Ok(FieldExpr { op, returns })
     }
 
-    /// Parses and requires the return type to be `want`. An `Any`-typed
-    /// expression (a list index) is accepted and reported as `want`.
     pub fn parse(src: &str, schema: &Schema, want: Type) -> Result<Self> {
         let e = Self::infer(src, schema)?;
         if e.returns != Type::Any && e.returns != want {
@@ -2391,17 +2208,14 @@ impl FieldExpr {
         })
     }
 
-    /// The return type.
     pub fn returns(&self) -> Type {
         self.returns
     }
 
-    /// The value for `row`, with no `Ctx`.
     pub fn eval(&self, row: &impl Row) -> Value {
         operand_value(&self.op, row, &NoCtx)
     }
 
-    /// Every field name the expression reads.
     pub fn referenced_fields(&self) -> Vec<String> {
         let mut out = Vec::new();
         collect_fields_operand(&self.op, &mut out);
@@ -2409,8 +2223,6 @@ impl FieldExpr {
     }
 }
 
-// `cond ? a : b`, right-nesting on the else branch, or a bare operand.
-// `parse_or` fails on plain arithmetic, which is the rewind path.
 fn parse_field_operand(p: &mut Parser) -> Result<Operand> {
     let start = p.pos;
     if let Ok(cond) = p.parse_or() {
@@ -2431,8 +2243,6 @@ fn parse_field_operand(p: &mut Parser) -> Result<Operand> {
     p.parse_arith()
 }
 
-/// The one field every field expression sees: `content`. Callers merge in
-/// the row schema.
 pub fn field_schema() -> Schema {
     let mut s = Schema::new();
     s.insert("content", Type::Content);
@@ -2536,8 +2346,6 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
         },
         Operand::Arith(a, op, b) => {
             let (l, r) = (operand_value(a, row, ctx), operand_value(b, row, ctx));
-            // A Null side of string `+` reads as empty, so `"title: " + title` on an
-            // untitled row still says "title: ". Null + Null is Null.
             if matches!(op, ArithOp::Add) {
                 match (&l, &r) {
                     (Value::Str(x), Value::Str(y)) => return Value::Str(format!("{x}{y}")),
@@ -2547,8 +2355,6 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
                     _ => {}
                 }
             }
-            // Overflow, `/ 0` and `% 0` give Null rather than a NaN that would
-            // scramble a sort.
             if let (Value::Int(x), Value::Int(y)) = (&l, &r) {
                 if !matches!(op, ArithOp::Div) {
                     return op.apply_int(*x, *y).map_or(Value::Null, Value::Int);
@@ -2602,8 +2408,6 @@ fn operand_value(o: &Operand, row: &impl Row, ctx: &dyn Ctx) -> Value {
     }
 }
 
-// `rank_dims` refuses a duplicate dimension at parse. Null here only keeps
-// eval total.
 fn merge_ranks(l: Value, r: Value) -> Value {
     let (Value::Rank(a), Value::Rank(b)) = (l, r) else {
         return Value::Null;
@@ -3704,7 +3508,6 @@ mod tests {
         assert!(e.contains("is string, but"), "{e}");
     }
 
-    /// A multi-byte char broke the block scanner's stride and panicked.
     #[test]
     fn plain_survives_multibyte_prose() {
         let t = Text::parse(r#"plain(markdown("a — b, *c*"))"#, &Schema::new())

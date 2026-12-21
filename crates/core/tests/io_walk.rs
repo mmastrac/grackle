@@ -1,14 +1,8 @@
-//! Which scope claims each file the site walk finds, and which files the
-//! walk leaves out.
-
 use std::path::{Path, PathBuf};
 
 mod support;
 use support::{load, render};
 
-/// `extends = "none"` keeps the base config's own collections out, so the
-/// scopes under test are the only ones. A rule default and a `{date.*}` file
-/// pattern both need their field declared in `[schema]`, or the load fails.
 fn config(scopes: &[&str]) -> String {
     let mut out = String::from(
         "extends = \"none\"\n\
@@ -19,9 +13,6 @@ fn config(scopes: &[&str]) -> String {
     out
 }
 
-/// Claim order at load: scopes with a `source` (deepest first), then scopes
-/// with no `source`, then `source = "."`. Declaration order in the TOML does
-/// not matter.
 const POSTS: &str = "[[collections]]\n\
      name = \"posts\"\nsource = \"_posts\"\n\
      file = [\"{date.year}-{date.month}-{date.day}-{slug}\"]\n\n  \
@@ -75,9 +66,6 @@ fn claim(dir: &Path, url: &str) -> (String, String) {
 }
 
 #[test]
-/// The search stops at the scope that owns `_drafts`. The objects and root
-/// scopes never see the bundle's files. The draft cites `pic.gif` so that a
-/// wrongly admitted on-demand row would publish and show up in the URL list.
 fn a_scope_owns_its_source_so_a_drafts_bundle_is_not_content() {
     let dir = site(
         "owns",
@@ -176,8 +164,6 @@ fn a_source_beats_the_root_whatever_order_the_config_declared() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The scope sort ignored the source, so a third collection could sort
-/// between two sharing one directory and end the walk before the second.
 #[test]
 fn co_owners_of_a_source_sit_together() {
     const APPLES: &str = "[[collections]]\nname = \"apples\"\nsource = \"_posts\"\n\
@@ -240,9 +226,6 @@ fn a_declared_source_punches_through_the_underscore_skip_and_nothing_else_does()
 }
 
 #[test]
-/// Without this check the exclude empties the posts scope and the load
-/// reports nothing, since both empty-scope warnings gate on a count that
-/// stays zero.
 fn a_source_the_tree_excludes_is_a_load_error() {
     let dir = site(
         "excluded",

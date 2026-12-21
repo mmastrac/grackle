@@ -1,58 +1,32 @@
-//! A `Shape` describes a config type's TOML tree. The base-over-site merge
-//! in `config::types` reads a `Law` per key from it.
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Law {
-    /// The site value replaces the base value whole.
     Atom,
-    /// Tables merge key by key through this many levels. Below that, the
-    /// site value replaces the base value whole.
     Descend(usize),
-    /// Base and site entries pair by `source`, else by `name`, and merge
-    /// under `Collection`'s shape. Unpaired site entries are appended.
     Collections,
-    /// The site array comes first, then the base array.
     Prepend,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Shape {
     Atom,
-    /// A value spelled as a TOML table but merged whole, such as
-    /// `LocalizedStr`. Hazard: in a struct beside a deeper field, the
-    /// struct's `Descend(n)` has levels left when it reaches this table
-    /// and merges into it. `config::tests` checks that no config type
-    /// does that.
     TableAtom,
     Struct(Vec<(&'static str, Shape)>),
     Map(Box<Shape>),
-    /// The law replaces the inner shape's law. The inner shape still
-    /// supplies the depth, so a parent struct's depth stays correct.
     Annotated(Law, Box<Shape>),
 }
 
 impl Shape {
-    /// A type under a user-chosen key, such as a view. The merge replaces
-    /// it whole under that key, so the field list stays empty. Under an
-    /// engine-named struct field it would get `Descend(1)` and merge key
-    /// by key. `config::tests` checks that no config type does that.
     pub(crate) fn definition() -> Shape {
         Shape::Struct(Vec::new())
     }
 
-    /// The number of table levels the merge descends into this value.
-    /// A struct descends to its deepest field, so every engine-named key
-    /// under it merges to one depth.
     pub(crate) fn depth(&self) -> usize {
         match self {
             Shape::Atom | Shape::TableAtom => 0,
             Shape::Struct(fields) => 1 + fields.iter().map(|(_, s)| s.depth()).max().unwrap_or(0),
-            // A user-named entry replaces whole, whatever its own shape.
-            // A map of maps has a user-chosen key at both levels
-            // (`records.<field>.<id>`), so it descends twice.
             Shape::Map(value) => match &**value {
                 Shape::Map(_) => 1 + value.depth(),
                 _ => 1,
@@ -92,9 +66,6 @@ pub(crate) trait Shaped {
     fn shape() -> Shape;
 }
 
-/// `name` is the TOML key, which can differ from the Rust field name.
-/// `_select` is never called. It makes the compiler check that `S` has a
-/// field of type `T`, so a renamed or retyped field fails the build here.
 pub(crate) fn field<S, T: Shaped>(
     name: &'static str,
     _select: fn(&S) -> &T,
@@ -118,8 +89,6 @@ macro_rules! atoms {
 
 atoms![String, bool, PathBuf, toml::Value];
 
-/// An array has no key to pair entries by, so it replaces whole. A field
-/// that wants `Collections` or `Prepend` says so through `annotated`.
 impl<T> Shaped for Vec<T> {
     fn shape() -> Shape {
         Shape::Atom
@@ -162,9 +131,7 @@ mod tests {
             1,
             "a definition under a user-chosen name is the atom"
         );
-        // `[records.<field>.<id>]`
         assert_eq!(map(map(Shape::definition())).depth(), 2);
-        // `[html.head.meta.<name>]`
         assert_eq!(
             Shape::Struct(vec![(
                 "head",

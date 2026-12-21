@@ -1,9 +1,3 @@
-//! Scanner for the Liquid tag shapes `{% name args %}` and `{{ expr }}`.
-//!
-//! The engine runs this over source text before the markdown render, so what
-//! a handler returns is source text and may hold markdown. The handlers live
-//! in `crate::tags`.
-
 use anyhow::{bail, Result};
 use grackle_source::config::WidgetDef;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,8 +9,6 @@ fn split_name(inner: &str) -> (&str, &str) {
     }
 }
 
-/// A quoted value is `Literal`. A bare value is `Expr`, and the caller's
-/// `eval_arg` decides what language it is in.
 enum Arg {
     Literal(String),
     Expr(String),
@@ -54,8 +46,6 @@ fn parse_args(mut rest: &str) -> Result<Vec<(String, Arg)>, String> {
     Ok(args)
 }
 
-/// `{body}` is spliced unescaped because it is already expanded source text.
-/// Argument values are escaped because they are text headed for attributes.
 fn fill(
     tmpl: &str,
     args: &[(String, Arg)],
@@ -76,8 +66,6 @@ fn fill(
     Ok(s)
 }
 
-/// Also escapes `'`, which `crate::render::esc` leaves alone, because a widget
-/// template may put an argument inside a single-quoted attribute.
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -86,8 +74,6 @@ fn esc(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// The first `{% endNAME %}` closes the tag. There is no depth count, so a
-/// widget cannot nest inside itself.
 fn find_end_tag(s: &str, name: &str) -> Option<(usize, usize)> {
     let want = format!("end{name}");
     let mut idx = 0;
@@ -97,28 +83,11 @@ fn find_end_tag(s: &str, name: &str) -> Option<(usize, usize)> {
         if s[start + 2..close].trim() == want {
             return Some((start, close + 2));
         }
-        // Resume just past the opener: a degenerate `{%}` borrows the next
-        // tag's close, and skipping to it would swallow that tag.
         idx = start + 2;
     }
     None
 }
 
-/// Expands every `{% name args %}` and `{{ expr }}` in `body`.
-///
-/// A `{% name %}` whose name is in `widgets` fills that widget's template.
-/// Any other tag goes to `on_tag`, and `{{ expr }}` goes to `on_var`. If a
-/// handler returns `None`, the construct stays verbatim. `eval_arg` runs on
-/// each bare widget argument. `used` collects the name of every widget that
-/// fired, and the caller turns it into head fragments. `source` appears only
-/// in error messages.
-///
-/// A widget template holding `{body}` needs a matching `{% endname %}`. The
-/// text between is trimmed and expanded recursively before it is spliced in.
-/// An opener with no closer ends the scan and the rest copies verbatim.
-///
-/// Errors: a handler error, a malformed widget argument, or a paired widget
-/// with no `{% endname %}`.
 pub fn expand(
     body: &str,
     source: &str,
@@ -139,9 +108,6 @@ pub fn expand(
     )
 }
 
-/// Takes `dyn` closures so the recursive call for a paired body has one
-/// instantiation. With `impl FnMut` the recursion would nest `&mut &mut ...`
-/// without bound.
 fn expand_inner(
     body: &str,
     source: &str,
@@ -165,7 +131,6 @@ fn expand_inner(
         };
         let is_tag = rest[next..].starts_with("{%");
         let close = if is_tag { "%}" } else { "}}" };
-        // The close is searched past the opener, so `{%}` is not a tag.
         let Some(end) = rest[next + 2..].find(close).map(|e| e + 2) else {
             break;
         };
@@ -237,14 +202,12 @@ mod tests {
         .unwrap()
     }
 
-    /// The close was found inside the opener, so the slice ran backwards.
     #[test]
     fn a_degenerate_tag_stays_verbatim() {
         assert_eq!(go("a {%} b", None), "a {%} b");
         assert_eq!(go("{%}", None), "{%}");
     }
 
-    /// `find_end_tag` sliced backwards the same way.
     #[test]
     fn a_degenerate_tag_inside_a_body() {
         let w = widgets(&[("box", "<b>{body}</b>")]);

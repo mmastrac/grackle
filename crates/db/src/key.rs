@@ -1,34 +1,19 @@
-//! Identity for rows and routes. A position in a `Table` changes on sort or
-//! retain, so lookups go through keys.
-
 use std::fmt;
 use std::sync::Arc;
 
-/// The value a `Table` indexes a row by: a row's source path, or a route's url.
-///
-/// Equality and hash are by value, so a key built in one load matches the
-/// same key built in the next. The embed cache matches rows across builds by
-/// this string. Clone shares the allocation, since every index that mentions
-/// a row holds a copy of its key.
-// `Row` derives `Default` and holds a `Key`. The default key is the empty
-// string.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Key(Arc<str>);
 
 impl Key {
-    /// Copies `s` into a new allocation.
     pub fn new(s: impl AsRef<str>) -> Key {
         Key(Arc::from(s.as_ref()))
     }
 
-    /// The key's text.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-// Prints the quoted string alone. The derive would print `Key("...")` in
-// every row dump.
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:?}", &*self.0)
@@ -53,18 +38,12 @@ impl From<String> for Key {
     }
 }
 
-/// Serializes as the bare string, so a row's `key` is a JSON string in
-/// template data.
 impl serde::Serialize for Key {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&self.0)
     }
 }
 
-/// A row type a `Table` can index.
-///
-/// Keys must be unique within one `Table`. A duplicate hides the earlier row
-/// from `get`.
 pub trait Keyed {
     fn key(&self) -> &Key;
 }

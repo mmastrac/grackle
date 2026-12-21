@@ -1,5 +1,3 @@
-//! The `atom` fold shell: Atom XML serialization of a view's member rows.
-
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -9,8 +7,6 @@ use crate::pipeline::bodies;
 use crate::pipeline::types::PageBody;
 use crate::render::{self, Site};
 
-/// `expand_urls: site.url` (expand_urls.rb): make root-relative `href`/`src`
-/// absolute. Protocol-relative `//host` is left alone (the `[^/>]` guard).
 fn expand_urls(html: &str, url: &str) -> String {
     let re = regex::Regex::new(r#"(\s+(?:href|src)\s*=\s*["'])(/[^/>][^"'>]*)"#).unwrap();
     re.replace_all(html, |c: &regex::Captures| {
@@ -19,14 +15,7 @@ fn expand_urls(html: &str, url: &str) -> String {
     .into_owned()
 }
 
-/// `feed_images` (feed_images.rb): float images get `align`/`width` so feed
-/// readers, which ignore our CSS, still flow text around them. The plugin
-/// selects `a.floatright > img`; `{% image right %}` is the only thing that
-/// emits that shape (see tags::image), so a targeted rewrite matches it.
 fn feed_images(html: &str) -> String {
-    // Body images already carry width/height. The feed wants its own fixed
-    // width for floats, and two `width` attributes is invalid (first wins).
-    // Strip ours from the matched tag before injecting the feed's.
     let dims = regex::Regex::new(r#"\s*(?:width|height)='[^']*'"#).unwrap();
     let inject = |html: String, class: &str, align: &str| -> String {
         let re = regex::Regex::new(&format!(
@@ -46,14 +35,10 @@ fn feed_images(html: &str) -> String {
     inject(s, "floatleft", "left")
 }
 
-/// Escape a `]]>` that would otherwise close the surrounding CDATA section.
 fn cdata_escape(s: &str) -> String {
     s.replace("]]>", "]]]]><![CDATA[>")
 }
 
-/// The Atom feed. `updated` is the build timestamp already in xmlschema form;
-/// entries are `(post, rendered_body)`, newest first. `self_path` is the feed
-/// route's own URL.
 pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]) -> String {
     let mut s = String::with_capacity(64 * 1024);
     s.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
@@ -69,9 +54,6 @@ pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]
         site.absolute(self_path)
     );
     let _ = writeln!(s, "\t<link href=\"{u}/\"/>", u = site.base());
-    // Icon and logo take the site icon absolutely. Empty means absent, the
-    // same rule as the head. The icon is a published URL with baseurl already
-    // on it, so the bare origin is the right prefix here.
     if !site.icon.is_empty() {
         let _ = writeln!(s, "\t<icon>{u}{i}</icon>", u = site.url, i = site.icon);
         let _ = writeln!(s, "\t<logo>{u}{i}</logo>", u = site.url, i = site.icon);
@@ -113,11 +95,6 @@ pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]
     s
 }
 
-/// One `shell = "atom"` fold's bytes.
-///
-/// A serialization that bypasses themes. The route already carries its
-/// members, newest first; this renders each body and applies the feed's
-/// content transforms.
 pub(crate) fn one(
     db: &SiteDb,
     site: &Site<'_>,
@@ -125,10 +102,6 @@ pub(crate) fn one(
     page_bodies: &HashMap<String, PageBody>,
     r: &crate::model::Route,
 ) -> Vec<u8> {
-    // `members` indexes one row store whatever the view's base table, so
-    // the kind does not enter into it. Finding the row's HTML does: posts
-    // hold their body, tree rows are re-read, and the two maps below
-    // answer that. A dated tree collection can have a feed.
     let entries: Vec<(&Row, &str)> = r
         .members
         .iter()
@@ -140,17 +113,12 @@ pub(crate) fn one(
             )
         })
         .collect();
-    // The feed's <updated> is the newest entry it carries, a pure function
-    // of the posts. A feed with no dated entry falls back to build time,
-    // so the required element stays valid.
     let updated = super::modified::latest(entries.iter().map(|(p, _)| *p))
         .map(render::xmlschema)
         .unwrap_or_else(build_time);
     xml(site, &r.url, &updated, &entries).into_bytes()
 }
 
-/// Build wall-clock: the fallback that keeps a dateless feed's required
-/// `<updated>` valid. A feed with posts never reaches it.
 fn build_time() -> String {
     chrono::Utc::now()
         .format("%Y-%m-%dT%H:%M:%S+00:00")
@@ -175,7 +143,6 @@ mod tests {
 
     #[test]
     fn expand_urls_leaves_absolute_and_protocol_relative_alone() {
-        // Already absolute, protocol-relative, and fragment refs must not move.
         let src = r##"<a href="https://x.com/y"><img src="//cdn/z.png"><a href="#top">"##;
         assert_eq!(expand_urls(src, "https://grack.com"), src);
     }

@@ -1,9 +1,3 @@
-//! Route emitters: posts, landings, shells, tree pages.
-//!
-//! Each route shape has its own function so one route can render alone.
-//! `run` walks the whole table (the build path), `pull::route` renders one
-//! route on request (the serve path). Both read the same [`Ctx`].
-
 use anyhow::{bail, Context, Result};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -20,21 +14,16 @@ use crate::render::{self, Theme};
 use crate::store::split_front_matter;
 use crate::tags;
 
-/// Section-outline cache, one entry per `.section` root.
 pub type Trees = HashMap<PathBuf, Vec<crate::outline::Node>>;
 
-/// A tree-arm route's output.
 pub(crate) enum PageOut {
     Page(Vec<u8>),
     Copied(Vec<u8>),
     Skipped,
 }
 
-/// Emit every route into `out_map`: posts, listings, landings, shells, tree.
 pub(crate) fn run(ctx: &Ctx, out_map: &mut SiteOutput, stats: &mut Stats) -> Result<()> {
     let db = ctx.db;
-    // Row documents held in `bodies` -> theme fragments -> shell. Tree pages
-    // are re-read into `page_bodies` and render in the page arm below.
     let body_routes: Vec<&Route> = db
         .routes
         .iter()
@@ -54,7 +43,6 @@ pub(crate) fn run(ctx: &Ctx, out_map: &mut SiteOutput, stats: &mut Stats) -> Res
         stats.posts += 1;
     }
 
-    // One walk of the route table for aggregates.
     crate::passes::run(ctx, &crate::passes::all(), out_map, stats)?;
 
     let mut trees: Trees = HashMap::new();
@@ -65,7 +53,6 @@ pub(crate) fn run(ctx: &Ctx, out_map: &mut SiteOutput, stats: &mut Stats) -> Res
         }
     }
 
-    // Fold shells: atom, sitemap, registered scripts.
     for r in &db.routes {
         if let Some(bytes) = crate::shells::fold(ctx, r)? {
             out_map.insert(r.url.clone(), bytes);
@@ -73,7 +60,6 @@ pub(crate) fn run(ctx: &Ctx, out_map: &mut SiteOutput, stats: &mut Stats) -> Res
         }
     }
 
-    // Tree: rendered pages, static passthrough, objects.
     for r in &db.routes {
         match page(ctx, r, &mut trees)? {
             Some(PageOut::Page(bytes)) => {
@@ -92,8 +78,6 @@ pub(crate) fn run(ctx: &Ctx, out_map: &mut SiteOutput, stats: &mut Stats) -> Res
     Ok(())
 }
 
-/// One post route: a row whose body the prepass holds, themed into a page.
-/// Returns `None` for any other route shape.
 pub(crate) fn post(ctx: &Ctx, r: &Route) -> Result<Option<String>> {
     let (cfg, db) = (ctx.cfg, ctx.db);
     let Some(p) = r
@@ -108,10 +92,6 @@ pub(crate) fn post(ctx: &Ctx, r: &Route) -> Result<Option<String>> {
     let lang = cfg.pairing_member(p);
     let site = ctx.site.with_title(cfg.site_title(lang.as_str()));
     let mut head = render::head_for_post(p, &site, ctx.metas);
-    // The head describes the document, whose address is its canonical
-    // URL, `p.url`. So an alternate's `rel="canonical"` and `og:url`
-    // name the canonical form rather than themselves. For a row on no
-    // axis this is the route's own URL anyway.
     head.meta = render::eval_metas(ctx.metas, p, &site, &head.title, &p.url);
     head.meta
         .extend(prepass::head_fold_links(ctx.metas, &site, &head.title, db));
@@ -169,14 +149,6 @@ pub(crate) fn post(ctx: &Ctx, r: &Route) -> Result<Option<String>> {
     Ok(Some(html))
 }
 
-/// One landing: a route whose view claims a content row. Returns `None` for
-/// any other route shape.
-///
-/// The row is the whole body and owns the arrangement. `{% view <owner> %}`
-/// substitutes this route's slice: page 2 renders page 2's rows, /fr/ the
-/// French partition, minus title and crumbs, which are the row's to place.
-/// The row keeps front matter, its rule-derived theme, and its directory,
-/// from which slot fills resolve nearest-wins.
 pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<String>> {
     let (cfg, db) = (ctx.cfg, ctx.db);
     let resolve_asset = |src: &str| ctx.asset_of(src);
@@ -184,18 +156,12 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
     let Some(v) = cfg.views.get(view) else {
         return Ok(None);
     };
-    // Per-route content (templated `content`, or a templated
-    // `default_content` this route accepted) beats the view-level literal
-    // one, so one grouped view can give each route its own words. A view
-    // with neither has nothing to embed.
     let Some(content) = r.content.as_deref().or(v.content.as_deref()) else {
         return Ok(None);
     };
     let loc_owned = cfg.pairing_member(r);
     let loc = loc_owned.as_str();
 
-    // The claimed row, in the route's locale, else the default's
-    // prose (the same fallback slot fills use).
     let sibs = db.by_logical.get(content).cloned().unwrap_or_default();
     let row = sibs
         .iter()
@@ -207,7 +173,7 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
                 .filter_map(|k| db.rows.get(k))
                 .find(|p| cfg.pairing_member(*p) == canon)
         });
-    let Some(row) = row else { return Ok(None) }; // existence-checked at load
+    let Some(row) = row else { return Ok(None) };
     let src = &row.path;
 
     if preview::view_base_collection(cfg, view).is_none() {
@@ -267,10 +233,6 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
         embed_html.push_str(&row_thm.fragments.render(&p));
     }
 
-    // The claimed row owns the arrangement, so a body that never places the
-    // owner's embed strands the view's rows. A `default_content` claim only
-    // exists if the row already placed the embed
-    // (`resolve_default_content`).
     let text =
         std::fs::read_to_string(src).with_context(|| format!("reading {}", src.display()))?;
     let (_, _, body) = split_front_matter(&text);
@@ -284,9 +246,6 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
         );
     }
 
-    // Expand with a sentinel, render markdown, then substitute the
-    // slice, so the embedded HTML never meets the markdown parser
-    // (a blank line inside it would split the HTML block).
     const SENTINEL: &str = "<!--grackle:landing-embed-->";
     let cx = tags::Ctx {
         includes: Some(cfg.root().join("_includes")),
@@ -300,9 +259,6 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
         ..tags::Ctx::new(db, &cfg.site.baseurl, src.display().to_string())
     };
     let expanded = tags::expand(body, &cx)?;
-    // Body links resolve at the route's locale, from the row's dir. This
-    // path needs no route exemption: the embed is still the sentinel here,
-    // so everything the resolver meets is authored.
     let dir = row.rel.parent().map(Path::to_path_buf).unwrap_or_default();
     let rel = row.rel.to_string_lossy().to_string();
     let resolve = |form: crate::links::Cite, href: &str| {
@@ -315,8 +271,6 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
     )?;
     let frag = frag.replace(SENTINEL, &embed_html);
 
-    // The row's front matter title beats the view's declaration, and the
-    // trail's inert tail follows it.
     let (vtitle, mut trail) = crate::trails::listing_title_and_trail(cfg, db, view, v, r)?;
     let title = row.title.clone().unwrap_or(vtitle);
     if let Some(last) = trail.last_mut() {
@@ -325,9 +279,6 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
         }
     }
 
-    // `axes_part` computes the landing's locale switcher and any axis per
-    // route: a landing per locale is the translation set, and a fallback
-    // landing is still the French landing.
     let pairing_keep = cfg
         .pairing_axis()
         .map(|(_, a)| (a.field.as_str(), a.canonical().unwrap_or("")));
@@ -399,11 +350,6 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
     Ok(Some(html))
 }
 
-/// One tree route: a rendered page, a static byte copy, or an object.
-/// Returns `None` for view routes and for routes the post arm owns.
-///
-/// Section trees derive once per `.section` root and are re-shaped per page.
-/// The tree is shared with the landing pass, and only `current` moves.
 pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<PageOut>> {
     let (cfg, db) = (ctx.cfg, ctx.db);
     if r.view.is_some() {
@@ -418,7 +364,6 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
         let bytes = std::fs::read(src).with_context(|| format!("reading {}", src.display()))?;
         return Ok(Some(PageOut::Copied(bytes)));
     }
-    // The post arm already owns held-body rows.
     if r.row.as_ref().is_some_and(|k| ctx.bodies.contains_key(k)) {
         return Ok(None);
     }
@@ -427,8 +372,6 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
     };
     let title = row.and_then(|p| p.title.clone()).unwrap_or_default();
 
-    // Bodies render in the prepass so the link graph can scan them. scss
-    // and unknown-construct pages are recorded there too.
     let Some(pb) = ctx.page_bodies.get(&r.url) else {
         return Ok(None);
     };
@@ -444,8 +387,6 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
     let section = row
         .map(|p| section_parts(ctx, trees, &p.rel, &r.url, pairing_keep, &own))
         .unwrap_or_default();
-    // The grafted rail's no-JS spy: correlation rules go in the body,
-    // decoration stays in the theme behind var(--spy).
     let spy = crate::outline::target_rules(&own);
     let frag = match spy.is_empty() {
         true => pb.frag.clone(),
@@ -453,7 +394,6 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
     };
     let frag = &frag;
 
-    // Theme per row. An axis theme beats the row's.
     let (theme_name, subtheme) =
         preview::resolve_theme(ctx.themes, r, row.and_then(|p| p.theme.as_deref()));
     let row_thm = ctx.themes.get(theme_name)?;
@@ -461,7 +401,6 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
     let lang = row.map(|p| cfg.pairing_member(p)).unwrap_or_default();
     let lang = lang.as_str();
     let site = ctx.site.with_title(cfg.site_title(lang));
-    // Metas read the row when present, sourceless routes the route.
     let mut head = match row {
         Some(p) => render::head_for(&title, &p.url, &site, ctx.metas, p),
         None => render::head_for(&title, &r.url, &site, ctx.metas, r),
@@ -471,12 +410,6 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
     if let Some(doc) = &pb.doc {
         head.injected = doc.heads.clone();
     }
-    // The output picks its shell. Under `raw` the body is the output, so an
-    // imported document can carry front matter (title, tags, hidden)
-    // without nesting inside a second `<html>`. An axis member over `shell`
-    // is the md twin: the same row serialized two ways, at two URLs. The
-    // member's value beats the row's own, because the member is the
-    // alternative form.
     let shell = preview::axis_field(r, "shell").or(row.and_then(|p| p.shell.as_deref()));
     if shell == Some("raw") {
         return Ok(Some(PageOut::Page(frag.clone().into_bytes())));
@@ -555,7 +488,6 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
     Ok(Some(PageOut::Page(html.into_bytes())))
 }
 
-/// Section outline for a row inside a `.section` unit, cached per unit.
 fn section_parts(
     ctx: &Ctx,
     trees: &mut Trees,

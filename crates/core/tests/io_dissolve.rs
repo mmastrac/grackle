@@ -1,14 +1,3 @@
-//! A picture in an objects collection (one with no `source`) is a plain row.
-//! Its path matching an objects rule still feeds two readers: `by_name`, and
-//! the header read that fills `width` and `height`. These tests check the
-//! places a picture could still differ: the name index, marker defaults,
-//! the locale axis and the objects-rule gate.
-//!
-//! The base `images` rules route only a favicon, so each site here routes
-//! its own pictures. A test that touches the gallery renders the site,
-//! because the listing pass asks `by_name` whether a member previews as a
-//! picture.
-
 use std::path::{Path, PathBuf};
 
 mod support;
@@ -18,9 +7,6 @@ fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-dissolve", who, files)
 }
 
-/// `by_name` holds the rows whose path matches an objects rule. The counts
-/// asserted are what `grackle query stats` prints, and the two `shot.png`s in
-/// different directories give the ambiguous one.
 #[test]
 fn the_objects_index_keys_off_the_extension_fact() {
     let dir = site(
@@ -44,8 +30,6 @@ fn the_objects_index_keys_off_the_extension_fact() {
         ],
     );
 
-    // The binder drops an element whose slot is empty, and a picture has no
-    // `title`. A picture the index lost would render with no `<a>`.
     let gallery = text(&render(&dir), "/photos/");
     assert_eq!(
         gallery.matches("href=\"/gallery/").count(),
@@ -83,9 +67,6 @@ fn the_objects_index_keys_off_the_extension_fact() {
     );
 }
 
-/// The site declares no `[markers]` and no rule for `.md`. The base supplies
-/// both: `.noindex` sets `noindex = true` on its directory and below, and the
-/// base `pages` rule routes `gallery/notes.md`.
 #[test]
 fn a_marker_reaches_a_former_object_row() {
     let dir = site(
@@ -128,9 +109,6 @@ fn a_marker_reaches_a_former_object_row() {
     );
 }
 
-/// Only a `file` pattern reads `.fr` out of a name, and the `objects`
-/// collection declares none. The picture keeps its name and carries the
-/// axis's first value.
 #[test]
 fn an_image_is_not_a_translation_of_itself() {
     let dir = site(
@@ -237,10 +215,6 @@ fn an_objects_rule_may_not_declare_front_matter() {
     }
 }
 
-/// Both routes rest on inherited config. The site `posts` merges into the
-/// base `posts` (both `source = "_posts"`), whose `file` pattern strips the
-/// date and gives `{slug}` as `hello`. The site `entries` merges into the
-/// base `pages` (both `source = "."`), whose gated rule routes `about.md`.
 #[test]
 fn the_front_matter_gate_still_works_where_a_scope_parses() {
     let dir = site(

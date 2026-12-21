@@ -1,12 +1,3 @@
-//! Data behind the two inspection surfaces: the JSON at `/__debug/site.json`
-//! that `assets/debug.js` reads in the dev server, and the text blocks
-//! `grackle query explain` and `grackle query pull` print.
-//!
-//! `grackle export` serializes the same database with `Route::members` and
-//! `Row::claimed` marked `#[serde(skip)]`. The inspector needs both, so this
-//! payload carries them, with members as URLs so the page joins on URL alone.
-//! Only `serve` reads `payload`. A build emits nothing from here.
-
 use anyhow::Result;
 use serde::Serialize;
 
@@ -41,9 +32,6 @@ struct Stats {
     load_ms: f64,
 }
 
-/// `table` is "posts" (`Config::body_held`: rendered rows outside a tree
-/// collection), "pages" (rows of a collection with `source = "."`) or
-/// "objects" (rows `SiteDb::by_name` indexes, the pictures).
 #[derive(Serialize)]
 struct Row {
     table: &'static str,
@@ -104,8 +92,6 @@ struct View {
     route_count: usize,
 }
 
-/// JSON body of `/__debug/site.json`. Field names are a contract with
-/// `assets/debug.js`.
 pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
     let rel_to_root = |abs: &std::path::Path| {
         abs.strip_prefix(cfg.root())
@@ -183,8 +169,6 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
         })
         .collect();
 
-    // A view with no `from` leaves `Route::members` empty. Its members are
-    // routes, so the view filter is run over `db.routes`.
     let pool_members = |name: &str| -> Vec<String> {
         let Some(v) = cfg.views.get(name) else {
             return Vec::new();
@@ -284,14 +268,10 @@ pub fn payload(cfg: &Config, db: &SiteDb) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&p)?)
 }
 
-/// True for `/__debug` and every path under it. The dev server answers
-/// every such path itself, so a site page cannot publish under the prefix.
 pub fn is_debug_path(path: &str) -> bool {
     path == "/__debug" || path.starts_with("/__debug/")
 }
 
-/// Content type and bytes of an inspector file compiled into the binary.
-/// The dev server builds `/__debug/site.json` from `payload` instead.
 pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
         "/__debug" | "/__debug/" => Some((
@@ -310,9 +290,6 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     }
 }
 
-/// One display string for a field value. A list keeps its string items,
-/// joined by ", ", and drops `Content` blocks. `Null` gives "". Every other
-/// variant gives its JSON.
 pub fn value_text(v: &crate::filter::Value) -> String {
     use crate::filter::Value as V;
     match v {
@@ -332,9 +309,6 @@ pub fn value_text(v: &crate::filter::Value) -> String {
     }
 }
 
-/// Text block of a row's routing facts, as `grackle query explain` prints it.
-/// The `output` dash names why the row has no route. `strong_url` prints only
-/// on a row that has one.
 pub fn row_facts(r: &crate::model::Row) -> String {
     let identity = match (r.front_mattered, r.sidecar) {
         (false, _) => "false".to_string(),
@@ -361,15 +335,11 @@ pub fn row_facts(r: &crate::model::Row) -> String {
     )
 }
 
-/// A key list as `grackle query explain` prints it: the count, the first 8
-/// keys, then how many more. Keys arrive sorted from load.
 pub fn join_list(name: &str, keys: &[crate::model::Key]) -> String {
     let lines: Vec<String> = keys.iter().map(|k| k.to_string()).collect();
     capped_list(name, &lines)
 }
 
-/// `join_list` over ready lines, shared with `grackle query pull`. The
-/// 11-wide label column matches the lines `explain` prints around it.
 pub fn capped_list(name: &str, lines: &[String]) -> String {
     const SHOWN: usize = 8;
     if lines.is_empty() {
@@ -385,10 +355,6 @@ pub fn capped_list(name: &str, lines: &[String]) -> String {
     out
 }
 
-/// The rest of `explain`'s row block: `slot`, `theme`, then every other
-/// declared field. The cascade keys (`theme`, `shell`, `slot`) are columns
-/// in `Row.fields` and print on their own lines, `shell` in `row_facts`, so
-/// the loop skips them.
 pub fn row_fields(r: &crate::model::Row) -> String {
     let mut out = format!(
         "slot        {}\ntheme       {}\n",

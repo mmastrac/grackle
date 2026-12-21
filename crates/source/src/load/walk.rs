@@ -10,8 +10,6 @@ pub(crate) struct Declarations<'a> {
     pub not_content: &'a store::NotContent,
 }
 
-/// Turns the content tree into rows. The second value holds the rel of
-/// every file an objects rule glob matches, whichever scope claimed it.
 pub(crate) fn walk_site(
     cfg: &Config,
     scopes: &[Scope],
@@ -79,8 +77,6 @@ pub(crate) fn walk_site(
         .collect();
     let is_obj = |rel: &Path| obj_globs.iter().any(|m| m.is_match(rel));
 
-    // The peek skips object-shaped files, so their identity comes from a
-    // sidecar alone.
     let mut files = files;
     files.par_iter_mut().for_each(|f| {
         if !is_obj(&f.rel) {
@@ -105,9 +101,6 @@ pub(crate) fn walk_site(
         None => None,
     };
 
-    // Front matter is read before routing only when a rule selects on
-    // fields. Otherwise the read waits until the file is claimed and
-    // published, so a skipped file is never opened.
     let any_selectors = scopes
         .iter()
         .any(|s| s.rules.iter().any(|r| !r.fields.is_empty()));
@@ -131,9 +124,6 @@ pub(crate) fn walk_site(
         }
         let has_identity = f.has_front_matter || sidecar.is_some();
 
-        // Selector facts. Later writers overwrite: marker defaults, then the
-        // sidecar, then the block. Only scalars enter, so a selector whose
-        // value is a list or table never matches.
         let marker_defaults = markers.defaults_for(&f.rel);
         let early_fm = match any_selectors && f.has_front_matter {
             true => Some(read_front_matter(&f.path)?),
@@ -162,10 +152,6 @@ pub(crate) fn walk_site(
             m
         };
 
-        // Once an owning scope has seen the file, the loop stops at the
-        // first scope that owns a different source. A file under an owned
-        // source that no scope claims is not content. It is skipped, and
-        // `empty_source` warns when the source claimed nothing.
         let mut claim: Option<(&Scope, Routing, PathBuf)> = None;
         let mut owner_passed: Option<&Path> = None;
         for s in scopes {
@@ -271,13 +257,9 @@ pub(crate) fn walk_site(
             (None, false, None) => Default::default(),
         };
         let parent = logical_root.parent().unwrap_or(Path::new("")).to_path_buf();
-        // `load` stores a `.schema.toml` under its logical directory, so the
-        // lookup uses the logical parent.
         let schema = schemas.resolve(scope.name, &parent);
         let identity_path = sidecar.map_or(f.path.as_path(), |sc| sc.path.as_path());
         let mut checked = schema::validate(&schema, &fm.extra, identity_path)?;
-        // Each writer below keeps a key an earlier writer set. `force`
-        // overwrites.
         schema::cascade_front(&schema, &fm, &mut checked, identity_path)?;
         if let Some(m) = &extracted {
             for (field, iso) in filename::dates_from_captures(&m.captures)? {
@@ -315,8 +297,6 @@ pub(crate) fn walk_site(
         schema::force(&cfg.forced, &schema, &mut checked, &f.path)?;
         let worn = cascade(&checked, &f.rel)?;
 
-        // An `index` row stands for its directory, so it takes the
-        // directory's `{order}` capture.
         let order = match fm.order {
             Some(o) => Some(o),
             None => {
@@ -360,9 +340,6 @@ pub(crate) fn walk_site(
         if rendered && !f.has_front_matter {
             body_bytes = read_front_matter(&f.path)?.1;
         }
-        // The date-typed field first by name is the row's date for the
-        // `{year}`, `{month}` and `{day}` route tokens. `date_fields` in
-        // model sorts the same way.
         let date = schema
             .iter()
             .filter(|(_, ty)| **ty == schema::FieldType::Date)
@@ -466,8 +443,6 @@ pub(crate) fn walk_site(
             alternates: Vec::new(),
             viewed_by: Vec::new(),
         };
-        // `queryable` reads an absent field as true, so only a false result
-        // is written.
         if let Some(fl) = &queryable_filter {
             if !row.fields.contains_key("queryable") && !fl.eval(&row) {
                 row.fields
@@ -499,9 +474,6 @@ pub(crate) fn walk_site(
     Ok((rows, pictures))
 }
 
-/// Reads `path` and returns its front matter with the byte length of the
-/// body after the block. If the file has no block, the front matter is the
-/// default and the body is the whole file.
 pub(crate) fn read_front_matter(path: &Path) -> Result<(store::FrontMatter, usize)> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -525,12 +497,8 @@ pub(crate) fn read_front_matter(path: &Path) -> Result<(store::FrontMatter, usiz
     Ok((fm, body.len()))
 }
 
-/// Checks that every image-typed field names a loaded row by its
-/// root-relative path. A value with a URL scheme or a `//` prefix passes.
 pub(crate) fn resolve_image_fields(db: &SiteDb, schemas: &Schemas) -> Result<()> {
     for row in db.rows.iter() {
-        // `load` registers a `.schema.toml` under its logical directory, so
-        // a `[files] dirs` rename moves the scope off `row.rel`.
         let logical = Path::new(&row.logical);
         let dir = logical.parent().unwrap_or(Path::new("")).to_path_buf();
         let declared = schemas.resolve(&row.collection, &dir);

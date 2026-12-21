@@ -5,7 +5,6 @@ on:
     branches: [main]
   pull_request:
 
-# Cancel superseded runs on the same ref.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -26,8 +25,6 @@ jobs:
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
 
-      # Caches ~/.cargo and ./target, including the ONNX runtime `ort`
-      # fetches at build time, so only the first run pays for fastembed.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
 
       - name: Format
@@ -36,8 +33,6 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # Default members only (no --workspace): grackle-search-wasm is a wasm
-      # cdylib, built for wasm32 below, not on the host.
       - name: Build
         run: cargo build --locked
 

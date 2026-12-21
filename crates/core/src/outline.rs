@@ -1,6 +1,3 @@
-//! The two trees behind a row's `section` and `outline` slots: the pages
-//! under a `.section` directory, and a page's own headings.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -11,9 +8,6 @@ use grackle_model::Heading;
 
 pub use grackle_model::OutlineNode as Node;
 
-/// Returns the deepest section directory that contains `rel`. `sections`
-/// holds the directories the loader found a `.section` marker in. If no
-/// section contains `rel`, this returns `None`.
 pub fn nearest<'a>(sections: &'a [PathBuf], rel: &Path) -> Option<&'a Path> {
     sections
         .iter()
@@ -65,18 +59,10 @@ impl Dir {
     }
 }
 
-/// Builds the page tree under the section directory `root`, a site-relative
-/// path. The section's own `index` page comes first and stays out of the
-/// sort. Every other level sorts by `order`, then unordered entries, ties
-/// by lowercase label. A directory with no `index` page becomes a node with
-/// `url: None` and the directory name as label.
 pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>) -> Vec<Node> {
     let mut top = Dir::default();
     let mut root_index: Option<Node> = None;
 
-    // `pairing_keep` is the pairing axis field and its canonical value. With
-    // it, one row per translation set appears. Without it, each translation
-    // would be its own entry.
     for p in db.rows.iter().filter(|p| {
         p.rendered
             && match pairing_keep {
@@ -129,9 +115,6 @@ pub fn section_tree(db: &SiteDb, root: &Path, pairing_keep: Option<(&str, &str)>
     out
 }
 
-/// Returns a copy of `nodes` with `headings` inserted under the node whose
-/// url is `page_url`, ahead of that node's child pages. Every other node
-/// keeps its children as they are.
 pub fn graft_own(nodes: &[Node], page_url: &str, headings: &[Node]) -> Vec<Node> {
     nodes
         .iter()
@@ -149,10 +132,6 @@ pub fn graft_own(nodes: &[Node], page_url: &str, headings: &[Node]) -> Vec<Node>
         .collect()
 }
 
-/// Returns the row's h2 and h3 headings as a tree, each url in the form
-/// `<row url>#<id>`. If the `toc` field is not the boolean `true`, or `doc`
-/// is `None`, this returns an empty list. The urls are absolute because the
-/// nodes are grafted into a section tree that other pages also show.
 pub fn own_toc(row: &grackle_model::Row, doc: Option<&crate::markdown::Doc>) -> Vec<Node> {
     if grackle_db::filter::Row::field(row, "toc") != grackle_db::Value::Bool(true) {
         return Vec::new();
@@ -164,16 +143,10 @@ pub fn own_toc(row: &grackle_model::Row, doc: Option<&crate::markdown::Doc>) -> 
         .collect()
 }
 
-/// Backslash-escapes `\` and `"` for a CSS string literal.
 fn css_string(id: &str) -> String {
     id.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Returns a `<style>` block with one rule per heading in `own`. While a
-/// heading's id is the URL fragment, the rule sets `--spy: 1` on that
-/// heading's link inside the `section` slot. The theme's stylesheet decides
-/// what `--spy` looks like. If `own` has no anchored heading, this returns
-/// an empty string.
 pub fn target_rules(own: &[Node]) -> String {
     fn ids(nodes: &[Node], out: &mut Vec<String>) {
         for n in nodes {
@@ -212,8 +185,6 @@ fn anchor(mut n: Node, page: &str) -> Node {
     n
 }
 
-/// Nests `hs` by level after dropping levels outside `min..=max`. A jump
-/// such as h2 then h4 nests the h4 under the h2.
 pub fn heading_tree(hs: &[Heading], min: u8, max: u8) -> Vec<Node> {
     let db_hs: Vec<grackle_db::Heading> = hs
         .iter()
@@ -239,9 +210,6 @@ fn db_to_node(n: grackle_db::OutlineNode) -> Node {
     }
 }
 
-/// Converts `nodes` to `outline_entry` part maps. `node` is `heading` or
-/// `page` and renders as `data-node`. The entry whose url is `current_url`
-/// gets `current` set to `page`, the `aria-current` token.
 pub fn to_parts(nodes: &[Node], current_url: &str) -> Vec<PartMap> {
     nodes
         .iter()
@@ -281,8 +249,6 @@ mod tests {
         }
     }
 
-    /// `#2024-review` is not a valid id selector, so the browser dropped the
-    /// whole rule, and a `"` in a raw heading's id broke the string.
     #[test]
     fn a_spy_rule_survives_any_id() {
         let css = target_rules(&[anchored("2024-review"), anchored("a\"b")]);

@@ -1,24 +1,7 @@
-//! `collection` as a route filter field.
-//!
-//! grack.com's search view selects on `collection == "posts"`, so a view with
-//! no `from` needs the field on the routes its `where` runs over.
-
 use std::path::PathBuf;
 
 mod support;
 
-// The config extends the base, which is why these lines exist:
-// - `archives = { tags = "tags" }`: base `tag_index` also groups by `tags`.
-//   A second view grouping by one list field is a config error until a
-//   collection names the owner.
-// - `objects`: base `images` matches `**/*.png` with `embed = true` and no
-//   route. Of the collections with no `source`, one with site rules is tried
-//   first, so `objects` claims the file and gives it a route.
-// - `entries`: collections merge by `source`, so this is base `pages`
-//   renamed, with the `notes.txt` rule prepended. Base rules only match
-//   `*.{html,md}`.
-// - `everything`: base `/sitemap.xml` keeps only `media_type == "text/html"`,
-//   which drops `/notes.txt` and `/assets/kite.png` from its pool.
 fn site(who: &str) -> PathBuf {
     let files: [(&str, &[u8]); 6] = [
         (
@@ -62,9 +45,6 @@ fn site(who: &str) -> PathBuf {
     support::site("io-scope", who, &files)
 }
 
-/// View routes built from posts (`/blog/`, `/journal/`) carry no
-/// `collection`, so the filter excludes them. The filter parses only because
-/// `route_schema` lists `collection`. An unknown field is a load error.
 #[test]
 fn collection_on_the_route_selects_the_blog_corpus() {
     let dir = site("column");

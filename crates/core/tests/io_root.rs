@@ -1,8 +1,3 @@
-//! A theme's `root.html`: a bare body fragment, or a top-level `<head>` and
-//! `<body>` pair. `binder::split_root` sends the head's `<style>` to the
-//! theme's CSS layer and makes the body the `root` fragment. The head half
-//! is only observable in the built sheet, which is why these build a site.
-
 use std::path::{Path, PathBuf};
 
 mod support;
@@ -24,8 +19,6 @@ fn site_with(who: &str, root_html: &str, extra: &[(&str, &str)]) -> PathBuf {
             "---\ntitle: Hello\n---\n\nProse.\n",
         ),
         ("themes/mine/root.html", root_html),
-        // `copyright` has no default fill, and an unfilled slot drops its
-        // element. The fill keeps the `<footer>` the assertions look for.
         (".slots/copyright.md", "Copyright the tree.\n"),
     ]
     .iter()
@@ -128,8 +121,6 @@ fn a_head_style_lands_in_the_css_and_not_in_the_head() {
         .find("@layer base {")
         .unwrap_or_else(|| panic!("the sheet opens a base layer: {css}"));
     assert!(base_layer < theme_layer && theme_layer < at, "{css}");
-    // `border-left` is from the base's `_skin.scss`, which `css_pass` adds only
-    // when no member has a `theme.scss`.
     assert!(css.contains("border-left"), "the skins still ship: {css}");
 }
 
@@ -153,9 +144,6 @@ fn a_root_head_style_outranks_the_themes_own_sheet() {
     assert!(layer < scss, "both are inside it: {css}");
 }
 
-/// `render_site` records the failure in `Stats::css_errors` and still returns
-/// the output. `build` refuses on that list, so the assertion on it is the
-/// refusal.
 #[test]
 fn a_head_style_is_scss_and_a_broken_one_refuses_to_publish() {
     let out = render(&site_with(
@@ -187,9 +175,6 @@ fn a_head_style_is_scss_and_a_broken_one_refuses_to_publish() {
     );
 }
 
-/// Guards a warning that fired for every shape below, because the check read
-/// only the `theme.scss` compile's import list. The list pools the head
-/// style's imports as well, and a tokens-only theme is exempt.
 #[test]
 fn the_orphaned_tokens_warning_asks_the_whole_theme() {
     const TOKENS: (&str, &str) = ("themes/mine/_tokens.scss", ":root { --edge: peru; }\n");
@@ -206,8 +191,6 @@ fn the_orphaned_tokens_warning_asks_the_whole_theme() {
         "and they reach it"
     );
 
-    // `inline_imports` scans line by line. The `@import` must sit on its own
-    // line, or the partial still resolves and the warning fires anyway.
     let (out, stats) = render_stats(&site_with(
         "tokens-in-head",
         &format!(
@@ -332,8 +315,6 @@ fn a_doctype_in_a_theme_root_is_the_wrapper_mistake_too() {
     }
 }
 
-/// Guards a `continue` that let authored text through with the whitespace
-/// and comments, so the words vanished with no error.
 #[test]
 fn authored_text_beside_a_roots_head_and_body_is_an_error() {
     let e = build_err(&site(
@@ -382,9 +363,6 @@ fn a_fragment_root_may_still_hold_comments_and_styles() {
     assert!(body.contains("footer { color: teal; }"), "{html}");
 }
 
-/// Without the check, the file loads as a fragment of kind `shell` and fails
-/// with "fragment names no layout kind `shell`", which points at a kind when
-/// the fix is a rename.
 #[test]
 fn a_stale_shell_html_names_root_html() {
     let dir = site("stale", CHROME);

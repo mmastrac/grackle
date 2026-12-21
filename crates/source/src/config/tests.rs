@@ -8,9 +8,6 @@ fn cfg(views: &str) -> Config {
     c
 }
 
-// `Config::from_toml` would validate every declared profile on the way in.
-// This ladder stops short of that so `cfg_err` reaches `validate`'s own
-// profile checks.
 fn cfg_raw(views: &str) -> Config {
     let mut c: Config = toml::from_str(&cfg_source(views)).expect("test config should parse");
     c.merge_collections()
@@ -20,8 +17,6 @@ fn cfg_raw(views: &str) -> Config {
     c
 }
 
-// A bare key or a `[[collections.rules]]` table at the head of `views`
-// belongs to the `blog` collection. `TRAIL_CHAIN` relies on that.
 fn cfg_source(views: &str) -> String {
     format!(
         "root = \".\"\nextends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
@@ -286,8 +281,6 @@ fn two_collections_may_not_resolve_to_one_name() {
     assert!(e.contains("resolve to the name"), "{e}");
 }
 
-/// A layout names a theme fragment. Themes load in grackle-core at build,
-/// so the config loader has nothing to check the name against.
 #[test]
 fn an_unknown_layout_name_is_accepted_at_config_time() {
     let c = cfg("[views.x]\npath = \"/x/\"\nfrom = \"blog\"\nlayout = \"tag_index\"\n");
@@ -600,9 +593,6 @@ fn a_trail_level_with_no_label_is_a_load_error() {
     assert!(e.contains("neither `crumb` nor `title`"), "{e}");
 }
 
-/// The field names serde accepts for `T`, read out of its own
-/// unknown-field error. The wording is serde's, so a release that rewords
-/// it fails every shape test below.
 fn serde_keys<T: serde::de::DeserializeOwned>() -> Vec<String> {
     let e = toml::from_str::<T>("no_such_key = 1")
         .err()
@@ -626,9 +616,6 @@ fn serde_keys<T: serde::de::DeserializeOwned>() -> Vec<String> {
     keys
 }
 
-/// `every_config_field_is_listed` in types.rs makes a new `Config` field a
-/// compile error until it is listed there. This test catches one missing
-/// from `shape()`.
 #[test]
 fn the_shape_covers_the_config_surface() {
     for (what, shape, serde) in [
@@ -733,9 +720,6 @@ fn config_structs() -> Vec<(Vec<Field>, bool)> {
     seen
 }
 
-/// A definition has no described fields and merges whole under a map key.
-/// Under a struct field its own law is `Descend(1)`, and `merge_to_depth`
-/// would patch it key by key.
 #[test]
 fn a_definition_never_sits_under_an_engine_name() {
     for (fields, engine_named) in config_structs() {
@@ -746,10 +730,6 @@ fn a_definition_never_sits_under_an_engine_name() {
     }
 }
 
-/// A struct's law is `Descend` to its deepest field. `merge_to_depth`
-/// returns a non-table whole at any depth, so a scalar beside a deeper
-/// sibling is safe. A table-spelled atom or a shallower struct is still a
-/// table when depth remains, and would merge key by key.
 fn an_atom_a_deeper_sibling_would_split(structs: &[(Vec<Field>, bool)]) -> Option<String> {
     for (fields, _) in structs {
         let deepest = fields.iter().map(|f| f.depth).max().unwrap_or(0);
@@ -780,7 +760,6 @@ fn an_atom_a_deeper_sibling_would_split(structs: &[(Vec<Field>, bool)]) -> Optio
     None
 }
 
-/// The top level is exempt: `merge_table` reads a law per `Config` key.
 #[test]
 fn a_nested_struct_ends_at_one_depth() {
     let mut nested = Vec::new();
@@ -825,8 +804,6 @@ fn a_localized_string_beside_a_map_would_be_split() {
     );
 }
 
-/// A stray view key lands in `route_fields` and fails at validate. Every
-/// other table is `deny_unknown_fields` at parse.
 #[test]
 fn an_unknown_config_key_is_a_parse_error() {
     for stale in [
@@ -973,15 +950,9 @@ fn the_old_profile_spellings_name_the_new_ones() {
 
 const BASE_LEANING: &str = "root = \".\"\n[site]\nurl = \"u\"\n";
 
-/// `from_toml_profile` re-parses the site's own text for an error with a
-/// span, and keeps it only when its message matches the merged parse. This
-/// site takes `title` and `author` from the base, so the re-parse fails on
-/// `missing field` instead.
 #[test]
 fn a_re_parse_that_changes_the_subject_does_not_speak() {
     let e = Config::from_toml_profile(
-        // A stray view key fails at validate, past the re-parse. A `[site]`
-        // key fails in the deserializer.
         &format!("{BASE_LEANING}[profiles.q.site]\nnosuch = 1\n"),
         Some("q"),
     )
@@ -1056,7 +1027,6 @@ fn a_profile_filter_takes_the_patched_views_own_vocabulary() {
     assert!(objects.contains_key("hidden"), "and the declared fields");
 
     use grackle_db::filter::Type;
-    // `dir` is the row's directory on a row and a directory flag on a route.
     assert_eq!(rows.get("dir"), Some(&Type::Str));
     assert_eq!(routes.get("dir"), Some(&Type::Bool));
 
@@ -1161,8 +1131,6 @@ fn checking_every_profile_leaves_the_correct_ones_alone() {
     assert!(e.contains("declared: dev, drafts"), "{e}");
 }
 
-/// A config whose `default_content` path was cleared, as `resolve_default_content`
-/// does when the offered file exists without a `{% view %}` tag, still routes.
 #[test]
 fn a_declined_default_content_route_is_still_a_route() {
     let mut c = cfg_raw(
@@ -1179,9 +1147,6 @@ fn a_declined_default_content_route_is_still_a_route() {
     );
 }
 
-/// Regression: a profile-level `noindex` key once replaced
-/// `[html.head.meta] robots` with a constant, and the site's own expression
-/// was lost.
 #[test]
 fn a_forced_field_leaves_the_sites_robots_expression_alone() {
     let site = "[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n";
@@ -1242,8 +1207,6 @@ fn unknown_from_is_an_error() {
         e.contains("neither a collection nor a view"),
         "unexpected error: {e}"
     );
-    // `whose_from` adds these notes for an inherited view or one reached
-    // through another view's `from`. A site's own view gets neither.
     assert!(!e.contains("inherited from the base config"), "{e}");
     assert!(!e.contains("reached from"), "{e}");
 }
@@ -1257,15 +1220,12 @@ fn cyclic_chain_terminates() {
     assert_eq!(c.from_cycle("blog"), None);
 }
 
-/// `grouped_chain` walked the cycle forever, so `Config::load` never returned.
 #[test]
 fn a_cyclic_trail_is_refused() {
     let e = cfg_err("trail = \"a\"\n[views.a]\nfrom = \"b\"\n[views.b]\nfrom = \"a\"\n");
     assert!(e.contains("cyclic `from` chain at \"a\""), "{e}");
 }
 
-/// `[i18n] axis` defaults to "locale" in serde, so the axis pairs under
-/// `extends = "none"` with no `[i18n]` table.
 #[test]
 fn a_locale_axis_is_the_pairing_axis_by_default() {
     let c = cfg("[axes.locale]\nvalues = [\"en\", \"fr\"]\nfield = \"locale\"\n");
@@ -1419,7 +1379,6 @@ fn string_hierarchy_fails_loud() {
     assert!(e.contains("no chains"), "{e}");
 }
 
-/// Both names read by code were called unused, so neither could be labelled.
 #[test]
 fn a_view_or_relation_name_is_a_string_key() {
     let c = cfg("[views.notes]\nfrom = \"blog\"\n\n[i18n.strings]\nnotes = \"Notes\"\n");

@@ -1,5 +1,3 @@
-//! Authored config types, their merge shapes, and the base and profile merge.
-
 use crate::config::effective::{collection_seg, index_seg, Prov, Trace};
 use crate::markers::MarkerDef;
 use crate::shape::{annotated, field, Law, Shape, Shaped};
@@ -8,53 +6,38 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// A site's config after the base merge and profile projection.
-///
-/// A test in crates/core/tests/base_config.rs reads this struct's source
-/// text. Every `#[serde(default = "f")]` field here needs an
-/// `engine_defaults()` entry and may not carry a serde rename.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    /// "default" merges the base config under this file. "none" is the only other value.
     #[serde(default = "default_extends")]
     pub extends: String,
-    /// Content root, relative to the config file's directory.
     #[serde(default = "default_root")]
     pub root: PathBuf,
-    /// What every walk skips.
     #[serde(default)]
     pub files: FilesCfg,
-    /// Metadata providers. "git" is the only one.
     #[serde(default)]
     pub metadata: Vec<String>,
     pub site: Site,
-    /// Keyed by name. Empty until the loader moves `declared_collections` here.
     #[serde(skip)]
     pub collections: BTreeMap<String, Collection>,
     #[serde(default, rename = "collections")]
     pub(crate) declared_collections: Vec<Collection>,
-    /// Keyed by name. Empty until the loader moves `declared_views` here.
     #[serde(skip)]
     pub views: BTreeMap<String, View>,
     #[serde(default, rename = "views")]
     pub(crate) declared_views: BTreeMap<String, View>,
-    /// Keyed by axis name. An axis is the alternative forms of a row.
     #[serde(default)]
     pub axes: BTreeMap<String, Axis>,
-    /// Marker filename to the defaults it sets for its directory and below.
     #[serde(default)]
     pub markers: BTreeMap<String, MarkerDef>,
     #[serde(default)]
     pub html: HtmlCfg,
-    /// File extension to media type. Rows and alternates read it by URL extension.
     #[serde(default)]
     pub media_types: BTreeMap<String, String>,
     #[serde(default)]
     pub schema: SchemaBag,
     #[serde(default)]
     pub widgets: BTreeMap<String, WidgetDef>,
-    /// Script shells, keyed by the name a view's `shell` uses.
     #[serde(default)]
     pub shells: BTreeMap<String, ShellDef>,
     #[serde(default)]
@@ -63,40 +46,28 @@ pub struct Config {
     pub embeds: EmbedsCfg,
     #[serde(default)]
     pub assets: AssetsCfg,
-    /// `[records.<field>.<id>]`: display facts for one value of a grouped field.
     #[serde(default)]
     pub records: BTreeMap<String, BTreeMap<String, RecordCfg>>,
-    /// `[profiles.<name>]`, each a partial config.
     #[serde(default)]
     pub profiles: BTreeMap<String, ProfileCfg>,
-    /// The profile this config was projected through.
     #[serde(skip)]
     pub profile: Option<String>,
     #[serde(default)]
     pub links: LinksCfg,
-    /// Directory of the config file.
     #[serde(skip)]
     pub dir: PathBuf,
-    /// Canonical path of the config file. The walk skips it by identity.
     #[serde(skip)]
     pub config_file: PathBuf,
-    /// The selected profile's `force` table, written onto every row and route at load.
     #[serde(skip)]
     pub forced: BTreeMap<String, toml::Value>,
 }
 
-/// One `[profiles.<name>]` body: a partial config plus `description` and
-/// `force`. It stays a TOML table so `project` can merge it through
-/// `Config::shape`.
 #[derive(Debug, Deserialize, Default)]
 #[serde(transparent)]
 pub struct ProfileCfg {
     body: toml::Table,
 }
 
-/// `[profiles.<name>.force]`: field values written onto every row and route.
-/// `split_profile` lifts it out before the overlay merges, so it is never a
-/// config key.
 pub(crate) const FORCE: &str = "force";
 
 impl ProfileCfg {
@@ -105,8 +76,6 @@ impl ProfileCfg {
     }
 }
 
-/// Splits a profile body into the config overlay and the `force` table.
-/// `description` is dropped.
 pub(crate) fn split_profile(pname: &str, body: &toml::Table) -> Result<(toml::Table, toml::Table)> {
     let mut overlay = body.clone();
     overlay.remove("description");
@@ -126,14 +95,8 @@ pub(crate) fn default_extends() -> String {
     "default".to_string()
 }
 
-/// The base config compiled into the binary. It merges under every site
-/// config unless the site writes `extends = "none"`.
 pub(crate) const BASE: &str = include_str!("../../assets/base.toml");
 
-/// Adding a field to `Config` fails to compile here. Add it to `shape()` and
-/// to `PROJECTABLE` or `NOT_PROJECTABLE` as well. Nothing checks those at
-/// compile time. The tests `the_shape_covers_the_config_surface` and
-/// `the_fence_classifies_every_top_level_key` do.
 #[allow(dead_code)]
 fn every_config_field_is_listed(c: Config) {
     let Config {
@@ -157,7 +120,6 @@ fn every_config_field_is_listed(c: Config) {
         records: _,
         profiles: _,
         links: _,
-        // Serde-skipped fields. No TOML key, so no law.
         collections: _,
         views: _,
         profile: _,
@@ -198,8 +160,6 @@ impl Shaped for Config {
     }
 }
 
-/// Config keys a profile may write. Every `Config` key is on exactly one of
-/// this list and `NOT_PROJECTABLE`.
 pub(crate) const PROJECTABLE: &[&str] = &[
     "site",
     "html",
@@ -210,15 +170,11 @@ pub(crate) const PROJECTABLE: &[&str] = &[
     "shells",
     "axes",
     "media_types",
-    // Read at build only, so a profile can pick the addressing mode.
     "assets",
 ];
 
-/// Config keys a profile may not write, because they decide what loads. The
-/// database is the same under every profile.
 pub(crate) const NOT_PROJECTABLE: &[&str] = &[
     "collections",
-    // Embed addresses are computed at load.
     "embeds",
     "schema",
     "markers",
@@ -230,9 +186,6 @@ pub(crate) const NOT_PROJECTABLE: &[&str] = &[
     "profiles",
 ];
 
-/// Refuses a profile body key that is no config key or names a
-/// `NOT_PROJECTABLE` one. `noindex` and `url` get errors that say where the
-/// key moved.
 pub(crate) fn fence(pname: &str, key: &str) -> Result<()> {
     if key == FORCE || key == "description" || PROJECTABLE.contains(&key) {
         return Ok(());
@@ -286,7 +239,6 @@ impl Shaped for Collection {
             field("source", |c: &Collection| &c.source),
             field("file", |c: &Collection| &c.file),
             field("order_by", |c: &Collection| &c.order_by),
-            // Site rules first: `apply_rules` takes the first matching rule.
             annotated("rules", |c: &Collection| &c.rules, Law::Prepend),
             field("trail", |c: &Collection| &c.trail),
             field("archives", |c: &Collection| &c.archives),
@@ -360,7 +312,6 @@ impl Shaped for EmbedsCfg {
 impl Shaped for FilesCfg {
     fn shape() -> Shape {
         Shape::Struct(vec![
-            // Order matters for `dirs` only. The site's patterns are tried first.
             annotated("exclude", |f: &FilesCfg| &f.exclude, Law::Prepend),
             annotated("include", |f: &FilesCfg| &f.include, Law::Prepend),
             annotated("dirs", |f: &FilesCfg| &f.dirs, Law::Prepend),
@@ -388,15 +339,12 @@ macro_rules! enums_are_atoms {
 
 enums_are_atoms![LinkPolicy];
 
-/// A per-member map merges whole. Merging per member would build a string
-/// neither file wrote.
 impl Shaped for LocalizedStr {
     fn shape() -> Shape {
         Shape::TableAtom
     }
 }
 
-/// Types under a user-chosen name. The merge stops above them.
 macro_rules! definitions {
     ($($t:ty),* $(,)?) => { $(impl Shaped for $t {
         fn shape() -> Shape { Shape::definition() }
@@ -414,7 +362,6 @@ definitions![
     MarkerDef,
 ];
 
-/// A key the shape does not name merges as an atom.
 pub(crate) fn law_of(shape: &Shape, key: &str) -> Law {
     shape
         .fields()
@@ -467,9 +414,6 @@ fn prepend(
     toml::Value::Array(out)
 }
 
-/// Values for the keys neither file wrote, printed by `--effective` with
-/// `Prov::Default`. The base_config.rs test requires an entry for every
-/// `#[serde(default = "f")]` field of `Config`.
 pub(crate) fn engine_defaults() -> Vec<(&'static str, toml::Value)> {
     vec![
         ("extends", default_extends().into()),
@@ -493,11 +437,6 @@ pub(crate) fn merge_base_traced(site: toml::Value, t: &mut Trace) -> Result<toml
     ))
 }
 
-/// Merges the profile's overlay over `merged` as the nearer writer.
-/// Returns the projected table, the `force` table, and the names of the
-/// views the overlay wrote. `from_toml_profile` marks those views with
-/// `filter_profile`, so an error in a profile-written `where` names the
-/// profile. An undeclared `dev` is the empty profile.
 pub(crate) fn project(
     merged: toml::Value,
     name: &str,
@@ -539,8 +478,6 @@ pub(crate) fn project(
     Ok((projected, force, patched))
 }
 
-/// Records `prov` for a subtree that had no counterpart on the other side,
-/// at the depth its law would stop.
 fn note_key(t: &mut Trace, path: &mut Vec<String>, law: Law, v: &toml::Value, prov: Prov) {
     if !t.on() {
         return;
@@ -684,8 +621,6 @@ pub(crate) fn collection_key(c: &toml::Value) -> Option<String> {
     )
 }
 
-/// Pairs base and site collections: by `source` when present, else by
-/// `name`. Every spelling of the root source ("", ".", "./") is `source:.`.
 pub(crate) fn identity(source: Option<&str>, name: Option<&str>) -> Option<String> {
     if let Some(s) = source {
         let s = s.trim_end_matches('/');
@@ -697,7 +632,6 @@ pub(crate) fn identity(source: Option<&str>, name: Option<&str>) -> Option<Strin
 pub(crate) fn describe_collection(name: &str, c: &Collection) -> String {
     match c.source.as_deref() {
         Some(s) => format!("{name:?} at `source = {s:?}`"),
-        // Two sourceless collections differ only by their rules.
         None => match c.rules.as_slice() {
             [] => format!("{name:?} (no `source`, no rules)"),
             rules => format!(
@@ -731,7 +665,6 @@ fn merge_collection_list(
                 .position(|bc| collection_key(bc).as_deref() == Some(k.as_str()))
         }) {
             Some(i) => {
-                // `i` past `paired` is an entry an earlier site element pushed.
                 if let Some(p) = paired.get_mut(i) {
                     *p = true;
                 }
@@ -754,8 +687,6 @@ fn merge_collection_list(
     toml::Value::Array(out)
 }
 
-/// Expands one `{a,b}` group, from the first `{` to the first `}`. A second
-/// or nested group stays literal.
 pub(crate) fn brace_alternatives(pat: &str) -> Vec<String> {
     let (Some(open), Some(close)) = (pat.find('{'), pat.find('}')) else {
         return vec![pat.to_string()];
@@ -774,10 +705,6 @@ fn default_root() -> PathBuf {
     PathBuf::from(".")
 }
 
-/// True when `s` names a template token. A brace group like `{md,html}`
-/// scans as one token whose name holds a comma, so it counts as filename
-/// alternation. A string that fails to scan returns true, and the render at
-/// load reports the error.
 pub(crate) fn is_templated(s: &str) -> bool {
     grackle_db::template::tokens(s).map_or(true, |t| t.iter().any(|tok| !tok.contains(',')))
 }
@@ -786,18 +713,12 @@ fn default_true() -> bool {
     true
 }
 
-/// A script shell. `command` runs under `sh -c` in the site root with a
-/// JSON payload on stdin, and its stdout is the artifact.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ShellDef {
     pub command: String,
 }
 
-/// A widget tag. TOML is a bare template string or `{ template, head }`.
-/// `template` is HTML with `{name}` holes filled from the tag's arguments.
-/// A `{body}` hole makes the tag paired. `head` is emitted once per page that
-/// uses the widget.
 #[derive(Debug, Clone)]
 pub struct WidgetDef {
     pub template: String,
@@ -825,24 +746,18 @@ impl<'de> Deserialize<'de> for WidgetDef {
     }
 }
 
-/// `[files]`: what the walk skips. The content walk, the declaration walk,
-/// theme loading and the serve watcher all prune through it.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilesCfg {
-    /// Globs. An entry starting with `@` names an authority, and `@.gitignore` is the only one.
     #[serde(default)]
     pub exclude: Vec<String>,
-    /// Globs that re-admit paths `exclude` removed.
     #[serde(default)]
     pub include: Vec<String>,
-    /// Directory name patterns such as `{order}-{stem}`. Routes and schema scopes see the logical name.
     #[serde(default)]
     pub dirs: Vec<String>,
 }
 
 impl FilesCfg {
-    /// The `exclude` globs, with `@` authorities left out.
     pub fn exclude_globs(&self) -> Vec<&str> {
         self.exclude
             .iter()
@@ -851,12 +766,10 @@ impl FilesCfg {
             .collect()
     }
 
-    /// True when `exclude` names `@.gitignore`.
     pub fn gitignore(&self) -> bool {
         self.exclude.iter().any(|e| e == "@.gitignore")
     }
 
-    /// Refuses an unknown `@` authority, and any `@` entry in `include`.
     pub fn check(&self) -> Result<()> {
         for e in self.exclude.iter().filter(|e| e.starts_with('@')) {
             if e != "@.gitignore" {
@@ -877,14 +790,11 @@ impl FilesCfg {
     }
 }
 
-/// `[embeds]`: the `/static/` addressing policy for rows no rule routes.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EmbedsCfg {
-    /// With `false`, an embed-only row is a load error.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Globs that narrow the policy. Empty admits every embed-only row.
     #[serde(default, rename = "match", deserialize_with = "one_or_many_string")]
     pub patterns: Vec<String>,
 }
@@ -898,11 +808,9 @@ impl Default for EmbedsCfg {
     }
 }
 
-/// `[assets]`: how compiled stylesheets are addressed.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssetsCfg {
-    /// "stable" or "hashed". grackle-core parses it at build. An unknown mode is a build error.
     #[serde(default = "default_addressing")]
     pub addressing: String,
 }
@@ -920,8 +828,6 @@ fn default_addressing() -> String {
 }
 
 impl EmbedsCfg {
-    /// Compiles `match`. Returns `None` when no pattern is declared, which admits
-    /// every file. Globs are case-insensitive, like rule globs.
     pub fn compiled(&self) -> Result<Option<globset::GlobSet>> {
         if self.patterns.is_empty() {
             return Ok(None);
@@ -939,25 +845,19 @@ impl EmbedsCfg {
     }
 }
 
-/// `[i18n]`: display strings keyed by pairing axis member.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct I18nCfg {
-    /// Pairing axis name. Default "locale". Pairing is off until `[axes.<name>]` declares it.
     #[serde(default = "default_i18n_axis")]
     pub axis: Option<String>,
-    /// Member to display name.
     #[serde(default)]
     pub names: BTreeMap<String, String>,
-    /// Referenced as `@key`. A value may not itself be a reference.
     #[serde(default)]
     pub strings: BTreeMap<String, LocalizedStr>,
-    /// Referenced as `@name[index]`. A site table replaces the inherited one whole.
     #[serde(default)]
     pub tables: BTreeMap<String, I18nTable>,
 }
 
-/// One `[i18n.tables.<name>]`, index to string.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(transparent)]
 pub struct I18nTable(BTreeMap<String, LocalizedStr>);
@@ -994,12 +894,10 @@ fn default_i18n_axis() -> Option<String> {
 }
 
 impl I18nCfg {
-    /// Display name of a member, or the member itself.
     pub fn name_of<'a>(&'a self, locale: &'a str) -> &'a str {
         self.names.get(locale).map(String::as_str).unwrap_or(locale)
     }
 
-    /// The string for `key` in `member`, or "" when the key is missing.
     pub fn string<'a>(&'a self, key: &str, member: &str, canonical: &str) -> &'a str {
         self.strings
             .get(key)
@@ -1007,7 +905,6 @@ impl I18nCfg {
             .unwrap_or("")
     }
 
-    /// The entry for `index` in table `name`, or "" when either is missing.
     pub fn table<'a>(&'a self, name: &str, index: &str, member: &str, canonical: &str) -> &'a str {
         self.tables
             .get(name)
@@ -1016,7 +913,6 @@ impl I18nCfg {
             .unwrap_or("")
     }
 
-    /// Resolves one level of `@key`. Any other value comes back from `get`.
     pub fn text<'a>(&'a self, s: &'a LocalizedStr, member: &str, canonical: &str) -> &'a str {
         match s.reference() {
             Some(key) => self.string(key, member, canonical),
@@ -1025,22 +921,16 @@ impl I18nCfg {
     }
 }
 
-/// `[schema]`: field declarations, computed fields, and the search doc.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SchemaBag {
     #[serde(default)]
     pub search: SearchSchema,
-    /// `[schema.fields]`: computed columns every row carries. A view's `fields` add to them for its own rows.
     #[serde(default)]
     pub fields: BTreeMap<String, Field>,
-    /// Every other `[schema]` key: `name = { type = "..." }`.
     #[serde(flatten)]
     pub decls: toml::Table,
 }
 
-/// `[schema.search]`. Each value is a text expression over the row. An
-/// empty result indexes or stores nothing for that row. Index keys are
-/// config identity only. Store keys reach the hit display.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SearchSchema {
@@ -1050,8 +940,6 @@ pub struct SearchSchema {
     pub store: BTreeMap<String, String>,
 }
 
-/// One indexed stream: `'expr'` or `{ text = 'expr', boost = N }`. The bare
-/// form is boost 1. Validation refuses boost 0.
 #[derive(Debug, Clone)]
 pub struct IndexEntry {
     pub text: String,
@@ -1092,16 +980,12 @@ impl<'de> serde::Deserialize<'de> for IndexEntry {
     }
 }
 
-/// `[schema]` is two levels of table: `fields.<name>`, `search.<part>`, and
-/// a declaration's own `<name>.type`. Merging one level in lets a site add a
-/// computed field without dropping the base's.
 impl Shaped for SchemaBag {
     fn shape() -> Shape {
         Shape::Map(Box::new(Shape::Map(Box::new(Shape::Atom))))
     }
 }
 
-/// `[html]`: head tables and root element attributes.
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct HtmlCfg {
@@ -1113,7 +997,6 @@ pub struct HtmlCfg {
     pub body: AttrCfg,
 }
 
-/// Attribute name to expression. An empty result omits the attribute.
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct AttrCfg {
@@ -1121,8 +1004,6 @@ pub struct AttrCfg {
     pub attribute: BTreeMap<String, String>,
 }
 
-/// One head table entry. A string is an expression. A table with `from` or
-/// `where` is an expand. Any other table is attribute expressions.
 #[derive(Debug, Clone)]
 pub enum HeadEntry {
     Expr(String),
@@ -1179,20 +1060,13 @@ impl PartialEq<String> for HeadEntry {
     }
 }
 
-/// One tag per member of a pool.
 #[derive(Debug, Clone, Deserialize)]
 pub struct HeadExpand {
-    /// `axis.<name>`. Exactly one of `from` and `where`.
     pub from: Option<String>,
-    /// A predicate over materialized routes.
     #[serde(rename = "where")]
     pub filter: Option<String>,
-    /// With `true`, an undeclared axis is a load error. With `false`, the pool
-    /// is empty and the entry emits nothing, which lets the base entry inherit
-    /// into axis-less sites.
     #[serde(default)]
     pub require: bool,
-    /// Attribute expressions. `href` is required.
     #[serde(flatten)]
     pub attrs: BTreeMap<String, String>,
 }
@@ -1203,7 +1077,6 @@ impl Shaped for HeadEntry {
     }
 }
 
-/// A JSON-LD leaf expression or nested object. An empty `@type` after evaluation omits the script.
 #[derive(Debug, Clone)]
 pub enum JsonLdValue {
     Expr(String),
@@ -1240,28 +1113,21 @@ impl Shaped for JsonLdValue {
     }
 }
 
-/// `[html.head]`: the declared head tags.
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct HeadCfg {
-    /// `<meta name>`.
     #[serde(default)]
     pub meta: BTreeMap<String, HeadEntry>,
-    /// `<meta property>`.
     #[serde(default)]
     pub property: BTreeMap<String, HeadEntry>,
-    /// `<link rel>`.
     #[serde(default)]
     pub link: BTreeMap<String, HeadEntry>,
-    /// `<script type="application/ld+json">`, nested tables as objects.
     #[serde(default)]
     pub jsonld: BTreeMap<String, JsonLdValue>,
-    /// Verbatim HTML fragments written into the head on every page.
     #[serde(default)]
     pub include: Vec<String>,
 }
 
-/// `[links]`.
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct LinksCfg {
@@ -1269,7 +1135,6 @@ pub struct LinksCfg {
     pub policy: LinkPolicy,
 }
 
-/// `strict` (default): a raw URL to routable content is a load error. `loose`: it passes.
 #[derive(Debug, Deserialize, Default, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum LinkPolicy {
@@ -1278,8 +1143,6 @@ pub enum LinkPolicy {
     Strict,
 }
 
-/// One `[records.<field>.<id>]`. `slug` is the archive URL segment and
-/// `name` the display name. Both default to the id.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordCfg {
@@ -1288,8 +1151,6 @@ pub struct RecordCfg {
     pub intro: Option<LocalizedStr>,
 }
 
-/// A display string: bare, a per-member map, `@key` into `[i18n.strings]`,
-/// or `@name[index]` into `[i18n.tables]`. `@@` is a literal `@`.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum LocalizedStr {
@@ -1315,7 +1176,6 @@ impl PartialEq<String> for LocalizedStr {
     }
 }
 
-/// Parses `@name[index]` at the start of `s`. Text after `]` is ignored. `name` is `[A-Za-z0-9_]`.
 pub fn parse_table_ref(s: &str) -> Option<(&str, &str)> {
     let rest = s.strip_prefix('@').filter(|r| !r.starts_with('@'))?;
     let (name, after) = rest.split_once('[')?;
@@ -1326,7 +1186,6 @@ pub fn parse_table_ref(s: &str) -> Option<(&str, &str)> {
     Some((name, &after[..close]))
 }
 
-/// Drops leading zeros from an all-digit index, so `{month:02}` finds table key `7`.
 pub fn normalize_table_index(index: &str) -> String {
     if !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()) {
         let trimmed = index.trim_start_matches('0');
@@ -1340,7 +1199,6 @@ pub fn normalize_table_index(index: &str) -> String {
     }
 }
 
-/// Every `@name[...]` table name in `text`. `@@` is skipped.
 pub fn table_ref_names(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     scan_table_refs(text, |seg| {
@@ -1356,8 +1214,6 @@ pub(crate) enum TableRefSeg<'a> {
     Ref { name: &'a str, index: &'a str },
 }
 
-/// Splits `text` into literal runs and `@name[index]` references. `@@` and
-/// a `@` that opens no reference are literal `@`.
 pub(crate) fn scan_table_refs<'a>(text: &'a str, mut f: impl FnMut(TableRefSeg<'a>)) {
     let mut rest = text;
     while let Some(at) = rest.find('@') {
@@ -1380,7 +1236,6 @@ pub(crate) fn scan_table_refs<'a>(text: &'a str, mut f: impl FnMut(TableRefSeg<'
 }
 
 impl LocalizedStr {
-    /// The key of a `@key` reference.
     pub fn reference(&self) -> Option<&str> {
         match self {
             LocalizedStr::One(s) => s
@@ -1390,7 +1245,6 @@ impl LocalizedStr {
         }
     }
 
-    /// The `(name, index)` of a value that is exactly one `@name[index]`.
     pub fn table_ref(&self) -> Option<(&str, &str)> {
         match self {
             LocalizedStr::One(s) => {
@@ -1402,7 +1256,6 @@ impl LocalizedStr {
         }
     }
 
-    /// Table names referenced anywhere in the value.
     pub fn table_names(&self) -> Vec<&str> {
         match self {
             LocalizedStr::One(s) if s.starts_with("@@") => Vec::new(),
@@ -1411,9 +1264,6 @@ impl LocalizedStr {
         }
     }
 
-    /// The text for `member`, else for `canonical`. A table reference comes
-    /// back verbatim for the renderer. A `@key` reference comes back as the bare
-    /// key. `I18nCfg::text` resolves it.
     pub fn get<'a>(&'a self, member: &str, canonical: &str) -> &'a str {
         match self {
             LocalizedStr::One(s) => {
@@ -1434,49 +1284,35 @@ impl LocalizedStr {
     }
 }
 
-/// `[site]`.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Site {
-    /// Origin.
     pub url: String,
-    /// Path prefix under the origin.
     #[serde(default)]
     pub baseurl: String,
     pub title: LocalizedStr,
     pub author: String,
-    /// Feed author email. Omitted from the feed when absent.
     pub email: Option<String>,
-    /// Default theme for every route.
     pub theme: Option<String>,
 }
 
-/// One `[[collections]]`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Collection {
-    /// Required after the merge. A site entry that pairs with a base entry by `source` inherits the base's name.
     pub name: Option<String>,
-    /// Absent: the extension picks rows anywhere in the tree. "." is the site root. Otherwise an owned subtree.
     pub source: Option<String>,
-    /// Filename patterns for every rule that declares none.
     #[serde(default)]
     pub file: Vec<String>,
-    /// Order for every view over this collection. A view's own `order_by` is nearer and wins.
     pub order_by: Option<String>,
     #[serde(default)]
     pub rules: Vec<Rule>,
-    /// View whose grouped chain gives every row's breadcrumbs.
     pub trail: Option<String>,
-    /// List field to the view that owns its archive routes.
     #[serde(default)]
     pub archives: BTreeMap<String, String>,
     #[serde(default)]
     pub relations: BTreeMap<String, RelationCfg>,
-    /// Field declarations for this collection's rows, like `[schema]`.
     #[serde(default)]
     pub schema: toml::Table,
-    /// True when no site entry has this collection's identity.
     #[serde(skip)]
     pub inherited: bool,
 }
@@ -1491,67 +1327,44 @@ impl Collection {
     }
 }
 
-/// One `[collections.relations.<name>]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelationCfg {
-    /// The pool. Absent means this collection.
     pub from: Option<String>,
-    /// Predicate over `self` and `candidate`. Absent admits every candidate.
     #[serde(rename = "where")]
     pub filter: Option<String>,
-    /// Glob over the row's path. Rows outside it carry no such relation.
     pub scope: Option<String>,
-    /// Score or ordering expression.
     pub rank: Option<String>,
-    /// Floor on the score. Needs a numeric `rank`.
     pub min_rank: Option<f64>,
     pub limit: Option<usize>,
-    /// Heading. Defaults to the relation name.
     pub label: Option<LocalizedStr>,
 }
 
-/// One `[[collections.rules]]`, after the `match` checks in `TryFrom<RawRule>`.
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "RawRule")]
 pub struct Rule {
-    /// The `match` glob. "**/*" when `match` gave selectors only.
     pub pattern: String,
-    /// Route templates. A list lets the canonical axis member take the template that consumes fewer axes.
     pub route: Vec<String>,
-    /// Gate on a front matter block being present.
     pub front_matter: Option<bool>,
-    /// Equality selectors over authored facts. Rule defaults never feed a selector.
     pub fields: BTreeMap<String, toml::Value>,
-    /// Profiles the rule is active under. Empty means all.
     pub only: Vec<String>,
-    /// Profiles the rule is inert under.
     pub unless: Vec<String>,
-    /// Contributes defaults and `file` without claiming the row.
     pub partial: bool,
-    /// `Some(false)` claims the row and publishes it nowhere.
     pub publish: Option<bool>,
-    /// The route is published only when something references the row.
     pub on_demand: Option<bool>,
-    /// No route. The embed policy addresses the row under `/static/`.
     pub embed: Option<bool>,
-    /// Filename patterns. Empty falls back to `Collection::file`.
     pub file: Vec<String>,
-    /// Field defaults. Across matching rules, the first writer of a key wins.
     pub defaults: BTreeMap<String, toml::Value>,
-    /// True when the rule comes from the base. Only site rules warn when dead.
     pub inherited: bool,
 }
 
 impl Rule {
-    /// True under `profile`. With `None`, a rule with a non-empty `only` is inactive.
     pub fn active(&self, profile: Option<&str>) -> bool {
         let is = |names: &[String]| profile.is_some_and(|p| names.iter().any(|n| n == p));
         (self.only.is_empty() || is(&self.only)) && !is(&self.unless)
     }
 }
 
-/// `match`: a bare glob, or a table of `pattern`, `front_matter`, and field selectors.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 enum MatchDecl {
@@ -1662,24 +1475,19 @@ impl std::convert::TryFrom<RawRule> for Rule {
     }
 }
 
-/// One `[axes.<name>]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Axis {
-    /// Members in order. The first is canonical.
     pub values: Vec<String>,
-    /// The row field that holds the member.
     pub field: String,
 }
 
 impl Axis {
-    /// The first value.
     pub fn canonical(&self) -> Option<&str> {
         self.values.first().map(String::as_str)
     }
 }
 
-/// A view's `from`: one name or a union of collection names.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum From {
@@ -1688,7 +1496,6 @@ pub enum From {
 }
 
 impl From {
-    /// The name, or `None` for a union.
     pub fn single(&self) -> Option<&str> {
         match self {
             From::One(s) => Some(s.as_str()),
@@ -1727,10 +1534,8 @@ where
     })
 }
 
-/// One `[views.<name>]`. Keys the struct does not name land in `route_fields`.
 #[derive(Debug, Deserialize)]
 pub struct View {
-    /// Absent on a fold means every output.
     #[serde(default)]
     pub from: Option<From>,
     #[serde(rename = "where")]
@@ -1738,63 +1543,39 @@ pub struct View {
     pub order_by: Option<String>,
     pub group_by: Option<String>,
     pub paginate: Option<usize>,
-    /// `path`.
     #[serde(rename = "path")]
     pub route: Option<String>,
-    /// `paths`.
     #[serde(default, rename = "paths")]
     pub routes: Vec<String>,
-    /// Theme layout name.
     pub layout: Option<String>,
-    /// Theme fragment variant for the member face.
     pub variant: Option<String>,
-    /// `layout = "tree"` only: edge expressions over `self`, `children`,
-    /// `siblings` and `parent`. Absent uses URL containment.
     pub first_child: Option<String>,
     pub next_sibling: Option<String>,
-    /// `layout = "tree"` only: levels emitted. 1 keeps the roots alone.
     pub depth: Option<usize>,
-    /// Axes the view materializes across. Each must be consumed by a path.
     #[serde(default, deserialize_with = "one_or_many_string")]
     pub axis: Vec<String>,
-    /// Theme spec for the view's routes. A route's own `theme` axis value wins over it.
     pub theme: Option<String>,
-    /// "*" (default) materializes every pairing axis member. "default" materializes the canonical one.
     pub partition: Option<String>,
-    /// Absent means "html".
     pub shell: Option<String>,
     pub limit: Option<usize>,
-    /// Source path the view owns. The walk drops it.
     pub template: Option<String>,
     pub title: Option<LocalizedStr>,
-    /// Breadcrumb label. Defaults to `title`.
     pub crumb: Option<LocalizedStr>,
-    /// Landing text the theme arranges.
     pub intro: Option<LocalizedStr>,
-    /// Source path of the row that is the landing body.
     pub content: Option<String>,
-    /// Like `content` when the file exists and holds `{% view <name> %}`. A file
-    /// that exists without the tag keeps the URL for itself, and the view's
-    /// route is dropped. A missing file leaves a plain landing.
     pub default_content: Option<String>,
-    /// True when the base declared the view. An inherited empty route does not materialize.
     #[serde(skip)]
     pub inherited: bool,
-    /// True when the declaration had no path. Recorded before `default_content` can drop one.
     #[serde(skip)]
     pub declared_query_only: bool,
-    /// Profile that wrote this view's `where`.
     #[serde(skip)]
     pub filter_profile: Option<String>,
-    /// Computed columns. They flow along `from`.
     #[serde(default)]
     pub fields: BTreeMap<String, Field>,
-    /// `[schema]` fields stamped on the view's routes, checked at validate.
     #[serde(default, flatten)]
     pub route_fields: BTreeMap<String, toml::Value>,
 }
 
-/// A computed field expression. Validation refuses a literal.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum Field {
@@ -1812,8 +1593,6 @@ impl Field {
 }
 
 impl View {
-    /// True for a view `Config::query` can compose over without subdividing. A
-    /// view with `layout` but no path is neither query-only nor materialized.
     pub fn is_query_only(&self) -> bool {
         self.route.is_none()
             && self.routes.is_empty()
@@ -1828,7 +1607,6 @@ impl View {
         self.route.is_some() || !self.routes.is_empty()
     }
 
-    /// `paths` when declared, else `path`. Empty for a view with neither.
     pub fn route_templates(&self) -> Vec<&str> {
         if self.routes.is_empty() {
             self.route.iter().map(String::as_str).collect()
@@ -1837,27 +1615,20 @@ impl View {
         }
     }
 
-    /// True for a fold with no `from`.
     pub fn reads_all_outputs(&self) -> bool {
         self.from.is_none()
     }
 }
 
-/// A flattened `from` chain.
 #[derive(Debug)]
 pub struct Query {
-    /// Collections ranged over. Empty means every output.
     pub base: Vec<String>,
-    /// Every `where` along the chain, farthest first. All must hold.
     pub filters: Vec<String>,
-    /// Nearest `order_by` along the chain, else the base collection's.
     pub order_by: Option<String>,
-    /// Notes naming the profile that replaced a `where`, for error text.
     pub patched: Vec<String>,
 }
 
 impl Query {
-    /// The filters joined with `&&`, or `None` when there are none.
     pub fn predicate(&self) -> Option<String> {
         match self.filters.len() {
             0 => None,

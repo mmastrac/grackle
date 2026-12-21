@@ -1,6 +1,3 @@
-//! Sidecar files: TOML identity beside a companion file.
-//! Read on the declaration walk so `*.toml` excludes do not drop them.
-
 use anyhow::{Context, Result};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -9,27 +6,21 @@ use crate::store::FrontMatter;
 
 const SUFFIX: &str = ".toml";
 
-/// Lexical companion path. The caller checks existence.
 fn companion(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_str()?;
     let stem = name.strip_suffix(SUFFIX)?;
-    // `.toml` alone speaks for nothing, and `.schema.toml` speaks for
-    // `.schema`.
     (!stem.is_empty()).then(|| path.with_file_name(stem))
 }
 
 pub struct Sidecar {
-    /// Absolute path for schema errors (the file the author edits).
     pub path: PathBuf,
     pub front: FrontMatter,
-    /// Folded into the row's `version` when identity lives here.
     pub version: u64,
 }
 
 #[derive(Default)]
 pub struct Sidecars {
     by_file: HashMap<PathBuf, Sidecar>,
-    /// Sidecar paths the content walk must not route.
     files: HashSet<PathBuf>,
     pub found: usize,
 }
@@ -74,8 +65,6 @@ impl Sidecars {
 mod tests {
     use super::*;
 
-    /// The lexical half of the pair rule: which names are candidates at all.
-    /// The fixtures test the existence half.
     #[test]
     fn a_sidecar_speaks_for_the_name_it_extends() {
         assert_eq!(
@@ -86,9 +75,6 @@ mod tests {
             companion(Path::new("notes.html.toml")),
             Some(PathBuf::from("notes.html"))
         );
-        // The two `.toml` files every site has, and the one the engine ships:
-        // each names a file that does not exist, so the pair test declines
-        // them without an exception list.
         assert_eq!(
             companion(Path::new("grackle.toml")),
             Some(PathBuf::from("grackle"))
@@ -97,14 +83,10 @@ mod tests {
             companion(Path::new("a/.schema.toml")),
             Some(PathBuf::from("a/.schema"))
         );
-        // Not a candidate at all.
         assert_eq!(companion(Path::new("photo.png")), None);
         assert_eq!(companion(Path::new("a/.toml")), None);
     }
 
-    /// A sidecar's payload is a front-matter block in TOML, and this is the
-    /// claim that makes it so: the same struct, every named field, plus
-    /// `extra` for the declared ones.
     #[test]
     fn a_sidecar_deserializes_the_front_matter_struct() {
         let front: FrontMatter = toml::from_str(
@@ -118,8 +100,6 @@ mod tests {
             front.extra.get("date").and_then(|v| v.as_str()),
             Some("2020-01-02")
         );
-        // `tags` travels in `extra` with the other declared fields, and
-        // schema validation coerces the list.
         assert_eq!(front.extra.len(), 4);
         assert!(front.extra.contains_key("tags"));
         assert_eq!(

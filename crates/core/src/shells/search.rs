@@ -1,5 +1,3 @@
-//! The `search` fold shell: postcard index + wasm/js assets.
-
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -8,10 +6,6 @@ use crate::markdown::Doc;
 use crate::model::{Row, SiteDb};
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
 
-/// One row's search document: the compiled `[schema.search]` expressions
-/// evaluated with `content` bound to the body. An empty result indexes or
-/// stores nothing, the head tables' deletion rule. The expression's own
-/// `plain(content)` strips to text.
 fn search_doc(
     exprs: &crate::config::SearchExprs,
     p: &Row,
@@ -39,10 +33,6 @@ fn search_doc(
     }
 }
 
-/// The searchable projection of the posts table, for the CLI smoke query
-/// (`grackle query search`), which runs no render pass and feeds raw
-/// markdown. The shipped index comes from [`search_pass`] instead: the
-/// `shell = "search"` view's serialization, which may span tables.
 pub fn search_docs(
     cfg: &Config,
     db: &SiteDb,
@@ -56,23 +46,6 @@ pub fn search_docs(
         .collect()
 }
 
-/// Search: the index is a shell. A view declares `shell = "search"` with a
-/// filter over the route schema (the sitemap's shape), and the rows that pass
-/// are the searchable set, serialized as postcard at the view's route. Posts
-/// and pages carry bodies; other route kinds are silently unsearchable even
-/// if the filter admits them. The wasm consumer and /search.js loader are
-/// engine assets embedded in the binary, since they must version with the
-/// index format, emitted only when a search view exists and fetched only when
-/// a theme's trigger is clicked.
-///
-/// The bin URL is the route's own, derived at emission: the author declares
-/// `[views.search] path` and `search.js` fetches exactly that, so the two
-/// cannot disagree. The format firebreak rides a query, so the fetch URL
-/// carries `?{SEARCH_VER}` and a format bump busts every cache without
-/// dictating the site's URL. The wasm is content-addressed and busts on its
-/// own bytes; a fresh wasm against a cache-stale bin is a hard "bad index".
-/// Both URLs live in `/search.js`, so a client holds an all-old or an all-new
-/// pair. Bump on any change to the `search-core` on-disk format.
 pub(crate) const SEARCH_VER: &str = "v1";
 
 pub(crate) fn search_pass(
@@ -100,7 +73,6 @@ pub(crate) fn search_pass(
                  fetches the first"
             ),
         }
-        // Resolved at load, like the sitemap's.
         let exprs = cfg.search_exprs();
         let docs: Vec<grackle_search_core::SearchDoc> = fold
             .route_members
@@ -140,10 +112,6 @@ pub(crate) fn search_pass(
         out_map.insert(route.clone(), bin);
     }
     if let Some(bin_route) = bin_route {
-        // The wasm never changes between content edits, so it is the ideal
-        // immutable target: content-address it and let its bytes bust it. The
-        // firebreak is `/search.js` itself, which keeps its stable URL, so this
-        // hash lands in one file and no HTML page.
         let wasm = include_bytes!("../../assets/search.wasm");
         let wasm_url =
             grackle_source::strong::address(wasm, grackle_source::strong::IDENTITY, "wasm");
@@ -156,11 +124,6 @@ pub(crate) fn search_pass(
     Ok(())
 }
 
-/// `/search.js` with `[i18n.strings]` vocabulary baked in per locale and both
-/// fetch URLs filled in: the content-addressed wasm, and the search route's
-/// own bin path with the format version as a cache-busting query. Both carry
-/// `baseurl`, because the loader runs in the browser where root-relative
-/// means the wrong site under a prefix.
 fn search_js(cfg: &Config, wasm_url: &str, bin_route: &str) -> Vec<u8> {
     let members: Vec<&str> = match cfg.pairing_axis() {
         Some((_, a)) => a.values.iter().map(String::as_str).collect(),
@@ -175,7 +138,6 @@ fn search_js(cfg: &Config, wasm_url: &str, bin_route: &str) -> Vec<u8> {
         });
         map.insert((*m).to_string(), entry);
     }
-    // Empty key: fallback when `<html lang>` is unset or unknown.
     if !map.contains_key("") {
         let canon = cfg.pairing_canonical().unwrap_or("");
         if let Some(v) = map.get(canon).cloned() {
@@ -185,9 +147,6 @@ fn search_js(cfg: &Config, wasm_url: &str, bin_route: &str) -> Vec<u8> {
         }
     }
     let json = serde_json::Value::Object(map).to_string();
-    // Every occurrence: a stray mention of the sentinel in a comment would
-    // leave `var I18N = __SEARCH_I18N__;` as a load-time ReferenceError that
-    // kills search.
     let filled = include_str!("../../assets/search.js")
         .replace("__SEARCH_I18N__", &json)
         .replace(
@@ -211,9 +170,6 @@ fn search_js(cfg: &Config, wasm_url: &str, bin_route: &str) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// The loader fetches the bin at the route's own path, with `baseurl`,
-    /// the format version as a cache-busting query, and the wasm prefixed the
-    /// same way. No sentinel survives emission.
     #[test]
     fn search_js_fetches_the_routes_own_bin_url() {
         let cfg = Config::from_toml(
@@ -230,9 +186,6 @@ mod tests {
         assert!(!js.contains("__SEARCH_"), "unfilled sentinel:\n{js}");
     }
 
-    /// The doc is the declared expressions and nothing else: boosts are the
-    /// config's numbers, the title->url fallback and the date guard are the
-    /// store's spelling, and stripping is `plain(content)`.
     #[test]
     fn the_search_doc_is_the_declared_expressions() {
         let cfg = Config::from_toml(
@@ -274,8 +227,6 @@ mod tests {
         assert_eq!(doc.store["title"], "T");
         assert_eq!(doc.store["date"], "2020-01-02T00:00:00+00:00");
 
-        // Untitled, undated: the URL stands in for display, and the date key
-        // is absent rather than a bare suffix.
         let bare = Row {
             url: "/b/".into(),
             ..Row::default()

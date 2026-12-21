@@ -1,8 +1,3 @@
-//! Expands the Liquid-shaped `{% tag %}` and `{{ var }}` constructs in a body.
-//! `crate::markup::scan` walks the text and this module holds the handlers:
-//! `{% image %}`, `{% view %}`, `{% include %}`, `{{ site.baseurl }}` and the
-//! `prepend: site.baseurl` filter form. Unknown constructs stay verbatim.
-
 use crate::markup::scan;
 use crate::model::SiteDb;
 use crate::render::Site;
@@ -10,47 +5,24 @@ use anyhow::{bail, Context, Result};
 use grackle_model::{Ask, Rendition};
 use std::path::{Path, PathBuf};
 
-/// Everything the tag handlers read. `Ctx::new` sets every optional field to
-/// None, and each field's doc says what its tag does without it.
 #[derive(Clone)]
 pub struct Ctx<'a> {
-    /// The rows and routeless views `{% view %}` reads.
     pub db: &'a SiteDb,
-    /// What `{{ site.baseurl }}` expands to.
     pub baseurl: &'a str,
-    /// The file the body came from. It only prefixes error messages.
     pub source: String,
-    /// Directory `{% include %}` reads from. None makes the tag an error.
     pub includes: Option<PathBuf>,
     pub site: Option<&'a Site<'a>>,
-    /// Renditions this build made, keyed by ask. None makes every
-    /// `{% image %}` link the full-size file.
     pub thumbs: Option<&'a crate::thumbs::Renditions>,
-    /// Theme whose fragments render `{% view %}` members. None makes the tag
-    /// an error.
     pub theme: Option<&'a crate::theme::Theme>,
-    /// Widgets by name. None leaves every widget tag verbatim.
     pub widgets: Option<&'a std::collections::BTreeMap<String, crate::config::WidgetDef>>,
-    /// None makes `{% view %}` and bare widget arguments errors.
     pub cfg: Option<&'a crate::config::Config>,
-    /// The row a bare widget argument evaluates against. None makes such an
-    /// argument an error.
     pub row: Option<&'a crate::model::Row>,
-    /// Gives `{% image %}` the content address of an unrouted source. None
-    /// links `baseurl/src`.
     pub links: Option<&'a crate::links::LinkSpace>,
-    /// Include files open on the stack, innermost last.
     pub open_includes: Vec<PathBuf>,
-    /// (view name, html) for a landing page whose row places `{% view name %}`.
-    /// The html stands in for the lookup. The caller passes a sentinel so the
-    /// markdown parser sees only the sentinel, and swaps the real HTML in
-    /// afterwards.
     pub embed: Option<(&'a str, &'a str)>,
 }
 
 impl<'a> Ctx<'a> {
-    /// A context with the three required fields set and every optional field
-    /// None.
     pub fn new(db: &'a SiteDb, baseurl: &'a str, source: impl Into<String>) -> Self {
         Ctx {
             db,
@@ -72,8 +44,6 @@ impl<'a> Ctx<'a> {
 
 pub use grackle_model::ImageTag;
 
-/// Parses `{% image [left|right|inline] SRC [width=N] %}`. The error carries
-/// no file name because `image_asks` drops it and `image` adds its own.
 fn image_tag(arg: &str) -> Result<ImageTag, String> {
     let mut parts = arg.split_whitespace();
     let first = parts.next().unwrap_or_default();
@@ -88,8 +58,6 @@ fn image_tag(arg: &str) -> Result<ImageTag, String> {
     }
     let mut rendition = Rendition::THUMB;
     for tok in parts {
-        // A bare token is an error. Reading it as no parameter would publish
-        // the default rendition for a misspelt width.
         let Some((key, value)) = tok.split_once('=') else {
             return Err(format!(
                 "{{% image %}}: {tok:?} is not a parameter — the form is `width=N`"
@@ -119,12 +87,6 @@ fn image_tag(arg: &str) -> Result<ImageTag, String> {
     })
 }
 
-/// Returns the ask of every `{% image %}` tag in `body`.
-///
-/// The thumbs pass calls this on raw bodies before any `Ctx` exists, so it
-/// scans by hand. A malformed tag is dropped here and reported by `expand`
-/// with the file name. Only the body is scanned: an `{% image %}` inside an
-/// `_includes` file gets no rendition and links the full-size file.
 pub fn image_asks(body: &str) -> Vec<Ask> {
     let mut out = Vec::new();
     let mut rest = body;
@@ -145,9 +107,6 @@ pub fn image_asks(body: &str) -> Vec<Ask> {
     out
 }
 
-/// Renders one `{% image %}`. The `<a>` links the full-size file and the
-/// `<img>` shows the rendition made for this exact ask, when this build made
-/// one.
 fn image(arg: &str, cx: &Ctx) -> Result<String> {
     let t = image_tag(arg).map_err(|e| anyhow::anyhow!("{}: {e}", cx.source))?;
     let (mode, src) = (t.mode, t.src.as_str());
@@ -160,7 +119,6 @@ fn image(arg: &str, cx: &Ctx) -> Result<String> {
         Some(t) => t.url.clone(),
         None => full.clone(),
     };
-    // Width and height let the browser reserve the box before the bytes land.
     let dims = match thumb.and_then(|t| t.dims) {
         Some((w, h)) => format!(" width='{w}' height='{h}'"),
         None => String::new(),
@@ -170,16 +128,11 @@ fn image(arg: &str, cx: &Ctx) -> Result<String> {
     ))
 }
 
-/// Renders `{% view NAME %}` wrapped in `<!--grackle:view-->` markers. The
-/// postpass blanks the wrapped region when it counts citations, so only
-/// authored links count, and strips the markers from the finished output.
 fn view(name: &str, cx: &Ctx) -> Result<String> {
     let html = view_inner(name, cx)?;
     Ok(format!("<!--grackle:view-->{html}<!--/grackle:view-->"))
 }
 
-/// The theme must ship a `row--{layout}` face (or `row--{variant}` when the
-/// view declares a variant) for every layout except `tree`.
 fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
     let mut name = name.trim();
     let mut layout_override: Option<&str> = None;
@@ -225,8 +178,6 @@ fn view_inner(name: &str, cx: &Ctx) -> Result<String> {
         let rows: Vec<&crate::model::Row> =
             v.members.iter().filter_map(|k| cx.db.rows.get(k)).collect();
         let proto = cfg.views.get(name);
-        // The empty page URL marks no entry `aria-current`, and the empty
-        // outline keeps headings out of the embed.
         return crate::assemble::chain::tree_faces(
             crate::assemble::chain::TreeSpec {
                 view: name,
@@ -296,15 +247,12 @@ fn include(arg: &str, cx: &Ctx, used: &mut std::collections::BTreeSet<String>) -
     expand_used(&text, &inner, used)
 }
 
-/// Open includes plus `last`, arrow separated.
 fn chain_of(open: &[PathBuf], last: &Path) -> String {
     let mut parts: Vec<String> = open.iter().map(|p| p.display().to_string()).collect();
     parts.push(last.display().to_string());
     parts.join(" -> ")
 }
 
-/// Liquid's `{{ '/blog' | prepend: site.baseurl }}` form, matched as one
-/// fixed shape.
 fn prepend_baseurl(inner: &str, cx: &Ctx) -> Option<String> {
     let (lit, rest) = inner.split_once('|')?;
     let lit = lit.trim();
@@ -316,19 +264,11 @@ fn prepend_baseurl(inner: &str, cx: &Ctx) -> Option<String> {
     Some(format!("{}{lit}", cx.baseurl))
 }
 
-/// Expands `body` and discards the set of widgets used. See `expand_used`.
 pub fn expand(body: &str, cx: &Ctx) -> Result<String> {
     let mut used = std::collections::BTreeSet::new();
     expand_used(body, cx, &mut used)
 }
 
-/// Rewrites each `$$...$$` pair to `{% math %}...{% endmath %}` so the `math`
-/// widget renders it. Lines inside a fenced code block (three backticks or
-/// three tildes at line start) pass through. Errors when a pair was rewritten
-/// and `has_math_widget` is false.
-///
-/// Only line-start fences count, so a pair inside an inline code span is still
-/// rewritten. Both `$$` of a pair must sit on one line.
 pub fn desugar_math(body: &str, source: &str, has_math_widget: bool) -> Result<String> {
     if !body.contains("$$") {
         return Ok(body.to_string());
@@ -378,14 +318,11 @@ fn replace_math(text: &str, out: &mut String, replaced: &mut bool) {
     out.push_str(rest);
 }
 
-/// Expands `body`, adding the name of every widget that fired to `used`. The
-/// body passes turn that set into the page's head fragments.
 pub fn expand_used(
     body: &str,
     cx: &Ctx,
     used: &mut std::collections::BTreeSet<String>,
 ) -> Result<String> {
-    // The scan holds `used`, so an include's widgets land here.
     let nested = std::cell::RefCell::new(std::collections::BTreeSet::new());
     let out = scan::expand(
         body,
@@ -411,9 +348,6 @@ pub fn expand_used(
     Ok(out)
 }
 
-/// A bare widget argument is a filter-language expression over the row.
-/// `content` binds empty, so an expression reading it sees no blocks. Any
-/// other value type becomes the empty string.
 fn eval_arg(cx: &Ctx, expr: &str) -> Result<String> {
     use grackle_db::Value;
     let (Some(cfg), Some(row)) = (cx.cfg, cx.row) else {
@@ -638,7 +572,6 @@ mod tests {
         assert!(e.contains("no includes directory"), "{e}");
     }
 
-    /// `who` keeps each test's directory apart under parallel threads.
     fn includes(who: &str, files: &[(&str, &str)]) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("grackle-includes-{who}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -649,7 +582,6 @@ mod tests {
         dir
     }
 
-    /// A file including itself recursed until the stack overflowed.
     #[test]
     fn a_self_include_is_refused() {
         let dir = includes("self", &[("a.html", "{% include a.html %}")]);
@@ -663,7 +595,6 @@ mod tests {
         assert!(e.contains("a.html -> "), "{e}");
     }
 
-    /// Two files including each other recursed the same way.
     #[test]
     fn a_mutual_include_is_refused() {
         let dir = includes(
@@ -683,7 +614,6 @@ mod tests {
         assert!(e.contains("a.html -> ") && e.contains("b.html -> "), "{e}");
     }
 
-    /// An include's widgets were dropped, so their heads never reached the page.
     #[test]
     fn an_includes_widgets_count_as_used() {
         let dir = includes("widget", &[("w.html", "{% note %}hi{% endnote %}")]);

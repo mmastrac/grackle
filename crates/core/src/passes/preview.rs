@@ -1,8 +1,3 @@
-//! Shared preview / theme / URL helpers used by listing passes and emit.
-//!
-//! Lives under `passes` so the listing pass does not reach up into the
-//! pipeline for its helpers.
-
 use anyhow::Result;
 use std::path::Path;
 
@@ -12,12 +7,8 @@ use crate::parts;
 use crate::pipeline::types::PageBody;
 use crate::theme;
 
-/// The site-global facts the chrome parts fill from: which capability
-/// routes materialized. Computed once per build.
 pub struct ChromeFacts {
-    /// A `shell = "search"` route exists.
     search: bool,
-    /// The first `shell = "atom"` route's URL, in route order.
     feed_url: Option<String>,
 }
 
@@ -49,9 +40,6 @@ impl ChromeFacts {
     }
 }
 
-/// The chrome-part inputs for one page: the facts, with labels resolved at
-/// the page's locale. The theme decides whether to offer the scheme choice
-/// (`Theme::scheme_choice_offered`), and only its labels travel here.
 pub(crate) fn chrome_input(cfg: &Config, facts: &ChromeFacts, lang: &str) -> theme::ChromeInput {
     let s = |key: &str| cfg.i18n_string(key, lang).to_string();
     theme::ChromeInput {
@@ -71,8 +59,6 @@ pub(crate) fn chrome_input(cfg: &Config, facts: &ChromeFacts, lang: &str) -> the
     }
 }
 
-/// One member of an axis pool for a route: the row/route expressions read,
-/// its published URL, the member code, and whether it is the current page.
 pub(crate) struct AxisPoolMember<'a> {
     pub row: &'a dyn crate::filter::Row,
     pub url: &'a str,
@@ -80,12 +66,6 @@ pub(crate) struct AxisPoolMember<'a> {
     pub current: bool,
 }
 
-/// Include-self siblings of this route on a declared axis.
-///
-/// A file axis pivots through translation files (`by_logical`). A route axis
-/// (or a view) pivots through sibling routes that differ in exactly that axis.
-/// Self is included, because `hreflang` asks every version to list every
-/// version, and the axis switcher flags the current one.
 pub(crate) fn axis_pool<'a>(
     cfg: &Config,
     db: &'a SiteDb,
@@ -121,7 +101,6 @@ pub(crate) fn axis_pool<'a>(
                 })
                 .collect();
         }
-        // View on a file axis: hold route-axis members fixed, vary this field.
         let in_scope = |o: &Route| -> bool {
             o.view.is_some() && o.view == r.view && o.key == r.key && o.page == r.page
         };
@@ -138,7 +117,6 @@ pub(crate) fn axis_pool<'a>(
             .collect();
     }
 
-    // Route axis: pivot one member, hold the rest (and pairing axis) fixed.
     let in_scope = |o: &Route| -> bool {
         match &r.row {
             Some(k) => o.row.as_ref() == Some(k),
@@ -176,18 +154,11 @@ pub(crate) fn axis_pool<'a>(
         .collect()
 }
 
-/// The axis slot: every axis this route is a member of, each a group of member
-/// links with the current one flagged. A row page and a listing view use the
-/// same switcher.
-///
-/// File-axis members come from [`axis_pool`] / `by_logical`, route-axis members
-/// from sibling routes. A group with fewer than two members drops out.
 pub(crate) fn axes_part(cfg: &Config, db: &SiteDb, r: &Route) -> Vec<parts::PartMap> {
     let mut groups = Vec::new();
     let cur_pairing = cfg.pairing_member(r);
     let mut seen = std::collections::BTreeSet::new();
 
-    // Pairing / file axis first (by_logical pool), then each route-axis member.
     if let Some((name, _)) = cfg.pairing_axis() {
         if cfg.is_file_axis(name) {
             seen.insert(name.to_string());
@@ -224,21 +195,11 @@ pub(crate) fn axes_part(cfg: &Config, db: &SiteDb, r: &Route) -> Vec<parts::Part
     groups
 }
 
-/// The collection at the base of a view's `from` chain, whose role (read off
-/// its `source`) decides which render pass owns the view's routes. Returns
-/// `None` for a fold over every output, which has no collection under it.
 pub(crate) fn view_base_collection<'a>(cfg: &'a Config, view: &str) -> Option<&'a Collection> {
-    // A union's members share a role and a `from` vocabulary, so the first
-    // answers for the whole base.
     let base = cfg.query(view).ok()?.base;
     cfg.collections.get(base.first()?)
 }
 
-/// The link resolver a page hands its slot fills: the fill's owner directory
-/// is the relative base, and the consuming page's locale drives view links, so
-/// one nav.md serves every locale. The unmatchable `url_dir` (`\0`) disables
-/// the browser-agreement bypass, since fills are shared across pages and only
-/// the canonical URL is correct.
 pub(crate) fn fill_link_resolver<'a>(
     cfg: &'a Config,
     space: &'a crate::links::LinkSpace,
@@ -258,13 +219,6 @@ pub(crate) fn fill_link_resolver<'a>(
     }
 }
 
-/// What an axis member sets, when it sets the field asked for.
-///
-/// A member declares which row field its value stands in for: `theme` renders
-/// one corpus several ways, `shell` gives a document its md twin. Returns
-/// `None` for a route on no axis over that field. The member's value beats the
-/// row's own, because the member is the alternative form and a row that named
-/// a theme named it for its canonical self.
 pub(crate) fn axis_field<'a>(r: &'a Route, field: &str) -> Option<&'a str> {
     r.axis
         .iter()
@@ -272,7 +226,6 @@ pub(crate) fn axis_field<'a>(r: &'a Route, field: &str) -> Option<&'a str> {
         .map(|a| a.value.as_str())
 }
 
-/// Theme for a route: axis member beats `next` (row or view theme).
 pub(crate) fn resolve_theme<'a>(
     themes: &'a theme::Themes,
     r: &'a Route,
@@ -281,7 +234,6 @@ pub(crate) fn resolve_theme<'a>(
     themes.resolve(axis_field(r, "theme").or(next))
 }
 
-/// Listing/landing: axis or view theme, else `fallback`.
 pub(crate) fn resolve_view_theme<'a>(
     themes: &'a theme::Themes,
     r: &'a Route,
@@ -294,15 +246,6 @@ pub(crate) fn resolve_view_theme<'a>(
     }
 }
 
-/// Pagination for a route carrying a page number. An unpaginated grouped view
-/// has `page: None` and gets `None`.
-///
-/// Page URLs come from the owning view's already-materialized pages rather
-/// than from re-rendering route templates with `{n}`. A grouped template also
-/// carries `{key}`, which a `{n}`-only renderer cannot fill, and `total` counts
-/// pages within one group. A materialized URL already carries its group key,
-/// its record slug, and its locale prefix. Pages exist only where rows do, so
-/// the sibling list is exactly the pages there are.
 pub(crate) fn pagination_parts(
     cfg: &Config,
     db: &SiteDb,
@@ -311,9 +254,6 @@ pub(crate) fn pagination_parts(
     r: &Route,
 ) -> Result<Option<parts::PartMap>> {
     let Some(cur) = r.page else { return Ok(None) };
-    // Pagination is per partition: same view, same i18n member, same group.
-    // Two routes of one view share a partition when their group params agree
-    // (empty for an ungrouped view, so it degenerates correctly).
     let mut siblings: Vec<&Route> = db
         .routes
         .iter()
@@ -333,8 +273,6 @@ pub(crate) fn pagination_parts(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Members of a view/route as row projections, objects, truncated prose, or
-/// tree bodies from `page_bodies` when the post map has none.
 pub(crate) fn member_rows(
     cfg: &Config,
     schemas: &crate::parts::Schemas,
@@ -402,7 +340,6 @@ pub(crate) fn member_rows(
     Ok(out)
 }
 
-/// Binds `content` plus the underlying row for `fields.NAME` expressions.
 pub(crate) struct FieldBind<'a> {
     pub row: &'a crate::model::Row,
     pub content: grackle_db::Content,
@@ -417,8 +354,6 @@ impl grackle_db::Row for FieldBind<'_> {
     }
 }
 
-/// An object row: the row is the picture, so it is its own thumbnail source
-/// and its stem labels it when front matter has no title.
 fn object_row(
     cfg: &Config,
     schemas: &crate::parts::Schemas,
@@ -450,19 +385,11 @@ fn object_row(
     )
 }
 
-/// Whether `s` already names something outside the site: it carries a scheme
-/// or is scheme-relative (`//host/...`).
 pub(crate) fn is_absolute_url(s: &str) -> bool {
     s.contains("://") || s.starts_with("//")
 }
 
-/// An asset reference as a published URL. An external URL (`https://`,
-/// `//host`) and an already-resolved site-root path (`/static/{hash}`, any
-/// leading `/`) pass through untouched. Only a root-relative source path
-/// (`foo/bar.png`) gains the baseurl.
 pub(crate) fn asset_url(baseurl: &str, s: &str) -> String {
-    // Without the leading-`/` guard a hero read back from already-rendered
-    // body HTML becomes `//static/...` and 404s.
     if is_absolute_url(s) || s.starts_with('/') {
         s.to_string()
     } else {
@@ -470,9 +397,6 @@ pub(crate) fn asset_url(baseurl: &str, s: &str) -> String {
     }
 }
 
-/// A content row as a listing member: prose when it has a body. `content` is
-/// the body already truncated by the view's `summary` field, or `None`
-/// where the caller shows no prose. Picture comes from computed `fields.hero`.
 #[allow(clippy::too_many_arguments)]
 fn content_row(
     cfg: &Config,
@@ -503,8 +427,6 @@ fn content_row(
     )
 }
 
-/// The intro for one route: the record `intro` declared by the leaf value of a
-/// grouped route, else the view's intro, which applies to every partition.
 pub(crate) fn route_intro(
     cfg: &Config,
     v: &View,
@@ -530,10 +452,6 @@ pub(crate) fn route_intro(
     }
 }
 
-/// Config-authored prose (intros): markdown through the locale-aware link
-/// resolver, so `view:` links and source paths get the same strict validation
-/// as any body. Config prose has no directory, so there is no
-/// browser-agreement bypass.
 fn render_config_prose(
     cfg: &Config,
     linkspace: &crate::links::LinkSpace,

@@ -1,21 +1,7 @@
-//! Content-addressed urls: `/static/{digest}.{ext}`.
-//!
-//! The address is a function of the input bytes and a variant string naming
-//! the transform, so a page can cite an output before the transform runs. Two
-//! transforms of one input get two addresses.
-//!
-//! A change to the digest length, to `PREFIX`, or to any variant string moves
-//! every address the site has already published.
-
-/// Variant for bytes published unchanged. It keeps a raw file's address apart
-/// from a rendition of the same bytes.
 pub const IDENTITY: &str = "identity-v1";
 
-/// Directory every content-addressed output publishes under. The digest in
-/// the name makes `Cache-Control: immutable` correct for everything below it.
 pub const PREFIX: &str = "/static";
 
-/// Blake3 over the bytes then the variant, as the first 32 hex characters.
 pub fn digest(bytes: &[u8], variant: &str) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(bytes);
@@ -23,8 +9,6 @@ pub fn digest(bytes: &[u8], variant: &str) -> String {
     hasher.finalize().to_hex().as_str()[..32].to_string()
 }
 
-/// The url a digest publishes at. An empty `ext` gives a bare digest, which
-/// backs the `{hash}` route token.
 pub fn at(digest: &str, ext: &str) -> String {
     match ext.is_empty() {
         true => format!("{PREFIX}/{digest}"),
@@ -32,12 +16,10 @@ pub fn at(digest: &str, ext: &str) -> String {
     }
 }
 
-/// The url these bytes publish at under this variant.
 pub fn address(bytes: &[u8], variant: &str, ext: &str) -> String {
     at(&digest(bytes, variant), ext)
 }
 
-/// Lowercase extension of a path, or "" when the path has none.
 pub fn ext_of(path: &std::path::Path) -> String {
     path.extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())

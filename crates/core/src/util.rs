@@ -1,5 +1,3 @@
-//! Small shared helpers.
-
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, CONTROLS};
 
 const UNSAFE_IN_URL: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'<').add(b'>').add(b'`');
@@ -12,8 +10,6 @@ pub(crate) fn decode_url(url: &str) -> String {
     percent_decode_str(url).decode_utf8_lossy().into_owned()
 }
 
-/// Joins `items` with commas, or returns `"(none)"` when empty. The "known X"
-/// diagnostics across the crate share this shape.
 pub(crate) fn join_or_none<S: AsRef<str>>(items: &[S]) -> String {
     if items.is_empty() {
         "(none)".to_string()

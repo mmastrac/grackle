@@ -1,52 +1,31 @@
-//! File walks, front matter splitting, and the file version stamp.
-
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
-/// Front matter as one struct for every source form: a `---` YAML block, a
-/// `+++` TOML block, and a TOML sidecar file.
 #[derive(Debug, Default, Deserialize, Clone)]
 pub struct FrontMatter {
     pub title: Option<String>,
-    /// Slot the body is spliced into.
     pub slot: Option<String>,
-    /// Route template for this row. When set, it replaces the rule's route.
     pub permalink: Option<String>,
-    /// Position among siblings in a section tree. Unset sorts last.
     pub order: Option<i64>,
-    /// Theme that renders this row.
     pub theme: Option<String>,
-    /// Shell that wraps this row. `raw` emits the body with no shell.
     pub shell: Option<String>,
-    /// Every key outside the named fields. Schema validation reads this map.
-    /// A TOML source lands here too, since serde's `Value` types deserialize
-    /// from any format.
     #[serde(flatten)]
     pub extra: std::collections::BTreeMap<String, serde_yaml_ng::Value>,
 }
 
-/// Reads a file and returns the text after its front matter block. If the
-/// file has no block, this returns the whole file.
 pub fn read_body(path: &Path) -> Result<String> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     Ok(split_front_matter(&text).2.to_string())
 }
 
-/// Format a front matter fence selects: `---` for YAML, `+++` for TOML.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FmFmt {
     Yaml,
     Toml,
 }
 
-/// Splits `text` into the fence format, the front matter block, and the body.
-///
-/// The opening fence is [`opens_front_matter`]'s: a whole line at byte 0. The
-/// closing fence must be a whole line equal to it, with an optional trailing
-/// `\r`. If no closing fence is found, this returns `(None, "", text)`, which
-/// [`opens_front_matter`] tells apart from a file that opened none.
 pub fn split_front_matter(text: &str) -> (Option<FmFmt>, &str, &str) {
     if !opens_front_matter(text) {
         return (None, "", text);
@@ -70,9 +49,6 @@ pub fn split_front_matter(text: &str) -> (Option<FmFmt>, &str, &str) {
     (None, "", text)
 }
 
-// Equal versions mean an unchanged file. Nothing orders them. The rotate
-// keeps the length clear of the nanosecond bits. A platform with no mtime
-// makes `modified()` fail, and the version is then the length alone.
 pub(crate) fn version_of(meta: &std::fs::Metadata) -> u64 {
     let mtime = meta
         .modified()
@@ -83,9 +59,6 @@ pub(crate) fn version_of(meta: &std::fs::Metadata) -> u64 {
     mtime ^ meta.len().rotate_left(32)
 }
 
-/// Reports whether the file opens with a `---` or `+++` fence followed by a
-/// newline. A file that cannot be opened, or is shorter than four bytes,
-/// reports false.
 pub fn peek_front_matter(path: &Path) -> bool {
     use std::io::Read;
     let Ok(mut f) = std::fs::File::open(path) else {
@@ -98,8 +71,6 @@ pub fn peek_front_matter(path: &Path) -> bool {
     }
 }
 
-/// Reports whether `text` opens with a fence line: `---` or `+++` then a
-/// line break.
 pub fn opens_front_matter(text: impl AsRef<[u8]>) -> bool {
     matches!(
         text.as_ref(),
@@ -107,24 +78,15 @@ pub fn opens_front_matter(text: impl AsRef<[u8]>) -> bool {
     )
 }
 
-/// One file found by `walk_tree`.
 #[derive(Debug)]
 pub struct TreeFile {
     pub path: PathBuf,
     pub rel: PathBuf,
     pub version: u64,
     pub size: u64,
-    /// `walk_tree` leaves this false. The caller sets it with
-    /// `peek_front_matter`.
     pub has_front_matter: bool,
 }
 
-/// Base walk for `walk_tree` and `walker_declarations`.
-///
-/// Ignore rules come from the site tree alone. The builder's global gitignore
-/// and ignore files above `root` are not read. A `.gitignore` is honored in a
-/// tree with no `.git` directory. Hidden names are yielded, since the skip of
-/// `.` and `_` names belongs to the callers' filters.
 fn walker(root: &Path, gitignore: bool) -> ignore::WalkBuilder {
     let mut b = ignore::WalkBuilder::new(root);
     b.hidden(false)
@@ -141,12 +103,8 @@ fn is_git_dir(e: &ignore::DirEntry) -> bool {
     e.file_type().is_some_and(|t| t.is_dir()) && e.file_name() == ".git"
 }
 
-/// Name of the theme directory at the site root. Files under it enter a walk
-/// only when `[files] include` names them.
 pub const THEMES: &str = "themes";
 
-/// The `[files] exclude` and `include` globs every walk filters through. The
-/// root is always kept, and `include` wins over `exclude`.
 #[derive(Clone)]
 pub struct NotContent {
     exclude: globset::GlobSet,
@@ -154,12 +112,10 @@ pub struct NotContent {
 }
 
 impl NotContent {
-    /// Builds the filter from compiled glob sets.
     pub fn new(exclude: globset::GlobSet, include: globset::GlobSet) -> NotContent {
         NotContent { exclude, include }
     }
 
-    /// Keeps every path.
     pub fn none() -> NotContent {
         NotContent {
             exclude: globset::GlobSet::empty(),
@@ -167,7 +123,6 @@ impl NotContent {
         }
     }
 
-    /// Compiles glob strings into the filter. A bad glob is an error.
     pub fn from_globs(exclude: &[&str], include: &[&str]) -> Result<NotContent> {
         fn set(pats: &[&str]) -> Result<globset::GlobSet> {
             let mut b = globset::GlobSetBuilder::new();
@@ -182,26 +137,18 @@ impl NotContent {
         })
     }
 
-    /// Reports whether `include` names `rel`.
     pub fn included(&self, rel: &Path) -> bool {
         self.include.is_match(rel)
     }
 
-    /// Reports whether `include` names the directory `rel` or its contents.
-    /// A `dir/**` glob matches `dir/` and leaves `dir` unmatched, so `rel` is
-    /// tried a second time with a trailing separator.
     pub fn included_dir(&self, rel: &Path) -> bool {
         self.include.is_match(rel) || self.include.is_match(rel.join(""))
     }
 
-    /// Reports whether a file at `rel` enters the walk.
     pub fn keeps(&self, rel: &Path) -> bool {
         rel.as_os_str().is_empty() || self.include.is_match(rel) || !self.exclude.is_match(rel)
     }
 
-    /// Reports whether a directory at `rel` is descended. Both sets are tried
-    /// with a trailing separator as in `included_dir`, so `exclude = ["dir/**"]`
-    /// prunes `dir` itself.
     pub fn keeps_dir(&self, rel: &Path) -> bool {
         let below = rel.join("");
         rel.as_os_str().is_empty()
@@ -211,10 +158,6 @@ impl NotContent {
     }
 }
 
-/// Walk that finds markers, `.schema.toml` files and sidecars. Every file is
-/// yielded, dotfiles included, since the declarations are dotfiles. `exclude`
-/// prunes directories only. The root `themes` directory is entered only when
-/// `include` names it.
 pub fn walker_declarations(root: &Path, not: &NotContent, gitignore: bool) -> ignore::WalkBuilder {
     let root_owned = root.to_path_buf();
     let not = not.clone();
@@ -235,21 +178,12 @@ pub fn walker_declarations(root: &Path, not: &NotContent, gitignore: bool) -> ig
     b
 }
 
-// A declared collection `source` may sit under a `.` or `_` name. Both
-// directions matter: the walk must enter `_a` to reach a source at
-// `_a/_b`, and everything under a source is content.
 fn punches_through(rel: &Path, sources: &[PathBuf]) -> bool {
     sources
         .iter()
         .any(|s| rel.starts_with(s) || s.starts_with(rel))
 }
 
-/// Walks the content tree and returns every file, sorted by path.
-///
-/// A name starting with `.` or `_` is skipped unless `include` names it or a
-/// path in `sources` is at or under it. Directories pass through `keeps`, so
-/// the walk still enters an excluded subtree and an `include` naming one file
-/// under it finds that file. A walk error is returned.
 pub fn walk_tree(
     root: &Path,
     not: &NotContent,
@@ -372,7 +306,6 @@ mod tests {
         assert_eq!(body, "hello\n");
     }
 
-    /// `----` opened a block, so a later `---` line ate the text between.
     #[test]
     fn four_dashes_open_no_block() {
         let text = "----\nnot front matter\n---\nhello\n";

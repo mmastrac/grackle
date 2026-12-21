@@ -1,27 +1,16 @@
-//! Defaults set by marker files. A file named under `[markers]` applies
-//! its table to every row in its directory and below. Only the file's
-//! name and location matter. The file's contents are never read.
-
 use anyhow::{bail, Result};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Field name to default value.
 pub type Defaults = BTreeMap<String, toml::Value>;
 
-/// The defaults one marker name applies, as written under `[markers]`.
-/// In the config cascade a site entry replaces the base entry of the same
-/// name as a whole.
 #[derive(Debug, Deserialize)]
 #[serde(transparent)]
 pub struct MarkerDef(pub Defaults);
 
-/// Field key to the marker file that last set it, per directory.
 type Writers = HashMap<PathBuf, BTreeMap<String, String>>;
 
-/// Sorted by name, so the message reads the same whichever file the walk
-/// reached first.
 fn conflict(a: &str, av: &toml::Value, b: &str, bv: &toml::Value) -> String {
     let mut both = [(a, av), (b, bv)];
     both.sort_by(|x, y| x.0.cmp(y.0));
@@ -31,21 +20,14 @@ fn conflict(a: &str, av: &toml::Value, b: &str, bv: &toml::Value) -> String {
     )
 }
 
-/// Defaults from marker files, keyed by directory.
 #[derive(Debug, Default)]
 pub struct Markers {
     by_dir: HashMap<PathBuf, Defaults>,
     names: Vec<String>,
-    /// Number of marker files the scan matched.
     pub found: usize,
 }
 
 impl Markers {
-    /// Walks `root` once and records every marker file named in `cfg`.
-    /// Uses `walker_declarations` because `walk_tree` prunes dot names
-    /// outside collection sources, and marker files are dot names.
-    /// Returns an error when two marker files in one directory set one
-    /// key to different values.
     pub fn scan(
         root: &Path,
         cfg: &BTreeMap<String, MarkerDef>,
@@ -113,17 +95,12 @@ impl Markers {
         Ok(())
     }
 
-    /// Returns true when the file name of `path` is a configured marker
-    /// name, in any directory.
     pub fn is_marker(&self, path: &Path) -> bool {
         path.file_name()
             .map(|n| self.names.iter().any(|m| m == &n.to_string_lossy()))
             .unwrap_or(false)
     }
 
-    /// Returns the defaults for the file at `rel`, a path relative to the
-    /// site root. Per key, the nearest directory wins. The lookup starts
-    /// at the file's directory, so a directory path skips its own marker.
     pub fn defaults_for(&self, rel: &Path) -> Defaults {
         let mut out = Defaults::new();
         if self.by_dir.is_empty() {

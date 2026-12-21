@@ -8,11 +8,12 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(name = "grackle", about = "A virtual database over the site")]
 struct Cli {
-    /// Path to the site config. The site root resolves relative to its directory.
+    #[arg(help = "Path to the site config. The site root resolves relative to its directory")]
     #[arg(long, default_value = "grackle.toml", global = true)]
     config: PathBuf,
-    /// Config profile to project. `serve` defaults to `dev`, which needs no
-    /// `[profiles.dev]` table.
+    #[arg(
+        help = "Config profile to project. `serve` defaults to `dev`, which needs no `[profiles.dev]` table"
+    )]
     #[arg(long, global = true)]
     profile: Option<String>,
     #[command(subcommand)]
@@ -21,64 +22,66 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Read the site database.
+    #[command(about = "Read the site database")]
     #[command(subcommand)]
     Query(Query),
-    /// Describe the row or route at a URL. Same as `query explain`.
+    #[command(about = "Describe the row or route at a URL. Same as `query explain`")]
     Explain {
-        /// URL of a row or route.
+        #[arg(help = "URL of a row or route")]
         url: String,
     },
-    /// Print the merged config with each key's origin.
+    #[command(about = "Print the merged config with each key's origin")]
     Config {
-        /// Print the merged config. The bare command prints the same thing.
+        #[arg(help = "Print the merged config. The bare command prints the same thing")]
         #[arg(long)]
         effective: bool,
     },
-    /// Write the site database as JSON. Indexes are left out.
+    #[command(about = "Write the site database as JSON. Indexes are left out")]
     Export {
-        /// File to write. Absent means stdout.
+        #[arg(help = "File to write. Absent means stdout")]
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Indent the JSON.
+        #[arg(help = "Indent the JSON")]
         #[arg(long)]
         pretty: bool,
     },
-    /// List, create, or check themes. Runs without a site config.
+    #[command(about = "List, create, or check themes. Runs without a site config")]
     #[command(subcommand)]
     Theme(ThemeCmd),
-    /// Render the site to a directory.
+    #[command(about = "Render the site to a directory")]
     Build {
-        /// Output directory.
+        #[arg(help = "Output directory")]
         #[arg(long, default_value = "_site-grackle")]
         out: PathBuf,
     },
-    /// Serve the site on 127.0.0.1 and re-render on change.
+    #[command(about = "Serve the site on 127.0.0.1 and re-render on change")]
     Serve {
-        /// TCP port.
+        #[arg(help = "TCP port")]
         #[arg(long, default_value_t = 8080)]
         port: u16,
     },
-    /// Compare the URLs this build publishes against a reference output tree.
-    /// A URL missing from this build fails the command. Extra URLs are listed.
+    #[command(
+        about = "Compare the URLs this build publishes against a reference output tree. A URL missing from this build fails the command. Extra URLs are listed"
+    )]
     Urls {
-        /// Directory holding the reference build.
+        #[arg(help = "Directory holding the reference build")]
         #[arg(long)]
         against: PathBuf,
-        /// URLs to print per list.
+        #[arg(help = "URLs to print per list")]
         #[arg(long, default_value_t = 20)]
         limit: usize,
-        /// URL prefix to ignore on both sides. Repeatable. `/static/` is
-        /// always ignored.
+        #[arg(
+            help = "URL prefix to ignore on both sides. Repeatable. `/static/` is always ignored"
+        )]
         #[arg(long)]
         exempt: Vec<String>,
     },
-    /// Print the route tree.
+    #[command(about = "Print the route tree")]
     Routes {
-        /// Levels to expand. Deeper subtrees collapse to a route count.
+        #[arg(help = "Levels to expand. Deeper subtrees collapse to a route count")]
         #[arg(long, default_value_t = 3)]
         depth: usize,
-        /// Only routes starting with this prefix.
+        #[arg(help = "Only routes starting with this prefix")]
         #[arg(long)]
         under: Option<String>,
     },
@@ -86,77 +89,81 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum ThemeCmd {
-    /// List themes with their extends chain and subthemes.
+    #[command(about = "List themes with their extends chain and subthemes")]
     List,
-    /// Create a theme directory with a starter manifest.
+    #[command(about = "Create a theme directory with a starter manifest")]
     New {
-        /// Directory name under `themes/`.
+        #[arg(help = "Directory name under `themes/`")]
         name: String,
-        /// Theme to extend. It must already exist.
+        #[arg(help = "Theme to extend. It must already exist")]
         #[arg(long)]
         extends: Option<String>,
     },
-    /// Validate the named theme, or every theme when no name is given.
+    #[command(about = "Validate the named theme, or every theme when no name is given")]
     Check {
-        /// Theme name.
+        #[arg(help = "Theme name")]
         name: Option<String>,
     },
 }
 
 #[derive(Subcommand)]
 enum Query {
-    /// Row counts, index sizes, and load timing.
+    #[command(about = "Row counts, index sizes, and load timing")]
     Stats,
-    /// Print every route URL, one per line.
+    #[command(about = "Print every route URL, one per line")]
     Urls,
-    /// List posts newest first. A translated post shows once, on its
-    /// canonical locale.
+    #[command(
+        about = "List posts newest first. A translated post shows once, on its canonical locale"
+    )]
     Posts {
-        /// Keep rows whose list field holds a value, as `field=value`.
+        #[arg(help = "Keep rows whose list field holds a value, as `field=value`")]
         #[arg(long = "has")]
         has: Option<String>,
-        /// Keep rows dated in this year on any date field.
+        #[arg(help = "Keep rows dated in this year on any date field")]
         #[arg(long)]
         year: Option<i32>,
-        /// Rows to print.
+        #[arg(help = "Rows to print")]
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
-    /// Count the values of an indexed list field. With no field, every
-    /// indexed list field is printed.
+    #[command(
+        about = "Count the values of an indexed list field. With no field, every indexed list field is printed"
+    )]
     #[command(visible_alias = "tags")]
     Values {
-        /// Field name, such as `tags`.
+        #[arg(help = "Field name, such as `tags`")]
         field: Option<String>,
     },
-    /// Search a TF-IDF index built here from raw markdown, with the code the
-    /// browser runs.
+    #[command(
+        about = "Search a TF-IDF index built here from raw markdown, with the code the browser runs"
+    )]
     Search {
-        /// Query words.
+        #[arg(help = "Query words")]
         query: Vec<String>,
-        /// Hits to print.
+        #[arg(help = "Hits to print")]
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
-    /// Rank posts by embedding cosine to the post at a URL. Changed posts are
-    /// embedded first.
+    #[command(
+        about = "Rank posts by embedding cosine to the post at a URL. Changed posts are embedded first"
+    )]
     Similar {
-        /// URL of a post.
+        #[arg(help = "URL of a post")]
         url: String,
-        /// Posts to print.
+        #[arg(help = "Posts to print")]
         #[arg(long, default_value_t = 8)]
         limit: usize,
     },
-    /// Post counts per month, for each date field.
+    #[command(about = "Post counts per month, for each date field")]
     Archives,
-    /// Describe the row or route at a URL.
+    #[command(about = "Describe the row or route at a URL")]
     Explain {
-        /// URL of a row or route.
+        #[arg(help = "URL of a row or route")]
         url: String,
     },
-    /// Print the edges an output depends on and the order a pull walks them.
+    #[command(about = "Print the edges an output depends on and the order a pull walks them")]
     Pull {
-        /// Route URL.
+        #[arg(help = "Route URL")]
         url: String,
     },
 }
@@ -168,9 +175,6 @@ fn main() -> Result<()> {
         .profile
         .clone()
         .or_else(|| matches!(cli.cmd, Cmd::Serve { .. }).then(|| "dev".to_string()));
-    // Config and theme commands return before the load. `--effective` has to
-    // work on a config the loader rejects, and theme tools accept a missing
-    // config file.
     if let Cmd::Config { .. } = cli.cmd {
         print!(
             "{}",
@@ -242,8 +246,6 @@ fn main() -> Result<()> {
             exempt,
         } => {
             let mut prefixes = exempt;
-            // Thumbnails publish under `/static/` by content hash, so they
-            // match nothing in a reference tree.
             prefixes.push("/static/".to_string());
             let (out_map, _) = build::render_site(&cfg, &mut db)?;
             let ours = urls::parity_set(out_map.keys().cloned(), &prefixes);
@@ -274,7 +276,6 @@ fn main() -> Result<()> {
 struct Node {
     kids: BTreeMap<String, Node>,
     leaf: Option<Leaf>,
-    /// The URL ends in `/`. A childless node still prints its slash.
     dir_url: bool,
 }
 
@@ -360,8 +361,6 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
     match q {
         Query::Stats => {
             let dated = db.rows.iter().filter(|r| db.row_date(r).is_some()).count();
-            // `by_name` indexes pictures only, so a row outside it that is not
-            // rendered is a plain static file.
             let pictures: usize = db.by_name.values().map(|v| v.len()).sum();
             let shared: Vec<_> = db.by_slug.iter().filter(|(_, v)| v.len() > 1).collect();
             println!("rows            {}", db.rows.len());
@@ -429,8 +428,6 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
         Query::Posts { has, year, limit } => {
             let has = has.as_deref().map(parse_has).transpose()?;
             let mut n = 0;
-            // Rows off the pairing axis's canonical value are translations of
-            // a canonical row, so the listing keeps the canonical row only.
             let mut ix: Vec<usize> = (0..db.rows.len())
                 .filter(|&i| match cfg.pairing_axis() {
                     Some((n, _)) => cfg.on_canonical(&db.rows[i], n),
@@ -469,7 +466,6 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             }
         }
         Query::Search { query, limit } => {
-            // No render pass runs here, so raw markdown bodies feed the index.
             let docs =
                 build::search_docs(cfg, db, |p| store::read_body(&p.path).unwrap_or_default());
             let (index, _) = grackle_search_core::build_index(&docs);
@@ -481,7 +477,6 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             }
         }
         Query::Similar { url, limit } => {
-            // `fresh` blocks to embed every changed post before ranking.
             let loaded = embed::fresh(db, cfg, &cfg.root().join("_cache/embeddings"))?;
             let policy = embed::RankPolicy {
                 limit,
@@ -547,7 +542,6 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                 }
                 let mut months: BTreeMap<(i32, u32), usize> = BTreeMap::new();
                 for (iso, keys) in idx {
-                    // Keys are `iso_date` strings.
                     let Some((y, rest)) = iso.split_once('-') else {
                         continue;
                     };
@@ -609,20 +603,15 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             if let Some(k) = &r.key {
                 println!("key         {k}");
             }
-            // Load-time inputs only. `render_site` adds citation inputs in its
-            // postpass, and this command never renders.
             print!("{}", debug::join_list("inputs", &r.inputs));
         }
         Query::Pull { url } => {
             let Some(r) = route_by_url(db, &url) else {
                 anyhow::bail!("no output at {url} — `grackle query urls` lists them");
             };
-            // The graph reads `Route::inputs`, so the load-time caveat on
-            // `explain` applies here too.
             let g = model::graph::Graph::of(db);
             let node = model::graph::Node::Output(r.id.clone());
             println!("output      {}", r.url);
-            // A content edge recurses in a pull. A facts edge is a leaf.
             let edges: Vec<String> = g
                 .needs(&node)
                 .map(|e| {

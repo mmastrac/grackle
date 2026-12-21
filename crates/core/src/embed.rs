@@ -1,11 +1,3 @@
-//! Embedding vectors for rows, cached on disk.
-//!
-//! The cache is `<hash>.vec` (DIM little-endian f32 values, unit length) and
-//! `index.json` (root-relative path to the hash of the text last embedded for
-//! that row). Superseded `.vec` files stay on disk.
-//!
-//! `rank` and `RankPolicy` serve the `grackle query similar` command. Site
-//! relations score in `relate` over the same vectors.
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,24 +5,15 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::model::SiteDb;
 
-// AllMiniLML6V2, the model `load_model` names, emits 384 values. `read_vec`
-// rejects any other length, so a model change re-embeds every row.
 const DIM: usize = 384;
 
-/// One row's embedding: DIM values, unit length, so a dot product is the cosine.
 pub type Vector = Vec<f32>;
 
-/// Ranking knobs for `grackle query similar`, the only caller. The CLI sets
-/// `limit` and leaves the rest at their defaults.
 #[derive(Debug, Clone, Copy)]
 pub struct RankPolicy {
-    /// Neighbours kept per row.
     pub limit: usize,
-    /// Candidates scoring below this, after the year penalty, are dropped.
     pub min_score: Option<f32>,
-    /// Subtracted from the cosine per year of `date` gap.
     pub year_penalty: Option<f32>,
-    /// Candidates with a larger `date` gap in years are dropped.
     pub max_years: Option<i32>,
 }
 
@@ -45,44 +28,26 @@ impl Default for RankPolicy {
     }
 }
 
-/// The `index.json` key for a row: its root-relative path, the same string
-/// as its `Key`.
 pub fn cache_key(p: &crate::model::Row) -> String {
     p.rel.to_string_lossy().to_string()
 }
 
-/// The text a row embeds as: the site's embedding field evaluated with
-/// `content` bound to `body`. Empty when the site declares no embedding field.
 pub fn text_of(cfg: &Config, p: &crate::model::Row, body: &str) -> Result<String> {
     cfg.embedding_text(p, body)
 }
 
-/// A row whose current text has no vector in the cache.
 pub struct Pending {
-    /// `cache_key` of the row.
     pub name: String,
-    /// blake3 hex of `text`. Names the `.vec` file.
     pub hash: String,
     pub text: String,
 }
 
-/// The cache read for every body-held row. `keys[i]` pairs with `vectors[i]`.
 pub struct Loaded {
-    /// In `db.rows` order.
     pub keys: Vec<crate::model::Key>,
-    /// The vector for the row's current text, else the vector of its last
-    /// embedded text, else `None`.
     pub vectors: Vec<Option<Vector>>,
-    /// Rows whose current text needs embedding.
     pub pending: Vec<Pending>,
 }
 
-/// Reads the cache without loading the model. A row with an empty embedding
-/// text gets `None` and is never pending. Every call reads each held row's
-/// body from disk and evaluates the embedding field.
-///
-/// Stale vectors let `serve` render at once and embed `pending` on a
-/// background thread. `build` embeds `pending` before rendering.
 pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     std::fs::create_dir_all(cache_dir)?;
     let index = read_index(cache_dir);
@@ -120,9 +85,6 @@ pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     })
 }
 
-/// Embeds `pending` in one model call, writes the vectors and updates
-/// `index.json`. Blocks. The model downloads on first use, so this needs the
-/// network once.
 pub fn embed_pending(cache_dir: &Path, pending: &[Pending]) -> Result<()> {
     if pending.is_empty() {
         return Ok(());
@@ -143,7 +105,6 @@ pub fn embed_pending(cache_dir: &Path, pending: &[Pending]) -> Result<()> {
     Ok(())
 }
 
-/// `load`, then `embed_pending`, then `load` again. Blocks on the model.
 pub fn fresh(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     let l = load(db, cfg, cache_dir)?;
     if l.pending.is_empty() {
@@ -153,16 +114,10 @@ pub fn fresh(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
     load(db, cfg, cache_dir)
 }
 
-/// Each ranked row to its neighbours, best first, with the penalized score.
 pub struct Related {
     pub by_post: HashMap<crate::model::Key, Vec<(crate::model::Key, f32)>>,
 }
 
-/// Ranks every row with a vector against every other. `keys[i]` pairs with
-/// `vectors[i]`. Cost is one dot product per ordered pair.
-///
-/// Rows sharing a non-empty `logical` are file-axis twins (a translation, for
-/// example). Twins never rank each other.
 pub fn rank(
     db: &SiteDb,
     keys: &[crate::model::Key],
@@ -219,8 +174,6 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-// Model files go beside the vector cache: `_cache/models` for the
-// `_cache/embeddings` every caller passes.
 fn load_model(cache_dir: &Path) -> Result<fastembed::TextEmbedding> {
     use fastembed::{EmbeddingModel, InitOptions, TextEmbedding};
     let models = cache_dir.parent().unwrap_or(cache_dir).join("models");

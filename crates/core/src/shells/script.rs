@@ -1,6 +1,3 @@
-//! Registered script shells (`[shells.*] command = "..."`): the experimental
-//! fold bench.
-
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::Path;
@@ -11,14 +8,6 @@ use crate::pipeline::bodies;
 use crate::pipeline::types::PageBody;
 use crate::render::{self, Site};
 
-/// One view route through its `[shells.*]` registration.
-///
-/// A `[shells.name] command = "..."` entry plus `shell = "name"` on a view
-/// pipes the view's member rows as JSON into the command's stdin, and
-/// whatever bytes it prints land at the view's route verbatim: PDF,
-/// PostScript, anything. The JSON schema is provisional (stamped
-/// "grackle-shell/0") and gets versioned the day anything beyond an
-/// experiment depends on it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn one(
     db: &SiteDb,
@@ -55,9 +44,6 @@ pub(crate) fn one(
         "shell": shell,
         "view": view,
         "route": r.url,
-        // `url` is origin + baseurl, the same fact the head's `site.url`
-        // binds: a script joining it with a row's path gets the
-        // published URL on a subpath deployment too.
         "site": { "url": site.base(), "title": site.title, "author": site.author },
         "rows": rows,
     });
@@ -79,10 +65,6 @@ fn field_json(v: &crate::filter::Value) -> serde_json::Value {
     }
 }
 
-/// `sh -c command` from the site root, JSON on stdin, bytes on stdout.
-/// Non-zero exit is a build error carrying stderr. Stdin is fed from a thread
-/// so a script that streams output before draining its input can't deadlock
-/// against the pipe buffer.
 fn run(root: &Path, command: &str, payload: &serde_json::Value) -> Result<Vec<u8>> {
     use std::io::Write;
     use std::process::{Command as Proc, Stdio};

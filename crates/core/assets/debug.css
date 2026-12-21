@@ -47,13 +47,9 @@ main {
 	display: grid;
 	grid-template-rows: auto auto minmax(0, 1fr);
 	min-height: 0;
-	/* Grid and flex children default to min-width:auto, so a wide table's
-	   min-content width shoves its container past the viewport instead of
-	   scrolling inside its own pane. Every link in the chain has to opt out. */
 	min-width: 0;
 }
 
-/* The two halves each take half of whatever the header and tabs leave. */
 .split {
 	display: grid;
 	grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
@@ -100,9 +96,6 @@ input[type="search"]:focus, select:focus { outline: 2px solid var(--accent); out
 .controls label { font-size: 12px; color: var(--ink-3); }
 .controls .count { margin-left: auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
-/* Every lens fills its half and scrolls inside it. Without this the rows
-   table sized to its content — 9500px of table in a 356px box, with the
-   detail pane stranded somewhere in the middle of it. */
 .lens-host {
 	height: 100%;
 	min-height: 0;
@@ -127,8 +120,6 @@ input[type="search"]:focus, select:focus { outline: 2px solid var(--accent); out
 	height: 100%;
 }
 
-/* The gutter carries no content of its own — it is the space between the
-   two trees, where the selection's correspondence is drawn. */
 .gutter { position: relative; min-height: 0; }
 .gutter svg { position: absolute; inset: 0; overflow: visible; }
 .gline { fill: none; stroke: var(--accent); stroke-width: 1.25; opacity: 0.75; }

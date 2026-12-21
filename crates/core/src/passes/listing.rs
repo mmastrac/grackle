@@ -1,8 +1,3 @@
-//! Aggregate pages: a preview per member row.
-//!
-//! `layout` / `variant` only pick the member face. Any layout the theme ships
-//! a `row--*` face for is valid.
-
 use anyhow::{Context, Result};
 
 use super::{Ctx, Pass};

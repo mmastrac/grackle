@@ -1,19 +1,7 @@
-//! The render gate: a file renders as a document when it has a front-matter
-//! block or its shell is `html` or `light_html`. A file that fails both is
-//! copied as bytes. A file that renders with no block is degenerate and the
-//! loader warns once for it.
-//!
-//! These tests build and read the emitted bytes. The loader sets `rendered`
-//! and the emit pass decides the bytes separately, so a load-only test could
-//! pass while the wrong bytes shipped.
-
 use std::path::{Path, PathBuf};
 
 mod support;
 
-// `extends = "none"` drops the base config and its collections. The base is
-// also where the `shell` schema field and the `og:title` head property are
-// declared, so the two of them are re-declared here.
 const HEAD: &str = "extends = \"none\"\n\
      [site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\n\
      [schema]\nshell = { type = \"string\" }\n\n\
@@ -26,8 +14,6 @@ fn site(who: &str, config: &str, files: &[(&str, &str)]) -> PathBuf {
     support::site("io-gate", who, &all)
 }
 
-/// `support::render` drops `db.warnings`, and these tests assert on the
-/// load-time warnings before the render adds its own.
 fn build(dir: &Path) -> (std::collections::BTreeMap<String, String>, Vec<String>) {
     let cfg =
         grackle_core::config::Config::load(&dir.join("grackle.toml")).expect("the config loads");
@@ -38,7 +24,6 @@ fn build(dir: &Path) -> (std::collections::BTreeMap<String, String>, Vec<String>
     (support::utf8_lossy(out), warnings)
 }
 
-/// `light_html` is the second document shell, so it gets its own file.
 #[test]
 fn a_blockless_file_under_a_document_shell_renders_and_warns() {
     let dir = site(
@@ -67,8 +52,6 @@ fn a_blockless_file_under_a_document_shell_renders_and_warns() {
     let thin = out.get("/thin-note/").expect("the light row rendered");
     assert!(thin.starts_with("<!doctype html>"), "{thin}");
     assert!(thin.contains("<title>thin note</title>"), "{thin}");
-    // The first rule with a route addresses a file. Later rules only fill
-    // defaults it left unset.
     assert!(
         !out.contains_key("/notes/blockless-note.md"),
         "byte-copied too"
@@ -85,7 +68,6 @@ fn a_blockless_file_under_a_document_shell_renders_and_warns() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Raw output is the rendered body alone, with the `---` block removed.
 #[test]
 fn a_front_mattered_raw_row_is_still_a_document() {
     let dir = site(
@@ -160,7 +142,6 @@ fn the_implied_title_is_the_slugs_hyphens_and_nothing_else() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An unclosed fence loaded as a bodyless default, with `---` left in the body.
 #[test]
 fn an_unclosed_fence_is_refused() {
     let dir = site(

@@ -1,11 +1,3 @@
-//! `grackle serve`: the resident database behind a raw-hyper HTTP server.
-//!
-//! Nothing renders at startup: a worker thread runs `pipeline::prepare` and
-//! materializes routes per request (`pipeline::pull`), caching each one. A
-//! save invalidates the changed inputs' fanout (a body edit) or the whole
-//! cache (anything planning can see), and the browser's reload pulls fresh
-//! pages through.
-
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
@@ -32,30 +24,26 @@ use crate::model::{Key, SiteDb};
 use crate::pipeline::{emit, pull};
 use grackle_source::store::NotContent;
 
-/// What the render worker answers a request with.
 enum Reply {
     Bytes(Vec<u8>),
     MissingSlash,
     NotFound,
-    /// The last reload failed and the cache has no answer. Carries the
-    /// build error.
     Failed(String),
 }
 
-/// One message to the render worker.
 enum Req {
     Page {
         path: String,
         reply: oneshot::Sender<Reply>,
     },
-    /// The inspector's payload for the current database.
-    Inspect { reply: oneshot::Sender<Vec<u8>> },
-    /// Saved files, debounced. Empty means invalidate everything.
-    Changed { paths: Vec<PathBuf> },
+    Inspect {
+        reply: oneshot::Sender<Vec<u8>>,
+    },
+    Changed {
+        paths: Vec<PathBuf>,
+    },
 }
 
-/// The `?theme=` override: full renders keyed by spec, dev profile only.
-/// An entry is stale when its version is not the current one.
 struct OverrideCtx {
     config_path: PathBuf,
     profile: Option<String>,
@@ -67,10 +55,6 @@ struct OverrideCtx {
 const VERSION_PATH: &str = "/__grackle/version";
 
 pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()> {
-    // The base theme is compiled into the binary, so an edit to `assets/base/`
-    // would need a rebuild before the preview moved. When the source tree this
-    // binary came from is still on disk, read from it instead, so the base
-    // gets the same edit-reload loop the gallery has.
     if crate::base::enable_dev_source() {
         println!("grackle: base theme is live from the source tree (dev build)");
     }
@@ -92,7 +76,6 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
         .enable_all()
         .build()?;
     rt.block_on(async move {
-        // Keep the watcher alive for the process lifetime by binding it here.
         let _watcher = spawn_watcher(root, not_content, tx.clone())?;
 
         let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -121,18 +104,12 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
                     let ctx = ctx.clone();
                     async move { handle(req, tx, version, ctx).await }
                 });
-                // Client-side resets (BrokenPipe etc.) are normal, so ignore them.
                 let _ = http1::Builder::new().serve_connection(io, service).await;
             });
         }
     })
 }
 
-/// The render worker: owns the database and the prepass products, answers
-/// page requests by materializing routes, and reloads on `Changed`. The
-/// outer loop runs once per version. The emitters borrow the config and
-/// database for the whole version, so those borrows live inside one
-/// iteration and only the store and the last planning facts cross it.
 fn worker(
     config_path: &Path,
     profile: Option<&str>,
@@ -157,12 +134,8 @@ fn worker(
             Ok(x) => x,
             Err(e) => {
                 eprintln!("grackle: reload failed: {e:#}");
-                // Cached pages keep serving. A miss carries the error to
-                // the browser, and the next save retries.
                 let msg = format!("{e:#}");
                 match hold(&mut rx, &store, &debug, &msg) {
-                    // The failed batch stays pending, so the eventual
-                    // successful build invalidates for both saves.
                     Some(paths) => changed = Some(merge(changed.take(), paths)),
                     None => return,
                 }
@@ -202,15 +175,11 @@ fn worker(
             facts.urls.len(),
             t.elapsed().as_secs_f64() * 1000.0
         );
-        // Stale-while-revalidate: pages render with whatever embeddings the
-        // cache had. Bring them current off-thread and reload when done.
         embed_in_background(&root, std::mem::take(&mut stats.embed_pending), tx.clone());
 
         let site = prep.site(&cfg);
         let ctx = prep.ctx(&cfg, &db, &site);
         let mut trees = emit::Trees::new();
-        // The search artifacts refresh per version: `/search.js` and the wasm
-        // have no route of their own to request through.
         match pull::search(&ctx) {
             Ok(pairs) => store.put(&ctx, pairs),
             Err(e) => eprintln!("grackle: search index failed: {e:#}"),
@@ -236,8 +205,6 @@ fn worker(
     }
 }
 
-/// Pending change batches joined, where an empty batch means "invalidate
-/// everything" and wins the merge.
 fn merge(pending: Option<Vec<PathBuf>>, next: Vec<PathBuf>) -> Vec<PathBuf> {
     match pending {
         Some(mut prior) if !prior.is_empty() && !next.is_empty() => {
@@ -249,8 +216,6 @@ fn merge(pending: Option<Vec<PathBuf>>, next: Vec<PathBuf>) -> Vec<PathBuf> {
     }
 }
 
-/// Serves requests from the cache while the last reload's error stands.
-/// Returns the next change batch, or `None` when the channel closed.
 fn hold(
     rx: &mut mpsc::UnboundedReceiver<Req>,
     store: &Store,
@@ -273,8 +238,6 @@ fn hold(
     }
 }
 
-/// One request against the current version: cache, prepass outputs, then a
-/// materialization walk of `Graph::pull`.
 fn respond(
     ctx: &crate::passes::Ctx,
     facts: &pull::Facts,
@@ -287,16 +250,12 @@ fn respond(
     if let Some(b) = store.pages.get(path) {
         return Reply::Bytes(b.clone());
     }
-    // Prepass outputs: stylesheets and thumbnails, fresh every version.
     if let Some(b) = base.get(path) {
         return Reply::Bytes(b.clone());
     }
     let target = Node::Output(Key::new(path));
     if ctx.db.routes.get(&Key::new(path)).is_some() {
         let t = Instant::now();
-        // Dependencies first: today's planning graph orders only input rows
-        // ahead of the target, so the walk mostly guards the target's own
-        // membership, but an output standing on another output renders here.
         for n in facts.graph.pull(&target) {
             let Node::Output(k) = n else { continue };
             if store.pages.contains_key(k.as_str()) {
@@ -319,21 +278,17 @@ fn respond(
             );
             return Reply::Bytes(b.clone());
         }
-        return Reply::NotFound; // a planned route that emits nothing (skipped)
+        return Reply::NotFound;
     }
     match pull::on_demand(ctx.db, path) {
         Ok(Some((key, bytes))) => {
             store.put(ctx, vec![(path.to_string(), bytes.clone())]);
-            // The file's own edge: a PNG cites nothing, and the row must
-            // still invalidate its URL.
             store.cited.entry(path.to_string()).or_default().insert(key);
             return Reply::Bytes(bytes);
         }
         Ok(None) => {}
         Err(e) => return fail(path, &e),
     }
-    // A directory URL requested without its trailing slash (e.g. the
-    // `/blog/page/2` pagination links) redirects to the real route.
     if !path.ends_with('/') {
         let slashed = format!("{path}/");
         if facts.urls.contains(&slashed) {
@@ -343,17 +298,13 @@ fn respond(
     Reply::NotFound
 }
 
-/// Materialized outputs and the rows each one's bytes cite, kept across
-/// versions so unaffected pages survive a reload.
 #[derive(Default)]
 struct Store {
     pages: BTreeMap<String, Vec<u8>>,
-    /// Citation edges per URL; `pull::invalidation` reads them.
     cited: HashMap<String, HashSet<Key>>,
 }
 
 impl Store {
-    /// Enters materialized outputs with their citation record.
     fn put(&mut self, ctx: &crate::passes::Ctx, pairs: pull::Outputs) {
         for (url, bytes) in pairs {
             let keys = pull::cited_keys(ctx, &url, &bytes);
@@ -364,7 +315,6 @@ impl Store {
         }
     }
 
-    /// Drops one URL. True if its bytes were cached.
     fn remove(&mut self, url: &str) -> bool {
         self.cited.remove(url);
         self.pages.remove(url).is_some()
@@ -397,7 +347,6 @@ async fn handle(
         return Ok(themed(&path, &spec, &ctx));
     }
 
-    // Live-reload: the injected script polls this for the current version.
     if path == VERSION_PATH {
         return Ok(reply(
             StatusCode::OK,
@@ -406,9 +355,6 @@ async fn handle(
         ));
     }
 
-    // The inspector owns `/__debug/` outright, served from the binary. A miss
-    // inside the prefix 404s here rather than falling through, so a site page
-    // cannot shadow it.
     if crate::debug::is_debug_path(&path) {
         if path == "/__debug/site.json" {
             let (rtx, rrx) = oneshot::channel();
@@ -472,7 +418,6 @@ async fn handle(
     })
 }
 
-/// One page through a forced theme.
 fn themed(path: &str, spec: &str, ctx: &OverrideCtx) -> Response<Full<Bytes>> {
     let v = ctx.version.load(Ordering::SeqCst);
     let cached = {
@@ -520,7 +465,6 @@ fn themed(path: &str, spec: &str, ctx: &OverrideCtx) -> Response<Full<Bytes>> {
     }
 }
 
-/// One full render under the forced spec.
 fn render_forced(config_path: &Path, profile: Option<&str>, spec: &str) -> Result<SiteOutput> {
     let cfg = Config::load_profile(config_path, profile)?;
     let mut db = grackle_source::load(&cfg).context("loading site database")?;
@@ -528,7 +472,6 @@ fn render_forced(config_path: &Path, profile: Option<&str>, spec: &str) -> Resul
     Ok(pages)
 }
 
-/// Serve a rendered page, injecting the live-reload script into HTML.
 fn page(path: &str, bytes: &[u8]) -> Response<Full<Bytes>> {
     let ct = content_type(path);
     let body = if ct.starts_with("text/html") {
@@ -547,12 +490,6 @@ fn reply(status: StatusCode, ct: &'static str, body: Vec<u8>) -> Response<Full<B
         .unwrap()
 }
 
-/// Embeds pending posts on a plain thread, then pokes the worker with the
-/// re-embedded rows, so the reload invalidates as a body edit would: fresh
-/// vectors move only relation groups, and the group delta names the pages
-/// that show them. One flight at a time. A failure (an offline model
-/// download, say) logs and leaves the channel alone, so the next reload
-/// retries instead of spinning.
 fn embed_in_background(
     root: &Path,
     pending: Vec<crate::embed::Pending>,
@@ -563,7 +500,6 @@ fn embed_in_background(
         return;
     }
     let cache = root.join("_cache/embeddings");
-    // `Pending.name` is the row's root-relative path.
     let paths: Vec<PathBuf> = pending.iter().map(|p| root.join(&p.name)).collect();
     std::thread::spawn(move || {
         let n = pending.len();
@@ -592,8 +528,6 @@ fn spawn_watcher(
     let content_root = root.clone();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
-        // Access events are noise. Create, modify, remove and rename are the
-        // ones that matter.
         if matches!(ev.kind, EventKind::Access(_)) {
             return;
         }
@@ -612,12 +546,6 @@ fn spawn_watcher(
         .watch(&root, RecursiveMode::Recursive)
         .with_context(|| format!("watching {}", root.display()))?;
 
-    // A recursive watch does not descend a symlinked directory: the kernel
-    // watches inodes under the root, and a symlink's target is not one of
-    // them. `themes/` is the one place a site plausibly points elsewhere (a
-    // gallery kept outside the site, as `grackle/examples/theme-preview`
-    // does). Best effort: a dangling or unreadable link leaves the rest of the
-    // site watched.
     let themes = root.join("themes");
     if let Ok(real) = std::fs::canonicalize(&themes) {
         if real != themes {
@@ -625,16 +553,12 @@ fn spawn_watcher(
         }
     }
 
-    // The engine's own base, when a dev build reads it from source
-    // (`base::enable_dev_source`). It sits outside the site, so
-    // nothing else watches it.
     if let Some(base) = crate::base::dev_source() {
         let _ = watcher.watch(base, RecursiveMode::Recursive);
     }
 
     tokio::spawn(async move {
         while let Some(first) = prx.recv().await {
-            // Debounce the save-storm (write + rename + chmod), then drain.
             let mut paths = first;
             tokio::time::sleep(Duration::from_millis(150)).await;
             while let Ok(more) = prx.try_recv() {
@@ -651,12 +575,6 @@ fn spawn_watcher(
     Ok(watcher)
 }
 
-/// Whether a changed path is content worth rebuilding for. Prunes what the
-/// site's `exclude` calls not-content, reading the render walk's own
-/// `NotContent`. `_cache/` is pruned unconditionally: the engine writes it
-/// during builds, so watching it loops, and a site's `exclude` can replace
-/// the base glob that covered it. A path outside the root (a theme symlink
-/// target, the dev base) has no `exclude` to answer to and counts as content.
 fn is_content(root: &Path, not: &NotContent, p: &Path) -> bool {
     let s = p.to_string_lossy();
     if s.contains("/.git")
@@ -702,9 +620,6 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// Polls `/__grackle/version` and reloads when it changes. Injected before
-/// `</body>`, or appended when there is none. Polling avoids a streaming body
-/// and extra endpoint state.
 const RELOAD_SCRIPT: &str = r#"<script>
 (function () {
   var known = null;

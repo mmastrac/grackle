@@ -1,8 +1,3 @@
-//! Declared field types for front matter, from three sources: a
-//! `.schema.toml` in any directory (it covers that directory and everything
-//! under it), `[collections.<name>.schema]`, and the site `[schema]`.
-//! `resolve` picks the nearest declaration of each name.
-
 use anyhow::{bail, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -15,20 +10,12 @@ pub enum FieldType {
     Int,
     Bool,
     List,
-    /// A site-root-relative path to a row, or an absolute URL.
     Image,
-    /// Stored as zero-padded `YYYY-MM-DD`, so string order is date order.
-    /// `YYYY-MM` means the first of that month.
     Date,
-    /// A list of maps. Item fields are string, int or bool only.
-    Records {
-        fields: BTreeMap<String, FieldType>,
-    },
+    Records { fields: BTreeMap<String, FieldType> },
 }
 
 impl FieldType {
-    /// Parses a scalar type name. `"records"` returns `None`, since that
-    /// declaration also needs its `fields` table.
     pub fn parse(s: &str) -> Option<FieldType> {
         Some(match s {
             "string" => FieldType::Str,
@@ -53,8 +40,6 @@ impl FieldType {
         }
     }
 
-    /// Returns the type a filter reads this field as. Image and date values
-    /// are strings. Records is a list of maps.
     pub fn filter_type(&self) -> filter::Type {
         match self {
             FieldType::Str | FieldType::Image | FieldType::Date => filter::Type::Str,
@@ -65,9 +50,6 @@ impl FieldType {
     }
 }
 
-/// Fields the engine reads off `row.fields` by name. `base.toml` declares
-/// them as strings, and a site may redeclare them only at that type. Public
-/// so `debug` can skip them when it lists a row's fields.
 pub const CASCADE: &[(&str, FieldType)] = &[
     ("theme", FieldType::Str),
     ("shell", FieldType::Str),
@@ -83,7 +65,6 @@ pub(crate) fn cascade_type(name: &str) -> Option<FieldType> {
 
 #[derive(Debug)]
 struct Declaration {
-    /// A file path or a config table name, for errors.
     label: String,
     fields: BTreeMap<String, FieldType>,
     defaults: BTreeMap<String, toml::Value>,
@@ -91,17 +72,13 @@ struct Declaration {
 
 #[derive(Debug)]
 pub struct Schemas {
-    /// Keyed by directory relative to the site root. The root is `""`.
     by_dir: BTreeMap<PathBuf, Declaration>,
     by_collection: BTreeMap<String, Declaration>,
     site: BTreeMap<String, FieldType>,
     site_defaults: BTreeMap<String, toml::Value>,
-    /// Built-in row field names. `Row::field` answers these before it reads
-    /// `fields`, so a declaration of one would go unread.
     reserved: Schema,
 }
 
-// Sorted by label so the message reads the same whichever side loaded second.
 fn conflict(a: &str, a_ty: FieldType, b: &str, b_ty: FieldType) -> String {
     let mut both = [(a, a_ty), (b, b_ty)];
     both.sort_by(|x, y| x.0.cmp(y.0));
@@ -114,12 +91,9 @@ fn conflict(a: &str, a_ty: FieldType, b: &str, b_ty: FieldType) -> String {
     )
 }
 
-/// Typed field values for one row.
 #[derive(Debug, Default)]
 pub struct Fields {
     pub values: BTreeMap<String, Value>,
-    /// Image-typed fields by name. Copied to `Row.images` for the thumbs
-    /// pass and `resolve_image_fields`.
     pub images: BTreeMap<String, String>,
 }
 
@@ -141,7 +115,6 @@ impl Default for Schemas {
 }
 
 impl Schemas {
-    /// Creates an empty set.
     pub fn new() -> Schemas {
         Schemas {
             by_dir: BTreeMap::new(),
@@ -159,11 +132,6 @@ impl Schemas {
         std::iter::successors(Some(dir), |d| d.parent()).filter_map(move |d| self.by_dir.get(d))
     }
 
-    /// Adds one `.schema.toml`. `dir` is its directory relative to the site
-    /// root, or its logical directory when file patterns are configured.
-    /// `file` only labels errors. A type disagreement with a directory that
-    /// is neither ancestor nor descendant is an error. Disagreement with a
-    /// collection or site declaration is left to `resolve`.
     pub fn add(&mut self, dir: &Path, text: &str, file: &Path) -> Result<()> {
         let table: toml::Table = text
             .parse()
@@ -209,7 +177,6 @@ impl Schemas {
         Ok(())
     }
 
-    /// Sets the site-wide `[schema]` declarations.
     pub fn set_site(&mut self, table: toml::Table, whose: &str) -> Result<()> {
         let (fields, defaults) = parse_fields(table, whose, &self.reserved)?;
         self.site = fields;
@@ -217,8 +184,6 @@ impl Schemas {
         Ok(())
     }
 
-    /// Adds a collection's `[collections.<name>.schema]` declarations. A type
-    /// disagreement with another collection is an error.
     pub fn add_collection(&mut self, name: &str, table: toml::Table, whose: &str) -> Result<()> {
         let (fields, defaults) = parse_fields(table, whose, &self.reserved)?;
         for (other_name, other) in &self.by_collection {
@@ -252,10 +217,6 @@ impl Schemas {
         Ok(())
     }
 
-    /// Returns the fields that apply to rows in `dir` of `collection`. The
-    /// nearest directory wins, then each ancestor up to the root, then the
-    /// collection, then the site. An empty result still applies: `validate`
-    /// rejects every front matter field under it.
     pub fn resolve(&self, collection: &str, dir: &Path) -> BTreeMap<&str, FieldType> {
         let mut out: BTreeMap<&str, FieldType> = BTreeMap::new();
         for fields in self
@@ -271,9 +232,6 @@ impl Schemas {
         out
     }
 
-    /// Returns `default =` values in the same order as `resolve`. The nearest
-    /// declaration of a field owns its default, so a nearer redeclaration
-    /// with no `default` hides a farther one.
     pub fn schema_defaults(&self, collection: &str, dir: &Path) -> BTreeMap<&str, &toml::Value> {
         let mut claimed: BTreeSet<&str> = BTreeSet::new();
         let mut out: BTreeMap<&str, &toml::Value> = BTreeMap::new();
@@ -287,10 +245,6 @@ impl Schemas {
         out
     }
 
-    /// Returns one type per declared name across every source, for the
-    /// filter vocabulary. When a directory and its descendant disagree, the
-    /// ancestor wins: `BTreeMap<PathBuf>` orders a directory before its
-    /// descendants.
     pub fn declared(&self) -> BTreeMap<&str, FieldType> {
         let mut out = BTreeMap::new();
         for fields in self
@@ -307,8 +261,6 @@ impl Schemas {
         out
     }
 
-    /// Returns the declared fields as a filter schema, without the built-in
-    /// row fields.
     pub fn declared_schema(&self) -> Schema {
         let mut s = Schema::new();
         for (name, ty) in self.declared() {
@@ -317,8 +269,6 @@ impl Schemas {
         s
     }
 
-    /// Returns the built-in row fields plus every declared field: the env
-    /// for `where`, `order_by`, `group_by` and relation `rank`.
     pub fn row_filter_schema(&self) -> Schema {
         let mut s = grackle_model::row_schema();
         for (name, ty) in self.declared() {
@@ -346,8 +296,6 @@ fn claim_defaults<'a>(
 fn insert_declared(s: &mut Schema, name: &str, ty: FieldType) {
     let key = grackle_model::intern(name.to_string());
     s.insert(key, ty.filter_type());
-    // `Row::field` in grackle_model splits `{name}.year` and friends on the
-    // dot and answers them for any date-typed field.
     if matches!(ty, FieldType::Date) {
         for part in ["year", "month", "day"] {
             s.insert(
@@ -421,8 +369,6 @@ fn parse_fields(
             );
         }
         if let Some(def) = t.get("default") {
-            // Checked here so a mismatch names the declaration. The raw value
-            // is kept, and `write_typed` coerces it again at fill time.
             typed(&ty, &name, def, whose)?;
             defaults.insert(name.clone(), def.clone());
         }
@@ -472,15 +418,10 @@ fn parse_records_fields(table: &toml::Table, name: &str, whose: &str) -> Result<
     Ok(FieldType::Records { fields })
 }
 
-/// Parses the site `[schema]` alone and drops its defaults, for callers with
-/// no `Schemas`: profile checks in config validation, and view route fields.
 pub(crate) fn site_fields(table: &toml::Table, whose: &str) -> Result<BTreeMap<String, FieldType>> {
     Ok(parse_fields(table.clone(), whose, &grackle_model::row_schema())?.0)
 }
 
-/// Writes marker and rule defaults into `fields`. A name front matter or a
-/// file pattern already wrote keeps its value. A default naming an
-/// undeclared field is an error.
 pub fn apply_defaults(
     schema: &BTreeMap<&str, FieldType>,
     defaults: &BTreeMap<&str, &toml::Value>,
@@ -504,10 +445,6 @@ pub fn apply_defaults(
     Ok(())
 }
 
-/// Writes schema `default =` values where no earlier writer (front matter,
-/// file pattern, marker, rule) set the key. `force` runs after this and
-/// overwrites. The defaults came from the same schemas as `schema`, so the
-/// lookup only fetches the type.
 pub fn apply_schema_defaults(
     schema: &BTreeMap<&str, FieldType>,
     defaults: &BTreeMap<&str, &toml::Value>,
@@ -525,9 +462,6 @@ pub fn apply_schema_defaults(
     Ok(())
 }
 
-/// Writes the profile's forced fields over whatever the row already has.
-/// The type comes from the row's own resolved schema, since a nearer
-/// `.schema.toml` may retype a site-wide name.
 pub fn force(
     forced: &BTreeMap<String, toml::Value>,
     schema: &BTreeMap<&str, FieldType>,
@@ -553,7 +487,6 @@ pub(crate) fn knowns(schema: &BTreeMap<&str, FieldType>) -> String {
     schema.keys().copied().collect::<Vec<_>>().join(", ")
 }
 
-/// Coerces one TOML value at `ty` into `fields`.
 pub(crate) fn write_typed(
     ty: FieldType,
     name: &str,
@@ -570,8 +503,6 @@ pub(crate) fn list_from_words(s: &str) -> Vec<String> {
     s.split_whitespace().map(String::from).collect()
 }
 
-/// Coerces one TOML value to its declared type. A list accepts an array of
-/// strings or one whitespace-separated string.
 pub(crate) fn typed(ty: &FieldType, name: &str, v: &toml::Value, whose: &str) -> Result<Value> {
     Ok(match (ty, v) {
         (FieldType::Str | FieldType::Image, toml::Value::String(s)) => Value::Str(s.clone()),
@@ -660,8 +591,6 @@ fn record_item_yaml(
                 Value::Int(n.as_i64().unwrap())
             }
             (FieldType::Bool, Y::Bool(b)) => Value::Bool(*b),
-            // YAML parses a bare number as a number, so `amount: 2` under a
-            // string field is stringified.
             (FieldType::Str, Y::Number(n)) => Value::Str(n.to_string()),
             (fty, other) => bail!(
                 "{}: {name:?}[{i}].{key} is declared {}, got {other:?}",
@@ -681,8 +610,6 @@ fn date_str(raw: &str, name: &str, whose: &str) -> Result<String> {
     Ok(d.format("%Y-%m-%d").to_string())
 }
 
-/// Types YAML front matter against `schema`. A field the schema does not
-/// declare is an error. A list or records key with no value is empty.
 pub fn validate(
     schema: &BTreeMap<&str, FieldType>,
     extra: &BTreeMap<String, serde_yaml_ng::Value>,
@@ -719,7 +646,6 @@ pub fn validate(
                     .collect::<Result<Vec<_>>>()?,
             ),
             (FieldType::List, Y::String(s)) => Value::str_list(list_from_words(s)),
-            // A bare `tags:` with no value.
             (FieldType::List, Y::Null) => Value::str_list(Vec::<String>::new()),
             (FieldType::Records { fields: shape }, Y::Sequence(seq)) => Value::List(
                 seq.iter()
@@ -739,9 +665,6 @@ pub fn validate(
     Ok(out)
 }
 
-/// Copies theme, shell and slot from their typed `FrontMatter` fields into
-/// `fields`. `validate` never sees them, so the declared-or-error rule is
-/// applied here. Runs before defaults so front matter stays nearest.
 pub(crate) fn cascade_front(
     schema: &BTreeMap<&str, FieldType>,
     front: &crate::store::FrontMatter,
@@ -782,7 +705,7 @@ mod tests {
         .unwrap();
         s.add(
             Path::new("books/special"),
-            "author = { type = \"int\" }\n", // deliberately shadows
+            "author = { type = \"int\" }\n",
             Path::new("books/special/.schema.toml"),
         )
         .unwrap();
@@ -940,7 +863,7 @@ mod tests {
         .unwrap();
         s.add(
             Path::new("books/special"),
-            "toc = { type = \"bool\" }\n", // redeclared, no default
+            "toc = { type = \"bool\" }\n",
             Path::new("books/special/.schema.toml"),
         )
         .unwrap();
