@@ -109,6 +109,12 @@ impl Manifest {
         for (key, def) in file.fonts {
             let decl = FontDecl::parse(&key, def, home)
                 .with_context(|| format!("{what}: theme.toml [fonts.{key}]"))?;
+            if !decl.roles.is_empty() && subthemes.insert(key.clone(), None).is_some() {
+                anyhow::bail!(
+                    "{what}: theme.toml [fonts.{key}] has roles, so {key:?} is a subtheme \
+                     token, and [subthemes] declares it too"
+                );
+            }
             fonts.insert(key, decl);
         }
         Ok(Manifest {
@@ -935,6 +941,17 @@ mod tests {
         assert!(err("[subthemes]\nd = { scheme = \"drak\" }").contains("\"dark\" or \"light\""));
         assert!(err("wat = 1").contains("wat"));
         assert!(err("[fonts.body]\nsource = \"ftp:x\"").contains("[fonts.body]"));
+        assert!(err(
+            "[subthemes]\nlora = {}\n[fonts.lora]\nsource = \"google:Lora\"\nroles = [\"body\"]"
+        )
+        .contains("subtheme token"));
+        let m = super::Manifest::parse(
+            "[fonts.lora]\nsource = \"google:Lora\"\nroles = [\"body\"]",
+            "themes/t",
+            Some(Path::new("themes/t")),
+        )
+        .expect("a font with roles parses");
+        assert!(m.subthemes.contains_key("lora"));
 
         let m = super::Manifest::parse(
             "name = \"t\"\n[subthemes]\ndark = { scheme = \"dark\" }\nwide = { }\n",

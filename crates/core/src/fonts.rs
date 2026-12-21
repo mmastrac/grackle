@@ -12,7 +12,16 @@ pub(crate) struct FontDecl {
     pub(crate) source: FontSource,
     pub(crate) weights: Weights,
     pub(crate) styles: Vec<FontStyle>,
+    pub(crate) roles: Vec<Role>,
     pub(crate) home: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Role {
+    Body,
+    Head,
+    Ui,
+    Mono,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +50,36 @@ pub(crate) struct FontDef {
     source: String,
     weights: Option<toml::Value>,
     styles: Option<Vec<String>>,
+    #[serde(default)]
+    roles: Vec<String>,
+}
+
+impl Role {
+    fn parse(name: &str) -> Result<Role> {
+        match name {
+            "body" => Ok(Role::Body),
+            "head" => Ok(Role::Head),
+            "ui" => Ok(Role::Ui),
+            "mono" => Ok(Role::Mono),
+            other => bail!("role {other:?} is not \"body\", \"head\", \"ui\" or \"mono\""),
+        }
+    }
+
+    fn token(self) -> &'static str {
+        match self {
+            Role::Body => "--font-body",
+            Role::Head => "--font-head",
+            Role::Ui => "--font-ui",
+            Role::Mono => "--font-mono",
+        }
+    }
+
+    fn fallback(self) -> &'static str {
+        match self {
+            Role::Mono => "ui-monospace, monospace",
+            _ => "system-ui",
+        }
+    }
 }
 
 impl FontStyle {
@@ -162,6 +201,14 @@ impl FontDecl {
                 );
             }
         }
+        let mut roles = def
+            .roles
+            .iter()
+            .map(String::as_str)
+            .map(Role::parse)
+            .collect::<Result<Vec<Role>>>()?;
+        roles.sort();
+        roles.dedup();
         Ok(FontDecl {
             key: key.to_string(),
             family: def.family.unwrap_or_else(|| match &source {
@@ -171,6 +218,7 @@ impl FontDecl {
             source,
             weights,
             styles,
+            roles,
             home: home.to_path_buf(),
         })
     }
@@ -349,6 +397,7 @@ impl FontStore {
                 out.files
                     .push((format!("{baseurl}{PUBLISH_DIR}/{name}"), bytes.clone()));
             }
+            out.css.push_str(&role_rule(d));
         }
         out
     }
@@ -650,6 +699,18 @@ fn face_rule(face: &Face, url: &str) -> String {
     )
 }
 
+fn role_rule(d: &FontDecl) -> String {
+    if d.roles.is_empty() {
+        return String::new();
+    }
+    let declarations: String = d
+        .roles
+        .iter()
+        .map(|r| format!("  {}: \"{}\", {};\n", r.token(), d.family, r.fallback()))
+        .collect();
+    format!(":root[data-subtheme~=\"{}\"] {{\n{declarations}}}\n", d.key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,6 +756,7 @@ mod tests {
         assert!(err("source = \"fontsource:newsreader\"").contains("pinned version"));
         assert!(err("source = \"google:X\"\nweights = \"700..400\"").contains("weights"));
         assert!(err("source = \"google:X\"\nstyles = [\"oblique\"]").contains("oblique"));
+        assert!(err("source = \"google:X\"\nroles = [\"footer\"]").contains("footer"));
         assert!(
             err("source = \"file:x.woff2\"\nstyles = [\"normal\", \"italic\"]").contains("{style}")
         );
@@ -798,7 +860,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("assets/fonts")).unwrap();
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(dir.join("assets/fonts/n-normal.woff2"), b"n").unwrap();
-        let d = decl(&home, "family = \"Newsreader\"\nsource = \"file:assets/fonts/n-{style}.woff2\"\nweights = \"400..700\"\nstyles = [\"normal\", \"italic\"]");
+        let d = decl(&home, "family = \"Newsreader\"\nsource = \"file:assets/fonts/n-{style}.woff2\"\nweights = \"400..700\"\nstyles = [\"normal\", \"italic\"]\nroles = [\"ui\", \"body\"]");
         let problems = check(&[&d], &dir, &dir);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("n-italic.woff2"), "{problems:?}");
@@ -814,6 +876,13 @@ mod tests {
             fonts.css
         );
         assert_eq!(fonts.files.len(), 2);
+        assert!(
+            fonts.css.contains(
+                ":root[data-subtheme~=\"newsreader\"] {\n  --font-body: \"Newsreader\", system-ui;\n  --font-ui: \"Newsreader\", system-ui;\n}"
+            ),
+            "{}",
+            fonts.css
+        );
         assert!(!home.join(LOCK_FILE).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
