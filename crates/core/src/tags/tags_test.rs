@@ -1,4 +1,8 @@
 use super::*;
+
+fn includes(who: &str, files: &[(&str, &str)]) -> PathBuf {
+    grackle_testkit::site("includes", who, files)
+}
 use std::collections::HashMap;
 
 fn ctx(db: &SiteDb) -> Ctx<'_> {
@@ -195,16 +199,6 @@ fn include_without_a_configured_dir_is_an_error() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("no includes directory"), "{e}");
-}
-
-fn includes(who: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("grackle-includes-{who}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for (name, body) in files {
-        std::fs::write(dir.join(name), body).unwrap();
-    }
-    dir
 }
 
 #[test]

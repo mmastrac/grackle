@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::parts::{Part, PartMap};
+use grackle_db::Heading;
 use grackle_markup::util::encode_url;
-use grackle_model::Heading;
 use grackle_model::SiteDb;
 
 pub use grackle_model::OutlineNode as Node;
@@ -175,7 +175,7 @@ pub fn target_rules(own: &[Node]) -> String {
     format!("<style>{rules}</style>")
 }
 
-fn anchor(mut n: Node, page: &str) -> Node {
+pub(crate) fn anchor(mut n: Node, page: &str) -> Node {
     if let Some(u) = &n.url {
         if u.starts_with('#') {
             n.url = Some(format!("{page}{u}"));
@@ -186,15 +186,7 @@ fn anchor(mut n: Node, page: &str) -> Node {
 }
 
 pub fn heading_tree(hs: &[Heading], min: u8, max: u8) -> Vec<Node> {
-    let db_hs: Vec<grackle_db::Heading> = hs
-        .iter()
-        .map(|h| grackle_db::Heading {
-            level: h.level,
-            id: h.id.clone(),
-            text: h.text.clone(),
-        })
-        .collect();
-    grackle_db::filter::heading_tree(&db_hs, min, max)
+    grackle_db::filter::heading_tree(hs, min, max)
         .into_iter()
         .map(db_to_node)
         .collect()

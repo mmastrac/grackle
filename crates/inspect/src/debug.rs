@@ -293,7 +293,7 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     }
 }
 
-pub fn value_text(v: &grackle_db::filter::Value) -> String {
+pub(crate) fn value_text(v: &grackle_db::filter::Value) -> String {
     use grackle_db::filter::Value as V;
     match v {
         V::Str(s) => s.clone(),

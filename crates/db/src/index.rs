@@ -10,7 +10,7 @@ pub struct Collision<K> {
     pub second: Key,
 }
 
-pub fn unique<R: Keyed, K: Eq + Hash + Clone>(
+pub(crate) fn unique<R: Keyed, K: Eq + Hash + Clone>(
     rows: &[R],
     key: impl Fn(&R) -> Option<K>,
 ) -> Result<HashMap<K, Key>, Collision<K>> {

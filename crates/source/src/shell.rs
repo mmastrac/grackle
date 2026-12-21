@@ -1,23 +1,23 @@
 use anyhow::{bail, Result};
 use std::path::Path;
 
-pub const MAP: &[&str] = &["raw", "html", "light_html"];
+pub(crate) const MAP: &[&str] = &["raw", "html", "light_html"];
 
-pub const FOLD: &[&str] = &["atom", "sitemap", "search"];
+pub(crate) const FOLD: &[&str] = &["atom", "sitemap", "search"];
 
-pub const VIEW_DEFAULT: &str = "html";
+pub(crate) const VIEW_DEFAULT: &str = "html";
 
-pub const DOCUMENT: &[&str] = &["html", "light_html"];
+pub(crate) const DOCUMENT: &[&str] = &["html", "light_html"];
 
-pub fn is_map(name: &str) -> bool {
+pub(crate) fn is_map(name: &str) -> bool {
     MAP.contains(&name)
 }
 
-pub fn is_document(name: &str) -> bool {
+pub(crate) fn is_document(name: &str) -> bool {
     DOCUMENT.contains(&name)
 }
 
-pub fn renders(has_block: bool, shell: Option<&str>) -> bool {
+pub(crate) fn renders(has_block: bool, shell: Option<&str>) -> bool {
     has_block || shell.is_some_and(is_document)
 }
 
@@ -25,7 +25,7 @@ pub fn degenerate(has_identity: bool, shell: Option<&str>) -> Option<&str> {
     shell.filter(|s| !has_identity && is_document(s))
 }
 
-pub fn is_fold(name: &str) -> bool {
+pub(crate) fn is_fold(name: &str) -> bool {
     FOLD.contains(&name)
 }
 
@@ -42,7 +42,7 @@ fn eats(name: &str) -> &'static str {
     }
 }
 
-pub fn check_row(name: &str, whose: &Path) -> Result<()> {
+pub(crate) fn check_row(name: &str, whose: &Path) -> Result<()> {
     if is_map(name) {
         return Ok(());
     }
@@ -63,7 +63,7 @@ pub fn check_row(name: &str, whose: &Path) -> Result<()> {
     );
 }
 
-pub fn check_axis_value(name: &str, axis: &str) -> Result<()> {
+pub(crate) fn check_axis_value(name: &str, axis: &str) -> Result<()> {
     if is_map(name) {
         return Ok(());
     }
@@ -83,7 +83,7 @@ pub fn check_axis_value(name: &str, axis: &str) -> Result<()> {
     );
 }
 
-pub fn check_view(name: &str, view: &str, registered: &[&str]) -> Result<()> {
+pub(crate) fn check_view(name: &str, view: &str, registered: &[&str]) -> Result<()> {
     if is_fold(name) || registered.contains(&name) {
         return Ok(());
     }
@@ -106,7 +106,11 @@ pub fn check_view(name: &str, view: &str, registered: &[&str]) -> Result<()> {
     bail!("view {view}: unknown shell {name:?} — a view takes a {folds}");
 }
 
-pub fn check_absent_from(shell: Option<&str>, view: &str, registered: &[&str]) -> Result<()> {
+pub(crate) fn check_absent_from(
+    shell: Option<&str>,
+    view: &str,
+    registered: &[&str],
+) -> Result<()> {
     if shell.is_some_and(is_fold) {
         return Ok(());
     }
@@ -133,7 +137,7 @@ pub fn check_absent_from(shell: Option<&str>, view: &str, registered: &[&str]) -
     )
 }
 
-pub fn check_registered_name(name: &str) -> Result<()> {
+pub(crate) fn check_registered_name(name: &str) -> Result<()> {
     if is_map(name) || is_fold(name) {
         bail!(
             "[shells.{name}]: \"{name}\" is a built-in shell (map shells: {}; \

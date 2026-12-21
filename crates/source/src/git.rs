@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Clone, Debug)]
-pub struct GitMeta {
+pub(crate) struct GitMeta {
     pub commit: String,
     pub lastmod: String,
     pub author: String,
@@ -28,7 +28,7 @@ impl GitMeta {
     }
 }
 
-pub fn last_commits_cached(root: &Path, cache_dir: &Path) -> HashMap<PathBuf, GitMeta> {
+pub(crate) fn last_commits_cached(root: &Path, cache_dir: &Path) -> HashMap<PathBuf, GitMeta> {
     let Some(head) = head(root) else {
         return last_commits(root);
     };
@@ -81,7 +81,7 @@ fn write_cache(dir: &Path, head: &str, map: &HashMap<PathBuf, GitMeta>) {
     let _ = std::fs::write(cache_file(dir), out);
 }
 
-pub fn last_commits(root: &Path) -> HashMap<PathBuf, GitMeta> {
+pub(crate) fn last_commits(root: &Path) -> HashMap<PathBuf, GitMeta> {
     if is_shallow(root) {
         eprintln!(
             "grackle: metadata = [\"git\"], but {} is a shallow clone; git \

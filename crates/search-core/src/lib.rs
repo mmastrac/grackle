@@ -48,42 +48,12 @@ pub fn stem(word: &str) -> Option<String> {
     (s.len() >= 2).then_some(s)
 }
 
-pub fn tokenize(text: &str) -> Vec<String> {
+pub(crate) fn tokenize(text: &str) -> Vec<String> {
     text.split(is_separator).filter_map(stem).collect()
 }
 
 fn is_separator(c: char) -> bool {
     !c.is_alphanumeric() && c != '\''
-}
-
-pub fn strip_tags(html: &str) -> String {
-    let mut out = String::with_capacity(html.len() / 2);
-    let mut rest = html;
-    while let Some(i) = rest.find('<') {
-        out.push_str(&rest[..i]);
-        out.push(' ');
-        let tail = &rest[i..];
-        let raw = ["<script", "<style"].into_iter().find(|open| {
-            tail.get(..open.len())
-                .is_some_and(|h| h.eq_ignore_ascii_case(open))
-                && tail[open.len()..].starts_with(|c: char| c == '>' || c.is_whitespace())
-        });
-        rest = match raw {
-            Some(open) => {
-                let close = format!("</{}", &open[1..]);
-                match tail.to_ascii_lowercase().find(&close) {
-                    Some(j) => &tail[j..],
-                    None => "",
-                }
-            }
-            None => match tail.find('>') {
-                Some(j) => &tail[j + 1..],
-                None => "",
-            },
-        };
-    }
-    out.push_str(rest);
-    out
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]

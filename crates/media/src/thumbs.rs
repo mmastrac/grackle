@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use grackle_model::Rendition;
 
-pub use grackle_model::Ask;
+use grackle_model::Ask;
 use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

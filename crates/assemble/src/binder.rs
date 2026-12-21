@@ -239,7 +239,7 @@ fn kind_of_name(name: &str) -> &str {
     name.split_once("--").map(|(k, _)| k).unwrap_or(name)
 }
 
-pub fn dir_sources(dir: &Path) -> Result<Vec<Source>> {
+pub(crate) fn dir_sources(dir: &Path) -> Result<Vec<Source>> {
     let mut sources = Vec::new();
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
     entries.sort_by_key(|e| e.file_name());
@@ -256,12 +256,12 @@ pub fn dir_sources(dir: &Path) -> Result<Vec<Source>> {
     Ok(sources)
 }
 
-pub struct Root {
+pub(crate) struct Root {
     pub style: Option<String>,
     pub body: Option<String>,
 }
 
-pub fn split_root(src: &str, file: &str) -> Result<Root> {
+pub(crate) fn split_root(src: &str, file: &str) -> Result<Root> {
     let nodes = Parser::new(src, file).parse_all()?;
     for n in &nodes {
         let (what, line) = match n {
@@ -673,7 +673,7 @@ fn merge_slot_use(
     }
 }
 
-pub fn is_phrasing_only(tag: &str) -> bool {
+pub(crate) fn is_phrasing_only(tag: &str) -> bool {
     matches!(
         tag,
         "p" | "h1"
@@ -707,7 +707,7 @@ fn known_kinds(schemas: &crate::parts::Schemas) -> String {
     schemas.kind_names().join(", ")
 }
 
-pub const VOID: &[&str] = &[
+pub(crate) const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
     "track", "wbr",
 ];

@@ -27,7 +27,7 @@ pub fn home_url(cfg: &Config, db: &SiteDb, member: &str) -> String {
     "/".to_string()
 }
 
-pub fn trail_root(cfg: &Config, db: &SiteDb, member: &str) -> Vec<(String, Option<String>)> {
+pub(crate) fn trail_root(cfg: &Config, db: &SiteDb, member: &str) -> Vec<(String, Option<String>)> {
     vec![(
         cfg.i18n_string("home", member).to_string(),
         Some(home_url(cfg, db, member)),

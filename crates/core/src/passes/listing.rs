@@ -12,7 +12,7 @@ use grackle_assemble::render;
 use grackle_model::Route;
 use grackle_source::config::View;
 
-pub struct Listing;
+pub(crate) struct Listing;
 
 impl Pass for Listing {
     fn render(

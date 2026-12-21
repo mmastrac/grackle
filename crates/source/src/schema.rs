@@ -422,7 +422,7 @@ pub(crate) fn site_fields(table: &toml::Table, whose: &str) -> Result<BTreeMap<S
     Ok(parse_fields(table.clone(), whose, &grackle_model::row_schema())?.0)
 }
 
-pub fn apply_defaults(
+pub(crate) fn apply_defaults(
     schema: &BTreeMap<&str, FieldType>,
     defaults: &BTreeMap<&str, &toml::Value>,
     fields: &mut Fields,
@@ -445,7 +445,7 @@ pub fn apply_defaults(
     Ok(())
 }
 
-pub fn apply_schema_defaults(
+pub(crate) fn apply_schema_defaults(
     schema: &BTreeMap<&str, FieldType>,
     defaults: &BTreeMap<&str, &toml::Value>,
     fields: &mut Fields,
@@ -462,7 +462,7 @@ pub fn apply_schema_defaults(
     Ok(())
 }
 
-pub fn force(
+pub(crate) fn force(
     forced: &BTreeMap<String, toml::Value>,
     schema: &BTreeMap<&str, FieldType>,
     fields: &mut Fields,

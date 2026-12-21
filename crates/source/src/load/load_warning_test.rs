@@ -1,14 +1,7 @@
 use super::*;
 
 fn site(who: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("grackle-load-warning-{who}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    for (rel, body) in files {
-        let p = dir.join(rel);
-        std::fs::create_dir_all(p.parent().expect("a file has a directory")).unwrap();
-        std::fs::write(&p, body).unwrap();
-    }
-    dir
+    grackle_testkit::site("load-warning", who, files)
 }
 
 fn warnings(dir: &Path) -> Vec<String> {

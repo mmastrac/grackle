@@ -356,7 +356,7 @@ pub fn schema(kind: &str) -> Option<&'static [(&'static str, PartType)]> {
         .map(|(_, parts)| parts.as_slice())
 }
 
-pub fn part_type(kind: &str, name: &str) -> Option<PartType> {
+pub(crate) fn part_type(kind: &str, name: &str) -> Option<PartType> {
     schema(kind)?
         .iter()
         .find(|(n, _)| *n == name)
@@ -442,7 +442,7 @@ fn crumb(label: String, url: Option<String>) -> PartMap {
     c
 }
 
-pub fn crumb_stream(trail: Vec<(String, Option<String>)>) -> Part {
+pub(crate) fn crumb_stream(trail: Vec<(String, Option<String>)>) -> Part {
     Part::Stream(trail.into_iter().map(|(l, u)| crumb(l, u)).collect())
 }
 
@@ -615,7 +615,7 @@ pub fn document(
     m
 }
 
-pub fn tree_trail(
+pub(crate) fn tree_trail(
     cfg: &grackle_source::config::Config,
     locale: &str,
     home: &str,
@@ -695,7 +695,7 @@ fn apply_presentation(m: &mut PartMap, p: Presentation) {
     }
 }
 
-pub fn present(p: Presentation) -> PartMap {
+pub(crate) fn present(p: Presentation) -> PartMap {
     let mut m = PartMap::new("row");
     apply_presentation(&mut m, p);
     m
@@ -743,7 +743,7 @@ pub fn from_row(
     Ok(m)
 }
 
-pub fn fill_from_fields(
+pub(crate) fn fill_from_fields(
     cfg: &grackle_source::config::Config,
     m: &mut PartMap,
     row: &Row,
@@ -1000,7 +1000,7 @@ pub fn page_row(
     m
 }
 
-pub fn member_face<'a>(
+pub(crate) fn member_face<'a>(
     fragments: &crate::binder::Fragments,
     layout: &'a str,
     variant: Option<&'a str>,
@@ -1013,7 +1013,7 @@ pub fn member_face<'a>(
     require_face(fragments, layout)
 }
 
-pub fn require_face<'a>(
+pub(crate) fn require_face<'a>(
     fragments: &crate::binder::Fragments,
     face: &'a str,
 ) -> anyhow::Result<&'a str> {

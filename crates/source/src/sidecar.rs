@@ -12,14 +12,14 @@ fn companion(path: &Path) -> Option<PathBuf> {
     (!stem.is_empty()).then(|| path.with_file_name(stem))
 }
 
-pub struct Sidecar {
+pub(crate) struct Sidecar {
     pub path: PathBuf,
     pub front: FrontMatter,
     pub version: u64,
 }
 
 #[derive(Default)]
-pub struct Sidecars {
+pub(crate) struct Sidecars {
     by_file: HashMap<PathBuf, Sidecar>,
     files: HashSet<PathBuf>,
     pub found: usize,
