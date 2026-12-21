@@ -27,7 +27,7 @@ fn governed() -> BTreeMap<&'static str, schema::FieldType> {
     m
 }
 
-fn cascaded(
+pub(crate) fn cascaded(
     schema: &BTreeMap<&str, schema::FieldType>,
     yaml: &str,
     pairs: &[(&'static str, toml::Value)],
