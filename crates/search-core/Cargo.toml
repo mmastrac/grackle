@@ -2,6 +2,7 @@
 name = "grackle-search-core"
 version = "0.1.0"
 edition = "2021"
+description = "Builds and queries the search index"
 
 [dependencies]
 postcard = { workspace = true }

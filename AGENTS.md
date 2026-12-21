@@ -44,6 +44,12 @@ Say why and how. The diff says what. No canned assurance that tests pass, no
 asserted preservation of behaviour. Omit the Co-Authored-By trailer, but note
 the responsible human in the loop.
 
-## Mandator Checks
+## Mandatory Checks
 
-`cargo test --workspace`, `cargo fmt --check`, `cargo clippy`.
+`cargo test --workspace`, `cargo fmt --check`, `cargo clippy`, `stickler lint`.
+
+`stickler lint` comes from
+[tessera-stickler](https://github.com/kindlingai/tessera-stickler). `lint.toml`
+holds its limits and the crate layers. A crate depends on its own layer or a
+lower one. `warn_rules` lists the rules this repository still breaks. A rule
+leaves that list once it is clean, and does not go back.

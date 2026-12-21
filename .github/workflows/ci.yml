@@ -41,3 +41,15 @@ jobs:
 
       - name: Build search-wasm (wasm32)
         run: cargo build --locked -p grackle-search-wasm --target wasm32-unknown-unknown
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+
+      - uses: kindlingai/tessera-stickler@3534624e06b0f0969416f37baf9cd69035efd152
+        with:
+          include: lint
+          size-review: false

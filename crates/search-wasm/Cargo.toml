@@ -2,6 +2,7 @@
 name = "grackle-search-wasm"
 version = "0.1.0"
 edition = "2021"
+description = "The search index for browsers"
 
 [lib]
 crate-type = ["cdylib"]
