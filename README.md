@@ -34,3 +34,18 @@ It supports more advanced features as well:
  - Need to tweak a theme? Override just part of the base theme. (example config coming soon)
  - Want search? Add a search index and most themes will provide a search UI. (example config coming soon)
  - Have to hide some content from search? Drop an empty `.hidden` file in a path to quickly set that flag (example config coming soon)
+
+## Crates
+
+<!-- crate table -->
+<table>
+<tr><th>Folder</th><th>Crate</th><th>Description</th></tr>
+<tr><td colspan="3"><a href="crates"><b>crates/</b></a></td></tr>
+<tr><td>&emsp;<a href="crates/cli">cli/</a></td><td>grackle</td><td>The grackle command line</td></tr>
+<tr><td>&emsp;<a href="crates/core">core/</a></td><td>grackle-core</td><td>Renders a loaded site into output files</td></tr>
+<tr><td>&emsp;<a href="crates/db">db/</a></td><td>grackle-db</td><td>Tables, indexes, views and the filter language</td></tr>
+<tr><td>&emsp;<a href="crates/model">model/</a></td><td>grackle-model</td><td>The row, route and graph types of a site</td></tr>
+<tr><td>&emsp;<a href="crates/search-core">search-core/</a></td><td>grackle-search-core</td><td>Builds and queries the search index</td></tr>
+<tr><td>&emsp;<a href="crates/search-wasm">search-wasm/</a></td><td>grackle-search-wasm</td><td>The search index for browsers</td></tr>
+<tr><td>&emsp;<a href="crates/source">source/</a></td><td>grackle-source</td><td>Reads config and content into the site database</td></tr>
+</table>

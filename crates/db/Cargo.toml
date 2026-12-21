@@ -2,6 +2,7 @@
 name = "grackle-db"
 version = "0.1.0"
 edition = "2021"
+description = "Tables, indexes, views and the filter language"
 
 [dependencies]
 anyhow = { workspace = true }

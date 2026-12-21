@@ -2,6 +2,7 @@
 name = "grackle-source"
 version = "0.1.0"
 edition = "2021"
+description = "Reads config and content into the site database"
 
 [dependencies]
 grackle-db = { workspace = true }

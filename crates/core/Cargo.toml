@@ -2,6 +2,7 @@
 name = "grackle-core"
 version = "0.1.0"
 edition = "2021"
+description = "Renders a loaded site into output files"
 
 [dependencies]
 grackle-db = { workspace = true }

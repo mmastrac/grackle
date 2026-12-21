@@ -2,6 +2,7 @@
 name = "grackle"
 version = "0.1.0"
 edition = "2021"
+description = "The grackle command line"
 
 [[bin]]
 name = "grackle"
