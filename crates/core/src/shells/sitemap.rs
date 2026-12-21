@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use grackle_assemble::render::{self, Site};
 use grackle_model::SiteDb;
 
-pub fn xml(entries: &[(String, Option<String>)]) -> String {
+pub(crate) fn xml(entries: &[(String, Option<String>)]) -> String {
     let mut s = String::with_capacity(64 * 1024);
     s.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     s.push_str("<urlset xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd\" xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");

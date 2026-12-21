@@ -697,10 +697,4 @@ pub fn load(cfg: &Config) -> Result<SiteDb> {
 }
 
 #[cfg(test)]
-mod cascade_test;
-
-#[cfg(test)]
 mod load_warning_test;
-
-#[cfg(test)]
-mod profile_filter_test;

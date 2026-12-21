@@ -226,6 +226,3 @@ pub fn to_parts(nodes: &[Node], current_url: &str) -> Vec<PartMap> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod outline_test;

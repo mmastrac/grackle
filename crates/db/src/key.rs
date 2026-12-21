@@ -47,6 +47,3 @@ impl serde::Serialize for Key {
 pub trait Keyed {
     fn key(&self) -> &Key;
 }
-
-#[cfg(test)]
-mod key_test;

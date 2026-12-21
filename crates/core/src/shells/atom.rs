@@ -39,7 +39,7 @@ fn cdata_escape(s: &str) -> String {
     s.replace("]]>", "]]]]><![CDATA[>")
 }
 
-pub fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]) -> String {
+pub(crate) fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row, &str)]) -> String {
     let mut s = String::with_capacity(64 * 1024);
     s.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
     s.push_str("\t<feed xmlns=\"http://www.w3.org/2005/Atom\">\n");

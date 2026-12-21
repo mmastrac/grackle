@@ -1,7 +1,6 @@
 use grackle_core::pipeline::SiteOutput;
 use grackle_model::{Key, Row, SiteDb};
 use grackle_source::config::Config;
-use std::collections::BTreeMap;
 use std::path::Path;
 
 pub use grackle_testkit::{site, PNG};
@@ -47,24 +46,10 @@ pub fn load_err(dir: &Path) -> String {
     )
 }
 
-pub fn build_err(dir: &Path) -> String {
-    let (cfg, mut db) = open(dir, None);
-    let e = match grackle_core::pipeline::render_site(&cfg, &mut db) {
-        Ok(_) => panic!("the render must fail"),
-        Err(e) => format!("{e:#}"),
-    };
-    let _ = std::fs::remove_dir_all(dir.join("_cache"));
-    e
-}
-
 pub fn row<'a>(db: &'a SiteDb, rel: &str) -> &'a Row {
     db.rows
         .get(&Key::new(rel))
         .unwrap_or_else(|| panic!("no row at {rel}"))
-}
-
-pub fn picture_count(db: &SiteDb) -> usize {
-    db.by_name.values().map(|v| v.len()).sum()
 }
 
 pub fn text(out: &SiteOutput, route: &str) -> String {
@@ -74,23 +59,6 @@ pub fn text(out: &SiteOutput, route: &str) -> String {
             .clone(),
     )
     .expect("the output is utf-8")
-}
-
-pub fn utf8_lossy(out: SiteOutput) -> BTreeMap<String, String> {
-    out.into_iter()
-        .map(|(u, b)| (u, String::from_utf8_lossy(&b).into_owned()))
-        .collect()
-}
-
-pub fn sitemap_locs(xml: &str) -> Vec<String> {
-    xml.lines()
-        .filter_map(|l| l.strip_prefix("<loc>")?.strip_suffix("</loc>"))
-        .map(|u| u.trim_start_matches("https://example.com").to_string())
-        .collect()
-}
-
-pub fn sitemap_urls(dir: &Path, route: &str) -> Vec<String> {
-    sitemap_locs(&text(&render(dir), route))
 }
 
 pub const COLLECTIONS: &str = r#"[[collections]]

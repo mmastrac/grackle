@@ -1,2 +1,0 @@
-# Governs the physical directory through its logical name.
-flavor = { type = "string" }

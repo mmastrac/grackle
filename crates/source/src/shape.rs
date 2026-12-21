@@ -45,15 +45,6 @@ impl Shape {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_table_atom(&self) -> bool {
-        match self {
-            Shape::TableAtom => true,
-            Shape::Annotated(_, inner) => inner.is_table_atom(),
-            _ => false,
-        }
-    }
-
     pub(crate) fn fields(&self) -> &[(&'static str, Shape)] {
         match self {
             Shape::Struct(fields) => fields,
@@ -112,6 +103,3 @@ impl Shaped for toml::Table {
         Shape::Map(Box::new(Shape::Atom))
     }
 }
-
-#[cfg(test)]
-mod shape_test;

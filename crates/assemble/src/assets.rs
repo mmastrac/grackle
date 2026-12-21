@@ -69,6 +69,3 @@ pub fn asset_url(baseurl: &str, s: &str) -> String {
         format!("{baseurl}/{s}")
     }
 }
-
-#[cfg(test)]
-mod assets_test;

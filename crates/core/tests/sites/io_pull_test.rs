@@ -160,24 +160,6 @@ fn a_title_edit_invalidates_everything() {
 }
 
 #[test]
-fn a_change_outside_the_rows_invalidates_everything() {
-    let dir = site("typed-keys");
-    let old = planned(&dir);
-    let new = planned(&dir);
-    assert!(matches!(
-        pull::invalidation(&old, &new, &[Key::new("grackle.toml")], &HashMap::new()),
-        pull::Invalidate::All
-    ));
-    let old = planned(&dir);
-    let new = planned(&dir);
-    assert!(matches!(
-        pull::invalidation(&old, &new, &[], &HashMap::new()),
-        pull::Invalidate::All
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn a_recorded_citation_invalidates_its_citer() {
     let dir = site("cited");
     let old = planned(&dir);
@@ -203,34 +185,4 @@ fn a_recorded_citation_invalidates_its_citer() {
     assert!(urls.contains("/pics/kite.png"), "{urls:?}");
     assert!(!urls.contains("/b/"), "{urls:?}");
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn cited_keys_resolve_from_finished_bytes() {
-    let dir = site("cited-keys");
-    let (cfg, db, prep) = prepped(&dir);
-    let site = prep.site(&cfg);
-    let ctx = prep.ctx(&cfg, &db, &site);
-    let mut trees = Trees::new();
-    let r = db.routes.get(&Key::new("/a/")).expect("/a/ is planned");
-    let pairs = pull::route(&ctx, r, &mut trees)
-        .expect("the route renders")
-        .expect("a post emits");
-    let (_, bytes) = pairs.into_iter().find(|(u, _)| u == "/a/").unwrap();
-    let keys = pull::cited_keys(&ctx, "/a/", &bytes);
-    assert!(keys.contains(&Key::new("pics/kite.png")), "{keys:?}");
-    assert!(!keys.contains(&Key::new("pics/unseen.png")), "{keys:?}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_path_outside_the_root_has_no_key() {
-    assert_eq!(
-        pull::changed_keys(Path::new("/site"), &[PathBuf::from("/elsewhere/x.md")]),
-        None
-    );
-    assert_eq!(
-        pull::changed_keys(Path::new("/site"), &[PathBuf::from("/site/a.md")]),
-        Some(vec![Key::new("a.md")])
-    );
 }

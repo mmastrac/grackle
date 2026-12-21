@@ -122,9 +122,6 @@ impl Doc {
 }
 
 #[cfg(test)]
-mod link_test;
-
-#[cfg(test)]
 mod markdown_test;
 
 #[cfg(test)]

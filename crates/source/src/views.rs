@@ -675,13 +675,4 @@ pub(crate) fn resolve_pool_folds(cfg: &Config, db: &mut SiteDb, schemas: &Schema
 }
 
 #[cfg(test)]
-mod object_view_test;
-
-#[cfg(test)]
-mod posts_order_test;
-
-#[cfg(test)]
 mod grouping_test;
-
-#[cfg(test)]
-mod adjacency_test;

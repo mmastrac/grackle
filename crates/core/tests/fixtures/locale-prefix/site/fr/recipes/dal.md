@@ -1,4 +1,0 @@
----
-title: Dal
----
-Dal français.

@@ -94,17 +94,6 @@ impl LocalizedStr {
         }
     }
 
-    pub fn table_ref(&self) -> Option<(&str, &str)> {
-        match self {
-            LocalizedStr::One(s) => {
-                let (name, index) = parse_table_ref(s)?;
-                let span = 1 + name.len() + 1 + index.len() + 1;
-                (span == s.len()).then_some((name, index))
-            }
-            LocalizedStr::PerMember(_) => None,
-        }
-    }
-
     pub fn table_names(&self) -> Vec<&str> {
         match self {
             LocalizedStr::One(s) if s.starts_with("@@") => Vec::new(),

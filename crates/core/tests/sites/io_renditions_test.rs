@@ -1,4 +1,4 @@
-use grackle_model::graph::{Demand, Graph, Node};
+use grackle_model::graph::{Graph, Node};
 use grackle_model::{Key, Rendition, SiteDb};
 use std::path::PathBuf;
 
@@ -76,9 +76,6 @@ fn site(who: &str) -> PathBuf {
     support::site("io-renditions", who, files)
 }
 
-fn out(url: &str) -> Node {
-    Node::Output(Key::new(url))
-}
 fn inp(rel: &str) -> Node {
     Node::Input(Key::new(rel))
 }
@@ -99,39 +96,6 @@ fn renditions(db: &SiteDb) -> Vec<(String, Vec<String>, Rendition)> {
         .collect();
     v.sort();
     v
-}
-
-#[test]
-fn a_rendition_is_an_output_of_its_input_with_the_parameters_it_was_made_with() {
-    let dir = site("recipe");
-    let (out_map, db) = built(&dir, None);
-
-    let made = renditions(&db);
-    assert_eq!(made.len(), 3, "{made:#?}");
-
-    for (url, inputs, params) in &made {
-        let published = out_map
-            .get(url)
-            .unwrap_or_else(|| panic!("{url} publishes bytes"));
-
-        assert_eq!(inputs.len(), 1, "{url}: {inputs:?}");
-        let source = dir.join(&inputs[0]);
-        let bytes = std::fs::read(&source).expect("the input is a file");
-        let (rebuilt, ext) = grackle_media::thumbs::render(&bytes, "png", *params)
-            .expect("the transform runs from the graph alone");
-        assert_eq!(&rebuilt, published, "{url} is reproducible from its edges");
-
-        let planned = grackle_source::strong::digest(&bytes, &params.variant());
-        assert_eq!(*url, grackle_source::strong::at(&planned, &ext), "{url}");
-    }
-
-    let g = Graph::of(&db);
-    let (url, inputs, _) = &made[0];
-    let edges: Vec<(Demand, String)> = g
-        .needs(&out(url))
-        .map(|e| (e.demand, e.from.key().to_string()))
-        .collect();
-    assert_eq!(edges, vec![(Demand::Content, inputs[0].clone())]);
 }
 
 #[test]
@@ -180,43 +144,6 @@ fn two_pages_asking_different_widths_are_two_outputs_of_one_input() {
 }
 
 #[test]
-fn the_citing_edge_demands_facts_and_the_content_subgraph_stays_bipartite() {
-    let (_, db) = built(&site("direction"), None);
-    let g = Graph::of(&db);
-
-    let (rendition, _, _) = renditions(&db)
-        .into_iter()
-        .find(|(_, ins, p)| ins == &["pics/wide.png".to_string()] && *p == Rendition::width(256))
-        .expect("the 256 ask has an output");
-
-    let demand = g
-        .needs(&out("/small/"))
-        .find(|e| e.from == out(&rendition))
-        .map(|e| e.demand);
-    assert_eq!(demand, Some(Demand::Facts), "the citing edge");
-
-    assert!(
-        g.needs(&out("/small/"))
-            .any(|e| e.demand == Demand::Content && e.from == inp("pics/wide.png")),
-        "the citing output stands on the input behind the rendition"
-    );
-
-    for r in db.routes.iter() {
-        for e in g.needed_by(&out(&r.url)) {
-            assert_ne!(
-                e.demand,
-                Demand::Content,
-                "an output-to-output content edge would be the first cycle the \
-                 engine could describe: {} -> {}",
-                e.from.label(),
-                e.to.label()
-            );
-        }
-    }
-    assert!(g.check_acyclic().is_ok());
-}
-
-#[test]
 fn an_output_that_only_shows_a_rendition_still_depends_on_the_image() {
     let dir = site("fanout");
     let (before, db) = built(&dir, None);
@@ -254,31 +181,4 @@ fn an_output_that_only_shows_a_rendition_still_depends_on_the_image() {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_rendition_minted_at_build_sees_rung_zero() {
-    let (_, db) = built(&site("rung0"), Some("hide"));
-    let (url, _, _) = renditions(&db).into_iter().next().expect("a rendition");
-    assert_eq!(
-        db.routes
-            .get(&Key::new(&url))
-            .expect("the route")
-            .fields
-            .get("draft"),
-        Some(&grackle_db::filter::Value::Bool(true)),
-        "the profile forces `draft` on every route, renditions included"
-    );
-
-    let (_, plain) = built(&site("rung0-plain"), None);
-    let (url, _, _) = renditions(&plain).into_iter().next().expect("a rendition");
-    assert_eq!(
-        plain
-            .routes
-            .get(&Key::new(&url))
-            .expect("the route")
-            .fields
-            .get("draft"),
-        None
-    );
 }

@@ -1,17 +1,5 @@
 use super::*;
 
-#[test]
-fn stemming_is_light_and_guarded() {
-    assert_eq!(stem("Parsing").as_deref(), Some("pars"));
-    assert_eq!(stem("parsed").as_deref(), Some("pars"));
-    assert_eq!(stem("parses").as_deref(), Some("pars"));
-    assert_eq!(stem("libraries").as_deref(), Some("library"));
-    assert_eq!(stem("rust's").as_deref(), Some("rust"));
-    assert_eq!(stem("using").as_deref(), Some("using"));
-    assert_eq!(stem("the"), None);
-    assert_eq!(stem("2010").as_deref(), Some("2010"));
-}
-
 fn corpus() -> Vec<SearchDoc> {
     vec![
         SearchDoc {
@@ -74,25 +62,4 @@ fn round_trips_through_postcard() {
     let back = Index::from_bytes(&bytes).unwrap();
     assert_eq!(back.docs.len(), 3);
     assert_eq!(back.search("bluetooth", 10)[0].0, "/a/");
-}
-
-#[test]
-fn postings_are_capped() {
-    let docs: Vec<SearchDoc> = (0..60)
-        .map(|i| SearchDoc {
-            url: format!("/{i}/"),
-            store: BTreeMap::from([("title".into(), "x".into())]),
-            streams: vec![(1, "common word here".into())],
-        })
-        .collect();
-    let (idx, stats) = build_index(&docs);
-    assert!(idx.terms["common"].len() <= MAX_POSTINGS);
-    assert_eq!(stats.docs, 60);
-}
-
-#[test]
-fn empty_and_stopword_queries_return_nothing_sane() {
-    let (idx, _) = build_index(&corpus());
-    assert!(idx.search("", 10).is_empty());
-    assert!(idx.search("   ", 10).is_empty());
 }

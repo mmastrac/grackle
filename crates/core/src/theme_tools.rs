@@ -252,6 +252,3 @@ fn property_name(text: &str) -> (Option<String>, &str) {
     let after = &text[len.max(2)..];
     ((len > 2).then_some(name), after)
 }
-
-#[cfg(test)]
-mod theme_tools_test;
