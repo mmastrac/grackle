@@ -108,7 +108,7 @@ pub(crate) fn default_extends() -> String {
 pub(crate) const BASE: &str = include_str!("../../assets/base.toml");
 
 #[allow(dead_code)]
-fn every_config_field_is_listed(c: Config) {
+fn list_config_fields(c: Config) {
     let Config {
         extends: _,
         root: _,

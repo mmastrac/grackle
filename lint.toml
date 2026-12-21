@@ -20,8 +20,6 @@ hash_comment_files = ["Cargo.toml", "*/Cargo.toml", ".github/*", "lint.toml"]
 warn_rules = [
     "name-segments",
     "placement",
-    "shape-runs",
-    "test-home",
     "thin-edge",
 ]
 min_repeat_statements = 4

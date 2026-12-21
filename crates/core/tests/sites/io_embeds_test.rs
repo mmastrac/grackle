@@ -3,8 +3,8 @@ use grackle_model::Key;
 use grackle_source::strong;
 use std::path::{Path, PathBuf};
 
-mod support;
-use support::{build_err, built, load, row, text, PNG};
+use crate::support;
+use crate::support::{build_err, built, load, row, text, PNG};
 
 fn png_variant(tag: u8) -> Vec<u8> {
     let mut v = PNG.to_vec();

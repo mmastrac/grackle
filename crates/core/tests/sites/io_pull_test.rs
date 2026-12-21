@@ -5,10 +5,10 @@ use grackle_source::config::Config;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-mod support;
-use support::PNG;
+use crate::support;
+use crate::support::PNG;
 
-const SITE: &str = r#"
+const HEAD: &str = r#"
 extends = "none"
 [site]
 url = "https://example.com"
@@ -19,29 +19,9 @@ author = "Tester"
 shell = { type = "string" }
 date = { type = "date" }
 
-[[collections]]
-name = "objects"
+"#;
 
-  [[collections.rules]]
-  match = "pics/**/*.png"
-  route = "/{path}"
-  on_demand = true
-  defaults = { shell = "raw" }
-
-[[collections]]
-name = "entries"
-source = "."
-
-  [[collections.rules]]
-  match = { pattern = "**/*.md", front_matter = true }
-  route = "/{stem}/"
-  defaults = { shell = "html" }
-
-  [[collections.rules]]
-  match = "**/*"
-  route = "/{path}"
-  defaults = { shell = "raw" }
-
+const VIEWS: &str = r#"
 [views.list]
 path = "/list/"
 from = "entries"
@@ -71,8 +51,9 @@ const A_MD: &[u8] =
 const B_MD: &[u8] = b"---\ntitle: Bee\ndate: 2020-01-03\n---\nMore prose.\n";
 
 fn site(who: &str) -> PathBuf {
+    let toml = [HEAD, support::COLLECTIONS, VIEWS].concat();
     let files: &[(&str, &[u8])] = &[
-        ("grackle.toml", SITE.as_bytes()),
+        ("grackle.toml", toml.as_bytes()),
         ("a.md", A_MD),
         ("b.md", B_MD),
         (

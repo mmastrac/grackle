@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-mod support;
-use support::{build_err, render, text};
+use crate::support;
+use crate::support::{build_err, render, text};
 
 fn site(who: &str, root_html: &str) -> PathBuf {
     site_with(who, root_html, &[])

@@ -172,7 +172,7 @@ pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Resu
     let mut base: SiteOutput = BTreeMap::new();
     let thumbs = prepass::thumbs_pass(cfg, db, &root, &mut base, &mut stats)?;
 
-    let fields = part_fields_from_cfg(cfg);
+    let fields = part_fields(cfg);
     let mut themes = theme::Themes::load_all(
         &root.join("themes"),
         &root,
@@ -261,9 +261,7 @@ pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Resu
     ))
 }
 
-pub(crate) fn part_fields_from_cfg(
-    cfg: &Config,
-) -> Vec<(String, grackle_source::schema::FieldType)> {
+pub(crate) fn part_fields(cfg: &Config) -> Vec<(String, grackle_source::schema::FieldType)> {
     cfg.schema
         .decls
         .iter()

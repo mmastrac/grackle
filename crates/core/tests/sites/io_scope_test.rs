@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-mod support;
+use crate::support;
 
 fn site(who: &str) -> PathBuf {
     let files: [(&str, &[u8]); 6] = [

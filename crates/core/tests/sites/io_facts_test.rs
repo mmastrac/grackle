@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-mod support;
-use support::sitemap_urls as urls;
+use crate::support;
+use crate::support::sitemap_urls as urls;
 
 fn site(who: &str) -> PathBuf {
     let files = [

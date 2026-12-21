@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-mod support;
-use support::{load, render};
+use crate::support;
+use crate::support::{load, render};
 
 fn config(scopes: &[&str]) -> String {
     let mut out = String::from(

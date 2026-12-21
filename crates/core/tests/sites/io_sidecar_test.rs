@@ -1,8 +1,8 @@
 use grackle_db::Value;
 use std::path::PathBuf;
 
-mod support;
-use support::{load, load_err, render, row, PNG};
+use crate::support;
+use crate::support::{load, load_err, render, row, PNG};
 
 const CONFIG: &str = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\
                       \n[schema]\nalt = { type = \"string\" }\ncover = { type = \"image\" }\n\

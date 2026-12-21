@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-mod support;
-use support::{render, text};
+use crate::support;
+use crate::support::{render, text};
 
 fn site(who: &str) -> PathBuf {
     let files = [

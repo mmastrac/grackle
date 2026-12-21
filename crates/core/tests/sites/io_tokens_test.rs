@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-mod support;
-use support::{load, load_err};
+use crate::support;
+use crate::support::{load, load_err};
 
 fn site(who: &str, files: &[(&str, &str)]) -> PathBuf {
     support::site("io-tokens", who, files)

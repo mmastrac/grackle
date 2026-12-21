@@ -2,8 +2,8 @@ use grackle_model::graph::{Demand, Graph, Node};
 use grackle_model::{Key, Rendition, SiteDb};
 use std::path::PathBuf;
 
-mod support;
-use support::render_profile as built;
+use crate::support;
+use crate::support::render_profile as built;
 
 fn png_bytes(w: u32, h: u32, salt: u8) -> Vec<u8> {
     let mut img = image::RgbImage::new(w, h);
@@ -21,7 +21,7 @@ fn png_bytes(w: u32, h: u32, salt: u8) -> Vec<u8> {
     buf
 }
 
-const SITE: &str = r#"
+const HEAD: &str = r#"
 extends = "none"
 [site]
 url = "https://example.com"
@@ -33,29 +33,9 @@ shell = { type = "string" }
 draft = { type = "bool" }
 cover = { type = "image" }
 
-[[collections]]
-name = "objects"
+"#;
 
-  [[collections.rules]]
-  match = "pics/**/*.png"
-  route = "/{path}"
-  on_demand = true
-  defaults = { shell = "raw" }
-
-[[collections]]
-name = "entries"
-source = "."
-
-  [[collections.rules]]
-  match = { pattern = "**/*.md", front_matter = true }
-  route = "/{stem}/"
-  defaults = { shell = "html" }
-
-  [[collections.rules]]
-  match = "**/*"
-  route = "/{path}"
-  defaults = { shell = "raw" }
-
+const VIEWS: &str = r#"
 # The shape that matters: a card that IS its picture. Its `<a>` links the ROW
 # and its `<img>` names the rendition, so `/` cites the cover image through its
 # rendition address and through nothing else.
@@ -74,8 +54,9 @@ force = { draft = true }
 "#;
 
 fn site(who: &str) -> PathBuf {
+    let toml = [HEAD, support::COLLECTIONS, VIEWS].concat();
     let files: &[(&str, Vec<u8>)] = &[
-        ("grackle.toml", SITE.as_bytes().to_vec()),
+        ("grackle.toml", toml.as_bytes().to_vec()),
         (
             "index.md",
             b"---\ntitle: Home\n---\nPick of the day:\n\n{% view featured %}\n".to_vec(),

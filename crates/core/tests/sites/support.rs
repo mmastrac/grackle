@@ -1,12 +1,9 @@
-#![allow(dead_code)]
-
 use grackle_core::pipeline::SiteOutput;
 use grackle_model::{Key, Row, SiteDb};
 use grackle_source::config::Config;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-#[allow(unused_imports)]
 pub use grackle_testkit::{site, PNG};
 
 fn open(dir: &Path, profile: Option<&str>) -> (Config, SiteDb) {
@@ -95,3 +92,27 @@ pub fn sitemap_locs(xml: &str) -> Vec<String> {
 pub fn sitemap_urls(dir: &Path, route: &str) -> Vec<String> {
     sitemap_locs(&text(&render(dir), route))
 }
+
+pub const COLLECTIONS: &str = r#"[[collections]]
+name = "objects"
+
+  [[collections.rules]]
+  match = "pics/**/*.png"
+  route = "/{path}"
+  on_demand = true
+  defaults = { shell = "raw" }
+
+[[collections]]
+name = "entries"
+source = "."
+
+  [[collections.rules]]
+  match = { pattern = "**/*.md", front_matter = true }
+  route = "/{stem}/"
+  defaults = { shell = "html" }
+
+  [[collections.rules]]
+  match = "**/*"
+  route = "/{path}"
+  defaults = { shell = "raw" }
+"#;

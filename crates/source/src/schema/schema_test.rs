@@ -2,19 +2,15 @@ use super::*;
 
 fn schemas() -> Schemas {
     let mut s = Schemas::new();
-    s.add(
-            Path::new("books"),
-            "author = { type = \"string\" }\nshelf = { type = \"string\" }\ncover = { type = \"image\" }\n",
-            Path::new("books/.schema.toml"),
-        )
+    declare(&mut s, "books", "author = { type = \"string\" }\nshelf = { type = \"string\" }\ncover = { type = \"image\" }\n")
         .unwrap();
-    s.add(
-        Path::new("books/special"),
-        "author = { type = \"int\" }\n",
-        Path::new("books/special/.schema.toml"),
-    )
-    .unwrap();
+    declare(&mut s, "books/special", "author = { type = \"int\" }\n").unwrap();
     s
+}
+
+fn declare(s: &mut Schemas, dir: &str, toml: &str) -> Result<()> {
+    let file = Path::new(dir).join(".schema.toml");
+    s.add(Path::new(dir), toml, &file)
 }
 
 #[test]
@@ -145,14 +141,13 @@ fn a_schema_default_is_the_floor_of_the_ladder() {
 #[test]
 fn a_mistyped_default_names_its_declaration() {
     let mut s = Schemas::new();
-    let e = s
-        .add(
-            Path::new("books"),
-            "show_toc = { type = \"bool\", default = \"yes\" }\n",
-            Path::new("books/.schema.toml"),
-        )
-        .unwrap_err()
-        .to_string();
+    let e = declare(
+        &mut s,
+        "books",
+        "show_toc = { type = \"bool\", default = \"yes\" }\n",
+    )
+    .unwrap_err()
+    .to_string();
     assert!(e.contains("books/.schema.toml"), "{e}");
     assert!(e.contains("declared bool"), "{e}");
 }
@@ -160,18 +155,13 @@ fn a_mistyped_default_names_its_declaration() {
 #[test]
 fn a_nearer_redeclaration_shadows_a_farther_default() {
     let mut s = Schemas::new();
-    s.add(
-        Path::new("books"),
+    declare(
+        &mut s,
+        "books",
         "toc = { type = \"bool\", default = true }\n",
-        Path::new("books/.schema.toml"),
     )
     .unwrap();
-    s.add(
-        Path::new("books/special"),
-        "toc = { type = \"bool\" }\n",
-        Path::new("books/special/.schema.toml"),
-    )
-    .unwrap();
+    declare(&mut s, "books/special", "toc = { type = \"bool\" }\n").unwrap();
     assert!(
         s.schema_defaults("notes", Path::new("books/special"))
             .is_empty(),
@@ -294,11 +284,7 @@ fn a_list_field_coerces_a_whitespace_separated_string() {
 #[test]
 fn a_records_field_parses_item_maps() {
     let mut s = Schemas::new();
-    s.add(
-            Path::new("recipes"),
-            "ingredients = { type = \"records\", fields = { amount = \"string\", name = \"string\" } }\n",
-            Path::new("recipes/.schema.toml"),
-        )
+    declare(&mut s, "recipes", "ingredients = { type = \"records\", fields = { amount = \"string\", name = \"string\" } }\n")
         .unwrap();
     let schema = s.resolve("pages", Path::new("recipes"));
     let FieldType::Records { fields } = &schema["ingredients"] else {
@@ -337,10 +323,10 @@ fn records_reject_unknown_item_keys_and_nested_lists() {
     assert!(e.contains("must be \"string\""), "{e}");
 
     let mut s = Schemas::new();
-    s.add(
-        Path::new("r"),
+    declare(
+        &mut s,
+        "r",
         "ingredients = { type = \"records\", fields = { name = \"string\" } }\n",
-        Path::new("r/.schema.toml"),
     )
     .unwrap();
     let schema = s.resolve("pages", Path::new("r"));
@@ -356,24 +342,13 @@ fn records_reject_unknown_item_keys_and_nested_lists() {
 #[test]
 fn declaring_a_built_in_field_is_a_load_error() {
     let mut s = Schemas::new();
-    let e = s
-        .add(
-            Path::new("books"),
-            "slug = { type = \"string\" }\n",
-            Path::new("books/.schema.toml"),
-        )
+    let e = declare(&mut s, "books", "slug = { type = \"string\" }\n")
         .unwrap_err()
         .to_string();
     assert!(e.contains("built-in row field"), "{e}");
     assert!(e.contains("books/.schema.toml"), "{e}");
 
-    assert!(s
-        .add(
-            Path::new("books"),
-            "rendered = { type = \"bool\" }\n",
-            Path::new("books/.schema.toml"),
-        )
-        .is_err());
+    assert!(declare(&mut s, "books", "rendered = { type = \"bool\" }\n").is_err());
 
     s.set_site("tags = { type = \"list\" }\n".parse().unwrap(), "[schema]")
         .unwrap();
@@ -382,14 +357,13 @@ fn declaring_a_built_in_field_is_a_load_error() {
 #[test]
 fn an_unknown_key_in_a_declaration_is_a_load_error() {
     let mut s = Schemas::new();
-    let e = s
-        .add(
-            Path::new("books"),
-            "blurb = { type = \"string\", optional = true, required = true }\n",
-            Path::new("books/.schema.toml"),
-        )
-        .unwrap_err()
-        .to_string();
+    let e = declare(
+        &mut s,
+        "books",
+        "blurb = { type = \"string\", optional = true, required = true }\n",
+    )
+    .unwrap_err()
+    .to_string();
     assert!(e.contains("books/.schema.toml"), "{e}");
     assert!(e.contains("unknown key(s) optional, required"), "{e}");
     assert!(e.contains("takes: type, default"), "{e}");
@@ -398,18 +372,8 @@ fn an_unknown_key_in_a_declaration_is_a_load_error() {
 #[test]
 fn a_same_rung_type_disagreement_is_a_load_error() {
     let mut s = Schemas::new();
-    s.add(
-        Path::new("recipes"),
-        "series = { type = \"string\" }\n",
-        Path::new("recipes/.schema.toml"),
-    )
-    .unwrap();
-    let e = s
-        .add(
-            Path::new("books"),
-            "series = { type = \"int\" }\n",
-            Path::new("books/.schema.toml"),
-        )
+    declare(&mut s, "recipes", "series = { type = \"string\" }\n").unwrap();
+    let e = declare(&mut s, "books", "series = { type = \"int\" }\n")
         .unwrap_err()
         .to_string();
     assert!(e.contains("books/.schema.toml says int"), "{e}");
@@ -417,18 +381,8 @@ fn a_same_rung_type_disagreement_is_a_load_error() {
     assert!(e.contains("\"series\""), "it names the field: {e}");
 
     let mut s = Schemas::new();
-    s.add(
-        Path::new("books"),
-        "series = { type = \"int\" }\n",
-        Path::new("books/.schema.toml"),
-    )
-    .unwrap();
-    let flipped = s
-        .add(
-            Path::new("recipes"),
-            "series = { type = \"string\" }\n",
-            Path::new("recipes/.schema.toml"),
-        )
+    declare(&mut s, "books", "series = { type = \"int\" }\n").unwrap();
+    let flipped = declare(&mut s, "recipes", "series = { type = \"string\" }\n")
         .unwrap_err()
         .to_string();
     assert_eq!(e, flipped);
@@ -498,12 +452,7 @@ fn cross_rung_redeclaration_is_nearest_wins_not_a_collision() {
         "grackle.toml [collections.notes.schema]",
     )
     .unwrap();
-    s.add(
-        Path::new("books"),
-        "series = { type = \"string\" }\n",
-        Path::new("books/.schema.toml"),
-    )
-    .unwrap();
+    declare(&mut s, "books", "series = { type = \"string\" }\n").unwrap();
     assert_eq!(
         s.resolve("notes", Path::new("books"))["series"],
         FieldType::Str,
