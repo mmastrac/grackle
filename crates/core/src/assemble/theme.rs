@@ -1,69 +1,46 @@
-//! Theme loading and page rendering. A theme is a directory of binder
-//! fragments plus CSS, loaded with its `extends` chain over the fragments
-//! the engine carries.
-//!
-//! Identity slots are the root's `html`-typed slots minus `content`. The
-//! theme places them and the site fills them from `.slots/` files, nearest
-//! directory first. A `.slots/chrome.html` replaces the `chrome` fragment
-//! the same way.
-
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
 use super::binder::{self, Fragments, Source};
 use super::parts::{Part, PartMap, PartType, Schemas};
 use crate::base;
+use crate::fonts::{FontDecl, FontDef};
 use crate::slots::SlotFills;
 use grackle_source::store::NotContent;
 
 pub struct Theme {
-    /// The merged fragments: base, then each chain member, then the site's
-    /// chrome overrides.
     pub fragments: Fragments,
     schemas: Schemas,
     fills: SlotFills,
     root: PathBuf,
-    /// Root slots the site fills from `.slots/`, in schema order. The bool
-    /// marks a phrasing-only element, whose fill must be one block.
     identity: Vec<(&'static str, bool)>,
-    /// Root ancestor first. Empty for the base theme.
     chain: Vec<ChainMember>,
     manifest: Manifest,
-    /// Directory owning a `.slots/chrome.html` -> the fragment name it
-    /// registered under.
     chrome_overrides: std::collections::BTreeMap<PathBuf, String>,
 }
 
-/// A theme.toml, merged down the chain.
 #[derive(Debug, Default)]
 pub struct Manifest {
     declared: bool,
     extends: Option<String>,
     subthemes: std::collections::BTreeMap<String, Option<Scheme>>,
+    fonts: std::collections::BTreeMap<String, FontDecl>,
 }
 
-/// One directory of a theme's chain.
 pub struct ChainMember {
     pub name: String,
     pub dir: PathBuf,
-    /// Text of the `<style>` elements in the root's `<head>`. The CSS pass
-    /// compiles it after theme.scss.
     pub style: String,
-    /// Stems of the `.html` files this directory ships.
     pub fragment_names: Vec<String>,
-    /// Slots this directory's own root.html places. Empty without one.
     pub root_slots: Vec<String>,
 }
 
-/// The colour scheme a subtheme token pins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scheme {
     Dark,
     Light,
 }
 
-// `extends` and `contract` are typed loosely so `parse` can name the
-// rejected form.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ManifestFile {
@@ -72,6 +49,8 @@ struct ManifestFile {
     contract: Option<toml::Value>,
     #[serde(default)]
     subthemes: std::collections::BTreeMap<String, SubthemeDef>,
+    #[serde(default)]
+    fonts: std::collections::BTreeMap<String, FontDef>,
 }
 
 #[derive(serde::Deserialize)]
@@ -81,9 +60,8 @@ struct SubthemeDef {
 }
 
 impl Manifest {
-    /// `dir_name` is the directory the optional `name` key must match. The
-    /// base passes None.
-    fn parse(src: &str, what: &str, dir_name: Option<&str>) -> Result<Manifest> {
+    fn parse(src: &str, what: &str, dir: Option<&Path>) -> Result<Manifest> {
+        let dir_name = dir.and_then(Path::file_name).and_then(|n| n.to_str());
         let file: ManifestFile =
             toml::from_str(src).with_context(|| format!("{what}: theme.toml"))?;
         let extends = match file.extends {
@@ -126,10 +104,18 @@ impl Manifest {
             };
             subthemes.insert(token, scheme);
         }
+        let home = dir.unwrap_or(Path::new(""));
+        let mut fonts = std::collections::BTreeMap::new();
+        for (key, def) in file.fonts {
+            let decl = FontDecl::parse(&key, def, home)
+                .with_context(|| format!("{what}: theme.toml [fonts.{key}]"))?;
+            fonts.insert(key, decl);
+        }
         Ok(Manifest {
             declared: true,
             extends,
             subthemes,
+            fonts,
         })
     }
 
@@ -138,10 +124,13 @@ impl Manifest {
         for (k, v) in &self.subthemes {
             subthemes.insert(k.clone(), *v);
         }
+        let mut fonts = parent.fonts.clone();
+        fonts.extend(self.fonts.clone());
         Manifest {
             declared: self.declared || parent.declared,
             extends: self.extends.clone(),
             subthemes,
+            fonts,
         }
     }
 
@@ -162,22 +151,14 @@ impl Manifest {
     }
 }
 
-/// Inputs for the chrome parts, built per page with labels in the page's
-/// locale. A `None` fact leaves its part empty, and the theme's element for
-/// it is deleted.
 #[derive(Debug, Default, Clone)]
 pub struct ChromeInput {
-    /// (button label, search script URL). Set when a `shell = "search"`
-    /// route exists.
     pub search: Option<(String, String)>,
-    /// (link label, feed URL). Set when a `shell = "atom"` route exists.
     pub feed: Option<(String, String)>,
     pub scheme: SchemeLabels,
-    /// Skip-link text. Empty drops the link.
     pub skip: String,
 }
 
-/// aria-labels for the scheme button's three states.
 #[derive(Debug, Default, Clone)]
 pub struct SchemeLabels {
     pub auto: String,
@@ -185,20 +166,12 @@ pub struct SchemeLabels {
     pub dark: String,
 }
 
-/// Applies the scheme stored under localStorage key `grackle:scheme` to
-/// `data-subtheme` before the body paints. Emitted first in `<body>` when
-/// the scheme button is offered. The key and the token filter must match
-/// the scheme_button onclick in assets/base/root.html.
 const SCHEME_BOOT: &str = "<script>try{var s=localStorage.getItem('grackle:scheme');\
 if(s=='dark'||s=='light'){var h=document.documentElement,\
 t=(h.getAttribute('data-subtheme')||'').split(' ')\
 .filter(function(x){return x&&x!='dark'&&x!='light'});t.push(s);\
 h.setAttribute('data-subtheme',t.join(' '))}}catch(e){}</script>";
 
-/// Splits a theme spec into the directory name and its subtheme tokens.
-/// `"recipes:spicy:festive"` gives `("recipes", Some("spicy festive"))`.
-/// Tokens are space-joined so CSS can select one with
-/// `[data-subtheme~="spicy"]`. Empty tokens are dropped.
 pub fn split_spec(spec: &str) -> (&str, Option<String>) {
     match spec.split_once(':') {
         Some((name, rest)) => {
@@ -209,8 +182,6 @@ pub fn split_spec(spec: &str) -> (&str, Option<String>) {
     }
 }
 
-/// Returns the unhashed stylesheet URL for a theme. `None` and `"default"`
-/// both give `{baseurl}/css/main.css`.
 pub fn css_url(baseurl: &str, theme: Option<&str>) -> String {
     match theme {
         None | Some("default") => format!("{baseurl}/css/main.css"),
@@ -218,22 +189,15 @@ pub fn css_url(baseurl: &str, theme: Option<&str>) -> String {
     }
 }
 
-/// Every theme under `themes/`, keyed by directory name, plus the base
-/// theme for sites that ship none.
 pub struct Themes {
     map: std::collections::BTreeMap<String, Theme>,
     null: Theme,
     site_name: Option<String>,
     site_sub: Option<String>,
-    /// The preview server's `?theme=` override. Wins over every spec.
     forced: Option<(String, Option<String>)>,
 }
 
 impl Themes {
-    /// Loads every theme directory under `themes_dir` with its `extends`
-    /// chain. A missing `themes_dir` loads the base alone. Errors: a bad
-    /// manifest, a bad chain, or a `site_theme` naming no theme or an
-    /// undeclared token.
     pub fn load_all(
         themes_dir: &Path,
         site_root: &Path,
@@ -246,8 +210,6 @@ impl Themes {
         if let Ok(rd) = std::fs::read_dir(themes_dir) {
             for e in rd.filter_map(|e| e.ok()) {
                 let name = e.file_name().to_string_lossy().to_string();
-                // Directories with a leading `_` are skipped, as the `.slots/`
-                // walk skips them.
                 if e.path().is_dir() && !name.starts_with('_') {
                     dirs.insert(name, e.path());
                 }
@@ -257,7 +219,7 @@ impl Themes {
             std::collections::BTreeMap::new();
         for (name, dir) in &dirs {
             let m = match std::fs::read_to_string(dir.join("theme.toml")) {
-                Ok(src) => Manifest::parse(&src, &dir.display().to_string(), Some(name))?,
+                Ok(src) => Manifest::parse(&src, &dir.display().to_string(), Some(dir))?,
                 Err(_) => Manifest::default(),
             };
             manifests.insert(name.clone(), m);
@@ -304,15 +266,10 @@ impl Themes {
         Ok(themes)
     }
 
-    /// `[site] theme` split into name and tokens. `None` when the site
-    /// declares none.
     pub fn site_default(&self) -> (Option<&str>, Option<String>) {
         (self.site_name.as_deref(), self.site_sub.clone())
     }
 
-    /// Resolves a row's spec: the forced spec, else `spec`, else the site
-    /// default. A row naming a theme carries only its own tokens. The site's
-    /// tokens reach only rows that name nothing.
     pub fn resolve<'a>(&'a self, spec: Option<&'a str>) -> (Option<&'a str>, Option<String>) {
         if let Some((n, sub)) = &self.forced {
             return (Some(n), sub.clone());
@@ -326,8 +283,6 @@ impl Themes {
         }
     }
 
-    /// Makes every later `resolve` return `spec`, for the preview server's
-    /// `?theme=` query. Errors on an unknown theme or token.
     pub fn force_spec(&mut self, spec: &str) -> Result<()> {
         self.check_spec(spec)?;
         let (n, sub) = split_spec(spec);
@@ -335,9 +290,6 @@ impl Themes {
         Ok(())
     }
 
-    /// Looks up a theme by directory name. `None` and `"default"` give the
-    /// `default` directory, or the base theme when there is none. Any other
-    /// unknown name is an error.
     pub fn get(&self, name: Option<&str>) -> Result<&Theme> {
         match name {
             None | Some("default") => Ok(self.map.get("default").unwrap_or(&self.null)),
@@ -351,14 +303,10 @@ impl Themes {
         }
     }
 
-    /// Theme directory names in sorted order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.map.keys().map(String::as_str)
     }
 
-    /// The union of identity slots over every theme `get` can return, in
-    /// sorted order without duplicates. The base counts only when no
-    /// `themes/default` shadows it.
     pub fn identity_slots(&self) -> Vec<&'static str> {
         let base = (!self.map.contains_key("default")).then_some(&self.null);
         let mut out: Vec<&'static str> = base
@@ -371,13 +319,10 @@ impl Themes {
         out
     }
 
-    /// The site's `.slots/` fills. Every theme loads the same set.
     pub fn fills(&self) -> &SlotFills {
         &self.null.fills
     }
 
-    /// Validates a spec's theme name and each subtheme token. A theme with
-    /// no theme.toml accepts every token.
     pub fn check_spec(&self, spec: &str) -> Result<()> {
         let (name, tokens) = split_spec(spec);
         let thm = self.get(Some(name))?;
@@ -390,7 +335,6 @@ impl Themes {
     }
 }
 
-/// Follows `extends` from `leaf`. Returns the chain root first.
 fn resolve_chain(
     leaf: &str,
     manifests: &std::collections::BTreeMap<String, Manifest>,
@@ -423,8 +367,6 @@ fn resolve_chain(
 }
 
 impl Theme {
-    /// The base theme: the engine's own fragments and manifest, with the
-    /// site's `.slots/` fills and chrome overrides applied.
     pub fn null(
         site_root: &Path,
         fields: &[(String, grackle_source::schema::FieldType)],
@@ -441,9 +383,6 @@ impl Theme {
         )
     }
 
-    /// Loads a resolved chain, root ancestor first. A `root.html` shaped as
-    /// `<head>` and `<body>` is split: the head's styles go to
-    /// `ChainMember::style` and the body becomes the `root` fragment.
     pub fn load_chain(
         members: &[(&str, &Path, &Manifest)],
         site_root: &Path,
@@ -504,8 +443,6 @@ impl Theme {
         Theme::assemble(prepped, site_root, fields, &what, manifest, not)
     }
 
-    /// Part schemas per kind, from the merged fragments and each member's
-    /// `.schema.toml`.
     pub fn schemas(&self) -> &Schemas {
         &self.schemas
     }
@@ -521,8 +458,6 @@ impl Theme {
         let base_sources = base::base_sources();
         let mut fragments =
             Fragments::parse(base_sources).with_context(|| format!("parsing theme {what}"))?;
-        // Base first: fragments extracted inline from a base fragment stay
-        // when a member replaces that fragment.
         for (m, own) in &mut members {
             if !own.is_empty() {
                 fragments
@@ -530,9 +465,6 @@ impl Theme {
                     .with_context(|| format!("parsing theme {}", m.dir.display()))?;
             }
         }
-        // Each `.slots/chrome.html` becomes a `chrome--N` fragment. The
-        // `chrome--` prefix binds it to the chrome kind, so it validates
-        // against that schema and `set_face` can select it.
         let fills = SlotFills::load(site_root, not)?;
         let mut chrome_overrides = std::collections::BTreeMap::new();
         for (i, fill) in fills.chrome_sources().enumerate() {
@@ -580,7 +512,6 @@ impl Theme {
         })
     }
 
-    /// A theme whose chain has no theme.toml accepts every token.
     fn check_token(&self, token: &str, theme_name: &str) -> Result<()> {
         if !self.manifest.declared || self.manifest.subthemes.contains_key(token) {
             return Ok(());
@@ -593,8 +524,6 @@ impl Theme {
         )
     }
 
-    /// True when the manifest declares both a dark and a light subtheme and
-    /// no token in `subtheme` pins one.
     pub fn scheme_choice_offered(&self, subtheme: Option<&str>) -> bool {
         self.manifest.covers_both_schemes()
             && !subtheme.is_some_and(|toks| {
@@ -603,18 +532,18 @@ impl Theme {
             })
     }
 
-    /// Slots the site may fill from `.slots/` for this theme, in schema
-    /// order.
     pub fn identity_slots(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.identity.iter().map(|(n, _)| *n)
     }
 
-    /// The chain, root ancestor first. Empty for the base theme.
     pub fn css_members(&self) -> &[ChainMember] {
         &self.chain
     }
 
-    /// Declared subtheme tokens, merged down the chain.
+    pub(crate) fn fonts(&self) -> impl Iterator<Item = &FontDecl> + '_ {
+        self.manifest.fonts.values()
+    }
+
     pub fn subthemes(&self) -> impl Iterator<Item = (&str, Option<Scheme>)> + '_ {
         self.manifest
             .subthemes
@@ -623,11 +552,6 @@ impl Theme {
     }
 
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    /// Renders one full page. `content` is the rendered body html. `source_dir`
-    /// selects the nearest `.slots/` fills and chrome override, searching up
-    /// to the site root. `subtheme` is the space-joined token string from
-    /// `split_spec`. `resolve_link` gets the fill's owner directory as the
-    /// base for relative links.
     pub fn page(
         &self,
         head_html: String,
@@ -656,8 +580,6 @@ impl Theme {
             m.set("skip", Part::Text(chrome.skip.clone()));
         }
         let mut cluster = PartMap::new("chrome");
-        // The nearest `.slots/chrome.html` from source_dir up to the site
-        // root.
         let chrome_face = {
             let mut cur = source_dir;
             loop {
@@ -676,8 +598,6 @@ impl Theme {
         if let Some(name) = &chrome_face {
             cluster.set_face(name.clone());
         }
-        // A slot the root places directly wins. Otherwise the part goes into
-        // the chrome cluster, when the root places `chrome`.
         let mut place = |name: &'static str, part: Part| {
             if root_slots.contains(name) {
                 m.set(name, part);
@@ -702,8 +622,6 @@ impl Theme {
         }
         let scheme_on = self.scheme_choice_offered(subtheme);
         if scheme_on {
-            // `label` is the initial aria-label. The `label_*` parts become
-            // `data-l-*` attributes the onclick swaps in.
             let mut s = PartMap::new("scheme_button");
             s.set("label", Part::Text(chrome.scheme.auto.clone()));
             s.set("label_auto", Part::Text(chrome.scheme.auto.clone()));
@@ -711,7 +629,6 @@ impl Theme {
             s.set("label_dark", Part::Text(chrome.scheme.dark.clone()));
             place("scheme", Part::Map(s));
         }
-        // An override carrying only author markup still renders.
         if !cluster.is_empty() || (chrome_face.is_some() && root_slots.contains("chrome")) {
             m.set("chrome", Part::Map(cluster));
         }
@@ -807,8 +724,6 @@ mod tests {
         crate::workspace_root().join("themes")
     }
 
-    /// Excludes every `.slots/` fill. The workspace root holds fixture trees
-    /// under crates/ with their own.
     fn no_tree_fills() -> NotContent {
         NotContent::from_globs(&["**"], &[]).unwrap()
     }
@@ -829,7 +744,6 @@ mod tests {
 
     #[test]
     fn the_base_theme_drops_only_what_it_means_to() {
-        // (kind, part, why)
         const EXEMPT: &[(&str, &str, &str)] = &[
             (
                 "row",
@@ -851,16 +765,12 @@ mod tests {
         let thm = Theme::null(&crate::workspace_root(), &[], &no_tree_fills()).expect("base loads");
         let schemas = thm.schemas();
         for kind in schemas.kind_names() {
-            // root renders through `Theme::page`.
             if kind == "root" {
                 continue;
             }
-            // Depth 0 leaves `relation.items` unset, so the check covers the
-            // relation fragment rather than the row parts its face declines.
             let depth = if kind == "relation" { 0 } else { 2 };
             let full = crate::parts::populate(schemas, kind, depth);
             let out = thm.fragments.render(&full);
-            // Exemptions apply at every depth.
             if let Some(missing) = first_dropped(&full, &out, EXEMPT) {
                 panic!(
                     "the base drops `{missing}` and does not say why. Either \
@@ -870,8 +780,6 @@ mod tests {
         }
     }
 
-    /// A theme may drop parts, so completeness is not checked. It may not
-    /// drop the row's name.
     #[test]
     fn every_gallery_theme_keeps_a_rows_name() {
         let root = crate::workspace_root();
@@ -907,8 +815,6 @@ mod tests {
         }
     }
 
-    /// The part type decides: `axes` is a stream and `site_title` is text,
-    /// so neither is an identity slot.
     #[test]
     fn the_identity_slots_are_the_html_ones_the_engine_does_not_fill() {
         let base =
@@ -984,7 +890,6 @@ mod tests {
             let own = slots_of(&std::fs::read_to_string(&root).unwrap());
             let missing: Vec<&String> = base
                 .difference(&own)
-                // Chrome widgets, typed map. The site cannot fill them.
                 .filter(|s| !["search", "scheme", "feed"].contains(&s.as_str()))
                 .collect();
             assert!(
@@ -1012,23 +917,29 @@ mod tests {
         let err = |src: &str| {
             format!(
                 "{:#}",
-                super::Manifest::parse(src, "themes/t", Some("t")).expect_err("should refuse")
+                super::Manifest::parse(src, "themes/t", Some(Path::new("themes/t")))
+                    .expect_err("should refuse")
             )
         };
         assert!(err("extends = { git = \"https://x\" }").contains("unbuilt"));
         assert!(err("extends = 3").contains("directory name"));
         assert!(err("contract = 1").contains("unbuilt"));
-        let m = super::Manifest::parse("extends = \"ledger\"", "themes/t", Some("t"))
-            .expect("a string parent parses");
+        let m = super::Manifest::parse(
+            "extends = \"ledger\"",
+            "themes/t",
+            Some(Path::new("themes/t")),
+        )
+        .expect("a string parent parses");
         assert_eq!(m.extends.as_deref(), Some("ledger"));
         assert!(err("name = \"other\"").contains("identity"));
         assert!(err("[subthemes]\nd = { scheme = \"drak\" }").contains("\"dark\" or \"light\""));
         assert!(err("wat = 1").contains("wat"));
+        assert!(err("[fonts.body]\nsource = \"ftp:x\"").contains("[fonts.body]"));
 
         let m = super::Manifest::parse(
             "name = \"t\"\n[subthemes]\ndark = { scheme = \"dark\" }\nwide = { }\n",
             "themes/t",
-            Some("t"),
+            Some(Path::new("themes/t")),
         )
         .expect("a good manifest parses");
         assert!(m.declared && !m.covers_both_schemes());
@@ -1218,7 +1129,6 @@ mod tests {
         std::fs::create_dir_all(dir.join(".slots")).unwrap();
         std::fs::write(dir.join(".slots/chrome.html"), "<b>ELSEMARK</b>").unwrap();
         let thm = Theme::null(&dir, &[], &NotContent::none()).expect("base loads");
-        // A forced scheme and no facts leave the cluster empty.
         let html = render_chrome_page(&thm, &dir, Some("dark"), &super::ChromeInput::default());
         let _ = std::fs::remove_dir_all(&dir);
         assert!(html.contains("ELSEMARK"), "{html}");
@@ -1262,7 +1172,6 @@ mod tests {
         .expect("page renders")
     }
 
-    /// CSS treats an undefined custom property as empty, with no error.
     #[test]
     fn no_theme_uses_a_token_nothing_defines() {
         let base = super::base::partial("tokens").expect("base tokens");
@@ -1355,14 +1264,17 @@ mod tests {
         .unwrap();
         std::fs::write(
             parent.join("theme.toml"),
-            "[subthemes]\ndark = { scheme = \"dark\" }\n",
+            "[subthemes]\ndark = { scheme = \"dark\" }\n\
+             [fonts.body]\nsource = \"google:Lora\"\n\
+             [fonts.mono]\nsource = \"google:Inconsolata\"\n",
         )
         .unwrap();
         let tokens_only = dir.join("themes/tokens-only");
         std::fs::create_dir_all(&tokens_only).unwrap();
         std::fs::write(
             tokens_only.join("theme.toml"),
-            "extends = \"parent\"\n[subthemes]\nlight = { scheme = \"light\" }\n",
+            "extends = \"parent\"\n[subthemes]\nlight = { scheme = \"light\" }\n\
+             [fonts.body]\nsource = \"google:PT Sans\"\n",
         )
         .unwrap();
         std::fs::write(tokens_only.join("_tokens.scss"), ":root { --accent: red; }").unwrap();
@@ -1395,6 +1307,19 @@ mod tests {
                 .unwrap()
                 .scheme_choice_offered(None),
             "the parent alone declares one scheme"
+        );
+
+        let fonts: Vec<(&str, &Path)> = t
+            .fonts()
+            .map(|f| (f.family.as_str(), f.home.as_path()))
+            .collect();
+        assert_eq!(
+            fonts,
+            [
+                ("PT Sans", tokens_only.as_path()),
+                ("Inconsolata", parent.as_path())
+            ],
+            "a child's font replaces the parent's under the same key"
         );
 
         let t = themes.get(Some("own-root")).unwrap();

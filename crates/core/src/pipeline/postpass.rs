@@ -470,8 +470,30 @@ pub(crate) fn stylesheets(
 
     let mut targets: Vec<Option<&str>> = vec![None];
     targets.extend(themes.names().filter(|n| *n != "default").map(Some));
+    let mut declared: Vec<&crate::fonts::FontDecl> = Vec::new();
+    for theme in &targets {
+        for decl in themes.get(*theme)?.fonts() {
+            if !declared.contains(&decl) {
+                declared.push(decl);
+            }
+        }
+    }
+    let fonts = crate::fonts::FontStore::sync(
+        &declared,
+        root,
+        &root.join("_cache/fonts"),
+        &crate::fonts::Http,
+    )?;
     for theme in targets {
-        let chain = themes.get(theme)?.css_members();
+        let thm = themes.get(theme)?;
+        let theme_fonts = fonts.theme_fonts(thm.fonts(), &cfg.site.baseurl);
+        for (url, bytes) in theme_fonts.files {
+            if out_map.get(&url).is_some_and(|old| *old != bytes) {
+                anyhow::bail!("two themes publish different font files at {url}");
+            }
+            out_map.insert(url, bytes);
+        }
+        let chain = thm.css_members();
         // The base theme's chain is empty: one synthesized member.
         let members: Vec<crate::shells::css::CssMember> = match chain.is_empty() {
             true => vec![crate::shells::css::CssMember {
@@ -488,7 +510,8 @@ pub(crate) fn stylesheets(
                 })
                 .collect(),
         };
-        let bytes = crate::shells::css::css_pass(&members, overlay.as_deref(), stats)?;
+        let bytes =
+            crate::shells::css::css_pass(&members, &theme_fonts.css, overlay.as_deref(), stats)?;
         let stable = crate::theme::css_url(&cfg.site.baseurl, theme);
         let url = addressing.css_url(&cfg.site.baseurl, &stable, &bytes);
         out_map.insert(url.clone(), bytes);
