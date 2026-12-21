@@ -1,5 +1,5 @@
-use grackle_core::model::graph::{Demand, Graph, Node};
-use grackle_core::model::Key;
+use grackle_model::graph::{Demand, Graph, Node};
+use grackle_model::Key;
 use std::path::PathBuf;
 
 mod support;
@@ -247,7 +247,7 @@ fn an_output_minted_by_the_pull_sees_rung_zero() {
         .expect("the pull minted it");
     assert_eq!(
         minted.fields.get("draft"),
-        Some(&grackle_core::filter::Value::Bool(true)),
+        Some(&grackle_db::filter::Value::Bool(true)),
         "the profile forces `draft` on every route, minted ones included"
     );
     let (_, plain) = built(&site("rung0-plain"), None);

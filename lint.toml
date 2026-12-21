@@ -11,6 +11,9 @@ max_crate_lines = 15000
 max_test_percent = 1
 max_module_test_percent = 60
 max_crate_test_percent = 45
+crate_test_limits = [
+    { path = "crates/core/", max = 61, reason = "Holds the tests that build whole sites" },
+]
 shape_steps = [[10, 3], [20, 2], [40, 1]]
 extensions = ["rs"]
 hash_comment_files = ["Cargo.toml", "*/Cargo.toml", ".github/*", "lint.toml"]
@@ -34,7 +37,11 @@ layers = [
     ["crates/db/", "crates/search-core/"],
     ["crates/model/", "crates/search-wasm/"],
     ["crates/source/"],
+    ["crates/inspect/", "crates/markup/", "crates/media/"],
+    ["crates/graph/"],
+    ["crates/assemble/"],
     ["crates/core/"],
+    ["crates/serve/"],
     ["crates/cli/"],
 ]
 placement_gap = 3

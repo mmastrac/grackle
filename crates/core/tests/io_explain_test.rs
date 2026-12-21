@@ -1,4 +1,4 @@
-use grackle_core::model::{Row, SiteDb};
+use grackle_model::{Row, SiteDb};
 use std::path::PathBuf;
 
 mod support;
@@ -40,7 +40,7 @@ fn site(whose: &str) -> PathBuf {
 fn explain_reads_the_row_rather_than_a_literal() {
     let dir = site("facts");
     let db = support::load(&dir);
-    let facts = |url: &str| grackle_core::debug::row_facts(row_at(&db, url));
+    let facts = |url: &str| grackle_inspect::debug::row_facts(row_at(&db, url));
 
     assert_eq!(
         facts("/blog/2020/01/01/hello/"),
@@ -66,7 +66,7 @@ fn explain_reads_the_row_rather_than_a_literal() {
 fn explain_prints_the_second_address_slot_and_the_reason_for_the_dash() {
     let dir = site("strong");
     let db = support::load(&dir);
-    let block = grackle_core::debug::row_facts(support::row(&db, "assets/kite.png"));
+    let block = grackle_inspect::debug::row_facts(support::row(&db, "assets/kite.png"));
     assert!(
         block.contains("output      - (embed-addressed — nothing has embedded it)\n"),
         "the fourth reason a dash can have: {block}"
@@ -76,7 +76,7 @@ fn explain_prints_the_second_address_slot_and_the_reason_for_the_dash() {
         "and the slot that says what can reach it: {block}"
     );
     assert!(
-        !grackle_core::debug::row_facts(row_at(&db, "/blog/2020/01/01/hello/"))
+        !grackle_inspect::debug::row_facts(row_at(&db, "/blog/2020/01/01/hello/"))
             .contains("strong_url"),
         "a routed row has one address, so no strong slot prints"
     );
@@ -88,7 +88,7 @@ fn explain_prints_the_second_address_slot_and_the_reason_for_the_dash() {
 fn explain_prints_the_rendering_law_beside_the_facts_it_reads() {
     let dir = site("rendered");
     let db = support::load(&dir);
-    let facts = |url: &str| grackle_core::debug::row_facts(row_at(&db, url));
+    let facts = |url: &str| grackle_inspect::debug::row_facts(row_at(&db, url));
 
     assert_eq!(
         facts("/blog/2020/02/02/why-is-a-cursor-called-a-caret/"),
@@ -115,7 +115,7 @@ fn explain_prints_the_rendering_law_beside_the_facts_it_reads() {
 fn explain_prints_each_cascade_key_exactly_once() {
     let dir = site("cascade");
     let db = support::load(&dir);
-    let fields = |url: &str| grackle_core::debug::row_fields(row_at(&db, url));
+    let fields = |url: &str| grackle_inspect::debug::row_fields(row_at(&db, url));
 
     assert_eq!(
         fields("/blog/2020/01/01/hello/"),

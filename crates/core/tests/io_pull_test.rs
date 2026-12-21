@@ -1,7 +1,7 @@
-use grackle_core::build::{self, pull};
-use grackle_core::config::Config;
-use grackle_core::model::{Key, SiteDb};
 use grackle_core::pipeline::emit::Trees;
+use grackle_core::pipeline::{self, pull};
+use grackle_model::{Key, SiteDb};
+use grackle_source::config::Config;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -93,10 +93,10 @@ fn site(who: &str) -> PathBuf {
     support::site("io-pull", who, files)
 }
 
-fn prepped(dir: &Path) -> (Config, SiteDb, build::Prep) {
+fn prepped(dir: &Path) -> (Config, SiteDb, pipeline::Prep) {
     let cfg = Config::load(&dir.join("grackle.toml")).expect("the config loads");
     let mut db = grackle_source::load(&cfg).expect("the site loads");
-    let (prep, _) = build::prepare(&cfg, &mut db, None).expect("the prepasses run");
+    let (prep, _) = pipeline::prepare(&cfg, &mut db, None).expect("the prepasses run");
     (cfg, db, prep)
 }
 

@@ -5,9 +5,9 @@ pub mod script;
 pub mod search;
 pub mod sitemap;
 
-use crate::model::Route;
 use crate::passes::Ctx;
 use anyhow::Result;
+use grackle_model::Route;
 
 pub(crate) fn fold(ctx: &Ctx, r: &Route) -> Result<Option<Vec<u8>>> {
     let Some(view) = &r.view else { return Ok(None) };

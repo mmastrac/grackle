@@ -1,4 +1,10 @@
-use grackle_core::{build, config, debug, embed, filter, model, serve, store, urls, views};
+use grackle_core::pipeline;
+use grackle_db::filter;
+use grackle_graph::embed;
+use grackle_inspect::{debug, urls};
+use grackle_model as model;
+use grackle_serve::serve;
+use grackle_source::{config, store, views};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
@@ -194,7 +200,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let cfg = config::Config::load_profile(&cli.config, profile.as_deref())?;
-    let mut db = grackle_core::load(&cfg).context("loading site database")?;
+    let mut db = grackle_source::load(&cfg).context("loading site database")?;
     let total_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     match cli.cmd {
@@ -217,7 +223,7 @@ fn main() -> Result<()> {
         }
         Cmd::Build { out } => {
             let t = std::time::Instant::now();
-            let s = build::build(&cfg, &mut db, &out)?;
+            let s = pipeline::build(&cfg, &mut db, &out)?;
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             println!("built {} in {:.0}ms", out.display(), ms);
             println!("  posts     {}", s.posts);
@@ -247,7 +253,7 @@ fn main() -> Result<()> {
         } => {
             let mut prefixes = exempt;
             prefixes.push("/static/".to_string());
-            let (out_map, _) = build::render_site(&cfg, &mut db)?;
+            let (out_map, _) = pipeline::render_site(&cfg, &mut db)?;
             let ours = urls::parity_set(out_map.keys().cloned(), &prefixes);
             let reference = urls::parity_set(
                 urls::urls_in_dir(&against)
@@ -467,7 +473,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
         }
         Query::Search { query, limit } => {
             let docs =
-                build::search_docs(cfg, db, |p| store::read_body(&p.path).unwrap_or_default());
+                pipeline::search_docs(cfg, db, |p| store::read_body(&p.path).unwrap_or_default());
             let (index, _) = grackle_search_core::build_index(&docs);
             let q = query.join(" ");
             for (url, store) in index.search(&q, limit) {

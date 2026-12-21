@@ -2,12 +2,12 @@ use anyhow::Result;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::config::{Config, View};
-use crate::markdown::Doc;
-use crate::model::{Route, SiteDb};
 use crate::pipeline::{Backlink, PageBody, SiteOutput, Stats};
-use crate::render::Site;
-use crate::theme;
+use grackle_assemble::render::Site;
+use grackle_assemble::theme;
+use grackle_markup::markdown::Doc;
+use grackle_model::{Route, SiteDb};
+use grackle_source::config::{Config, View};
 
 pub mod listing;
 pub mod preview;
@@ -17,18 +17,18 @@ pub struct Ctx<'a> {
     pub db: &'a SiteDb,
     pub site: &'a Site<'a>,
     pub themes: &'a theme::Themes,
-    pub thumbs: &'a crate::thumbs::Renditions,
+    pub thumbs: &'a grackle_media::thumbs::Renditions,
     pub bodies: &'a HashMap<grackle_db::Key, Doc>,
     pub page_bodies: &'a HashMap<String, PageBody>,
-    pub linkspace: &'a crate::links::LinkSpace,
+    pub linkspace: &'a grackle_graph::links::LinkSpace,
     pub backlinks: &'a HashMap<String, Vec<Backlink>>,
-    pub rel_groups: &'a HashMap<String, Vec<crate::relate::Group>>,
-    pub css_urls: &'a crate::assets::CssUrls,
+    pub rel_groups: &'a HashMap<String, Vec<grackle_graph::relate::Group>>,
+    pub css_urls: &'a grackle_assemble::assets::CssUrls,
     pub root: PathBuf,
     pub profile: Option<&'a str>,
-    pub metas: &'a crate::render::Metas,
-    pub attrs: &'a crate::render::HtmlAttrs,
-    pub objects: std::collections::HashSet<&'a crate::model::Key>,
+    pub metas: &'a grackle_assemble::render::Metas,
+    pub attrs: &'a grackle_assemble::render::HtmlAttrs,
+    pub objects: std::collections::HashSet<&'a grackle_model::Key>,
     pub chrome: &'a preview::ChromeFacts,
 }
 
@@ -42,9 +42,9 @@ impl<'a> Ctx<'a> {
     }
 
     pub fn asset_of(&self, src: &str) -> String {
-        crate::thumbs::default_of(self.thumbs, src)
+        grackle_media::thumbs::default_of(self.thumbs, src)
             .map(|t| t.url.clone())
-            .unwrap_or_else(|| preview::asset_url(&self.cfg.site.baseurl, src))
+            .unwrap_or_else(|| grackle_assemble::assets::asset_url(&self.cfg.site.baseurl, src))
     }
 
     pub fn root_path(&self) -> &Path {

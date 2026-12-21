@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use crate::markdown::Doc;
-use crate::model::{Row, SiteDb};
 use crate::pipeline::bodies;
 use crate::pipeline::types::PageBody;
-use crate::render::{self, Site};
+use grackle_assemble::render::{self, Site};
+use grackle_markup::markdown::Doc;
+use grackle_model::{Row, SiteDb};
 
 fn expand_urls(html: &str, url: &str) -> String {
     let re = regex::Regex::new(r#"(\s+(?:href|src)\s*=\s*["'])(/[^/>][^"'>]*)"#).unwrap();
@@ -100,7 +100,7 @@ pub(crate) fn one(
     site: &Site<'_>,
     bodies: &HashMap<grackle_db::Key, Doc>,
     page_bodies: &HashMap<String, PageBody>,
-    r: &crate::model::Route,
+    r: &grackle_model::Route,
 ) -> Vec<u8> {
     let entries: Vec<(&Row, &str)> = r
         .members

@@ -73,7 +73,7 @@ fn a_site_field_joins_the_base_fields() {
         ["embedding", "hero", "lede", "outline", "queryable"],
         "the site's field joins the base's"
     );
-    let out = grackle_core::build::render_site(&cfg, &mut grackle_source::load(&cfg).unwrap())
+    let out = grackle_core::pipeline::render_site(&cfg, &mut grackle_source::load(&cfg).unwrap())
         .unwrap()
         .0;
     let map = String::from_utf8_lossy(out.get("/sitemap.xml").expect("a sitemap")).to_string();

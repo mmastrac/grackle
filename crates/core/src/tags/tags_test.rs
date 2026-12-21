@@ -57,8 +57,8 @@ fn image_uses_thumbnail_url_when_present() {
     assert!(out.contains("width='640' height='480'"), "{out}");
 }
 
-fn thumb(url: &str, dims: Option<(u32, u32)>) -> crate::thumbs::Thumb {
-    crate::thumbs::Thumb {
+fn thumb(url: &str, dims: Option<(u32, u32)>) -> grackle_media::thumbs::Thumb {
+    grackle_media::thumbs::Thumb {
         cache_path: std::path::PathBuf::new(),
         address: url.to_string(),
         url: url.to_string(),
@@ -246,7 +246,7 @@ fn an_includes_widgets_count_as_used() {
     let mut w = std::collections::BTreeMap::new();
     w.insert(
         "note".to_string(),
-        crate::config::WidgetDef {
+        grackle_source::config::WidgetDef {
             template: "<n>{body}</n>".to_string(),
             head: Some("<link rel=\"note\">".to_string()),
         },

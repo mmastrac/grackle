@@ -1,0 +1,16 @@
+[package]
+name = "grackle-media"
+version = "0.1.0"
+edition = "2021"
+description = "Fonts and image thumbnails"
+
+[dependencies]
+grackle-source = { workspace = true }
+grackle-model = { workspace = true }
+anyhow = { workspace = true }
+blake3 = "1"
+image = "0.25"
+rayon = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+ureq = "3"

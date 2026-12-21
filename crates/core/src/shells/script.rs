@@ -2,11 +2,11 @@ use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::markdown::Doc;
-use crate::model::SiteDb;
 use crate::pipeline::bodies;
 use crate::pipeline::types::PageBody;
-use crate::render::{self, Site};
+use grackle_assemble::render::{self, Site};
+use grackle_markup::markdown::Doc;
+use grackle_model::SiteDb;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn one(
@@ -15,7 +15,7 @@ pub(crate) fn one(
     bodies: &HashMap<grackle_db::Key, Doc>,
     page_bodies: &HashMap<String, PageBody>,
     root: &Path,
-    r: &crate::model::Route,
+    r: &grackle_model::Route,
     view: &str,
     shell: &str,
     command: &str,
@@ -51,8 +51,8 @@ pub(crate) fn one(
         .with_context(|| format!("view {view}: script shell {shell:?} ({command})"))
 }
 
-fn field_json(v: &crate::filter::Value) -> serde_json::Value {
-    use crate::filter::Value as V;
+fn field_json(v: &grackle_db::filter::Value) -> serde_json::Value {
+    use grackle_db::filter::Value as V;
     match v {
         V::Str(s) => serde_json::json!(s),
         V::Int(i) => serde_json::json!(i),

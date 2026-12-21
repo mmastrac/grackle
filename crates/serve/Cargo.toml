@@ -1,0 +1,21 @@
+[package]
+name = "grackle-serve"
+version = "0.1.0"
+edition = "2021"
+description = "The development server"
+
+[dependencies]
+grackle-assemble = { workspace = true }
+grackle-core = { workspace = true }
+grackle-graph = { workspace = true }
+grackle-inspect = { workspace = true }
+grackle-markup = { workspace = true }
+grackle-model = { workspace = true }
+grackle-source = { workspace = true }
+anyhow = { workspace = true }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+keepcalm = "0.6.0"
+notify = "8"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync", "time"] }

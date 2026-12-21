@@ -104,7 +104,7 @@ fn a_marker_reaches_a_former_object_row() {
     let img = row(&db, "gallery/private.png");
     assert_eq!(
         img.fields.get("noindex"),
-        Some(&grackle_core::filter::Value::Bool(true)),
+        Some(&grackle_db::filter::Value::Bool(true)),
         "the row carries the declared field the marker set"
     );
 }
@@ -165,7 +165,7 @@ fn an_image_is_not_a_translation_of_itself() {
 fn config_err(dir: &Path) -> String {
     format!(
         "{:#}",
-        grackle_core::config::Config::load(&dir.join("grackle.toml"))
+        grackle_source::config::Config::load(&dir.join("grackle.toml"))
             .expect_err("the config must not load")
     )
 }

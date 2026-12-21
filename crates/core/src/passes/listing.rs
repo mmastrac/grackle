@@ -1,16 +1,16 @@
 use anyhow::{Context, Result};
 
 use super::{Ctx, Pass};
-use crate::assemble::chain;
-use crate::config::View;
-use crate::model::Route;
-use crate::parts;
 use crate::passes::preview::{
     axes_part, chrome_input, fill_link_resolver, member_rows, pagination_parts, resolve_view_theme,
     route_intro,
 };
 use crate::pipeline::{SiteOutput, Stats};
-use crate::render;
+use grackle_assemble::chain;
+use grackle_assemble::parts;
+use grackle_assemble::render;
+use grackle_model::Route;
+use grackle_source::config::View;
 
 pub struct Listing;
 
@@ -33,9 +33,9 @@ impl Pass for Listing {
         });
         let row_thm = ctx.themes.get(theme_name)?;
         let resolve_asset = |src: &str| {
-            crate::thumbs::default_of(ctx.thumbs, src)
+            grackle_media::thumbs::default_of(ctx.thumbs, src)
                 .map(|t| t.url.clone())
-                .unwrap_or_else(|| crate::passes::preview::asset_url(&cfg.site.baseurl, src))
+                .unwrap_or_else(|| grackle_assemble::assets::asset_url(&cfg.site.baseurl, src))
         };
         let items = member_rows(
             cfg,
@@ -49,7 +49,8 @@ impl Pass for Listing {
             ctx.page_bodies,
             |k| ctx.objects.contains(k),
         )?;
-        let (title, trail) = crate::trails::listing_title_and_trail(cfg, ctx.db, view, v, r)?;
+        let (title, trail) =
+            grackle_graph::trails::listing_title_and_trail(cfg, ctx.db, view, v, r)?;
         let pagination = pagination_parts(cfg, ctx.db, view, v, r)?;
         let loc = ctx.pairing_member(r);
         let intro = route_intro(cfg, v, view, r, ctx.linkspace, loc.as_str())?;
@@ -59,19 +60,19 @@ impl Pass for Listing {
             .context("listing pass only sees layouted views")?;
         let content = match layout {
             "tree" => {
-                let rows: Vec<&crate::model::Row> = r
+                let rows: Vec<&grackle_model::Row> = r
                     .members
                     .iter()
                     .filter_map(|k| ctx.db.rows.get(k))
                     .collect();
-                let outline_of = |row: &crate::model::Row| -> Vec<crate::outline::Node> {
-                    let doc = ctx
-                        .bodies
-                        .get(&row.key)
-                        .or_else(|| ctx.page_bodies.get(&row.url).and_then(|pb| pb.doc.as_ref()));
-                    doc.map(|d| crate::outline::heading_tree(&d.headings(), 2, 3))
-                        .unwrap_or_default()
-                };
+                let outline_of =
+                    |row: &grackle_model::Row| -> Vec<grackle_assemble::outline::Node> {
+                        let doc = ctx.bodies.get(&row.key).or_else(|| {
+                            ctx.page_bodies.get(&row.url).and_then(|pb| pb.doc.as_ref())
+                        });
+                        doc.map(|d| grackle_assemble::outline::heading_tree(&d.headings(), 2, 3))
+                            .unwrap_or_default()
+                    };
                 chain::tree_faces(
                     chain::TreeSpec {
                         view,

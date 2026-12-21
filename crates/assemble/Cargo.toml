@@ -1,0 +1,19 @@
+[package]
+name = "grackle-assemble"
+version = "0.1.0"
+edition = "2021"
+description = "Binds rows into theme fragments and page heads"
+
+[dependencies]
+grackle-db = { workspace = true }
+grackle-graph = { workspace = true }
+grackle-markup = { workspace = true }
+grackle-media = { workspace = true }
+grackle-model = { workspace = true }
+grackle-source = { workspace = true }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+grass = "0.13"
+serde = { workspace = true }
+serde_json = "1"
+toml = { workspace = true }

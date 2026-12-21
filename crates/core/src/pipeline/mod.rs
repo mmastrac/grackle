@@ -2,12 +2,12 @@ use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use crate::config::Config;
-use crate::markdown::Doc;
-use crate::model::SiteDb;
 use crate::passes::preview;
-use crate::render::{self, Site};
-use crate::theme;
+use grackle_assemble::render::{self, Site};
+use grackle_assemble::theme;
+use grackle_markup::markdown::Doc;
+use grackle_model::SiteDb;
+use grackle_source::config::Config;
 
 pub mod bodies;
 pub mod emit;
@@ -17,7 +17,6 @@ pub mod pull;
 pub mod types;
 
 pub use crate::shells::search::search_docs;
-pub(crate) use preview::asset_url;
 pub(crate) use types::Backlink;
 pub use types::{PageBody, SiteOutput, Stats};
 
@@ -39,10 +38,10 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 pub fn build(cfg: &Config, db: &mut SiteDb, out: &Path) -> Result<Stats> {
     let cache = cfg.root().join("_cache/embeddings");
-    if let Ok(l) = crate::embed::load(db, cfg, &cache) {
+    if let Ok(l) = grackle_graph::embed::load(db, cfg, &cache) {
         if !l.pending.is_empty() {
             println!("grackle: embedding {} changed posts…", l.pending.len());
-            if let Err(e) = crate::embed::embed_pending(&cache, &l.pending) {
+            if let Err(e) = grackle_graph::embed::embed_pending(&cache, &l.pending) {
                 eprintln!("grackle: embedding failed, using stale/absent vectors: {e:#}");
             }
         }
@@ -100,13 +99,13 @@ pub struct Prep {
     pub metas: render::Metas,
     pub attrs: render::HtmlAttrs,
     pub themes: theme::Themes,
-    pub thumbs: crate::thumbs::Renditions,
+    pub thumbs: grackle_media::thumbs::Renditions,
     pub bodies: HashMap<grackle_db::Key, Doc>,
     pub page_bodies: HashMap<String, PageBody>,
-    pub linkspace: crate::links::LinkSpace,
+    pub linkspace: grackle_graph::links::LinkSpace,
     pub backlinks: HashMap<String, Vec<Backlink>>,
-    pub rel_groups: HashMap<String, Vec<crate::relate::Group>>,
-    pub css_urls: crate::assets::CssUrls,
+    pub rel_groups: HashMap<String, Vec<grackle_graph::relate::Group>>,
+    pub css_urls: grackle_assemble::assets::CssUrls,
     pub chrome: preview::ChromeFacts,
     pub base: SiteOutput,
 }
@@ -192,26 +191,26 @@ pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Resu
             Some((_, a)) => a.values.iter().map(String::as_str).collect(),
             None => Vec::new(),
         };
-        crate::slots::check_chrome_fills(themes.fills(), &root)?;
+        grackle_assemble::slots::check_chrome_fills(themes.fills(), &root)?;
         let mut known = themes.identity_slots();
         known.push("chrome");
-        for w in crate::slots::unknown_stems(themes.fills(), &known, &locales) {
+        for w in grackle_assemble::slots::unknown_stems(themes.fills(), &known, &locales) {
             eprintln!("grackle: {w}");
             db.warnings.push(w);
         }
     }
 
-    let linkspace = crate::links::LinkSpace::new(cfg, db, &root);
+    let linkspace = grackle_graph::links::LinkSpace::new(cfg, db, &root);
     let bodies = bodies::render_bodies(cfg, db, &thumbs, &linkspace)?;
     let page_bodies = bodies::render_page_bodies(cfg, db, &site, &themes, &thumbs, &linkspace)?;
 
     let (backlinks, links_to) = prepass::backlinks_map(db, &bodies, &page_bodies, &cfg.site.url);
 
-    let loaded = match crate::embed::load(db, cfg, &root.join("_cache/embeddings")) {
+    let loaded = match grackle_graph::embed::load(db, cfg, &root.join("_cache/embeddings")) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("grackle: embeddings unavailable, skipping related posts: {e:#}");
-            crate::embed::Loaded {
+            grackle_graph::embed::Loaded {
                 keys: Vec::new(),
                 vectors: Vec::new(),
                 pending: Vec::new(),
@@ -220,8 +219,8 @@ pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Resu
     };
     stats.embed_pending = loaded.pending;
 
-    let rel_groups: HashMap<String, Vec<crate::relate::Group>> = {
-        let relate = crate::relate::Engine::new(
+    let rel_groups: HashMap<String, Vec<grackle_graph::relate::Group>> = {
+        let relate = grackle_graph::relate::Engine::new(
             cfg,
             db,
             &loaded.keys,

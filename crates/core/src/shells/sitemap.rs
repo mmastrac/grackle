@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
-use crate::model::SiteDb;
-use crate::render::{self, Site};
+use grackle_assemble::render::{self, Site};
+use grackle_model::SiteDb;
 
 pub fn xml(entries: &[(String, Option<String>)]) -> String {
     let mut s = String::with_capacity(64 * 1024);
@@ -19,7 +19,7 @@ pub fn xml(entries: &[(String, Option<String>)]) -> String {
     s
 }
 
-pub(crate) fn one(db: &SiteDb, site: &Site<'_>, fold: &crate::model::Route) -> Vec<u8> {
+pub(crate) fn one(db: &SiteDb, site: &Site<'_>, fold: &grackle_model::Route) -> Vec<u8> {
     let entries: Vec<(String, Option<String>)> = fold
         .route_members
         .iter()
