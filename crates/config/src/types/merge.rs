@@ -86,7 +86,7 @@ pub(crate) fn project(
         None if name == "dev" => return Ok((merged, toml::Table::new(), Vec::new())),
         None => anyhow::bail!(
             "unknown profile {name:?} — declared: {}",
-            crate::config::known_profiles(declared).join(", ")
+            crate::known_profiles(declared).join(", ")
         ),
     };
     let Some(body) = body.as_table() else {

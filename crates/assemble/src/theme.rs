@@ -5,8 +5,8 @@ use super::binder::{self, Fragments, Source};
 use super::parts::{Part, PartMap, PartType, Schemas};
 use crate::base;
 use crate::slots::SlotFills;
+use grackle_config::NotContent;
 use grackle_media::fonts::{FontDecl, FontDef};
-use grackle_source::store::NotContent;
 
 pub struct Theme {
     pub fragments: Fragments,
@@ -207,7 +207,7 @@ impl Themes {
     pub fn load_all(
         themes_dir: &Path,
         site_root: &Path,
-        fields: &[(String, grackle_source::schema::FieldType)],
+        fields: &[(String, grackle_config::schema::FieldType)],
         site_theme: Option<&str>,
         not: &NotContent,
     ) -> Result<Themes> {
@@ -375,7 +375,7 @@ fn resolve_chain(
 impl Theme {
     pub fn null(
         site_root: &Path,
-        fields: &[(String, grackle_source::schema::FieldType)],
+        fields: &[(String, grackle_config::schema::FieldType)],
         not: &NotContent,
     ) -> Result<Theme> {
         let manifest = Manifest::parse(base::manifest(), "the base theme", None)?;
@@ -392,7 +392,7 @@ impl Theme {
     pub fn load_chain(
         members: &[(&str, &Path, &Manifest)],
         site_root: &Path,
-        fields: &[(String, grackle_source::schema::FieldType)],
+        fields: &[(String, grackle_config::schema::FieldType)],
         not: &NotContent,
     ) -> Result<Theme> {
         let mut prepped: Vec<(ChainMember, Vec<Source>)> = Vec::new();
@@ -456,7 +456,7 @@ impl Theme {
     fn assemble(
         mut members: Vec<(ChainMember, Vec<Source>)>,
         site_root: &Path,
-        fields: &[(String, grackle_source::schema::FieldType)],
+        fields: &[(String, grackle_config::schema::FieldType)],
         what: &str,
         manifest: Manifest,
         not: &NotContent,

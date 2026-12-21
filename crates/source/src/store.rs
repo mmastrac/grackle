@@ -2,6 +2,8 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+use grackle_config::{NotContent, THEMES};
+
 #[derive(Debug, Default, Deserialize, Clone)]
 pub(crate) struct FrontMatter {
     pub title: Option<String>,
@@ -101,61 +103,6 @@ fn walker(root: &Path, gitignore: bool) -> ignore::WalkBuilder {
 
 fn is_git_dir(e: &ignore::DirEntry) -> bool {
     e.file_type().is_some_and(|t| t.is_dir()) && e.file_name() == ".git"
-}
-
-pub const THEMES: &str = "themes";
-
-#[derive(Clone)]
-pub struct NotContent {
-    exclude: globset::GlobSet,
-    include: globset::GlobSet,
-}
-
-impl NotContent {
-    pub fn new(exclude: globset::GlobSet, include: globset::GlobSet) -> NotContent {
-        NotContent { exclude, include }
-    }
-
-    pub fn none() -> NotContent {
-        NotContent {
-            exclude: globset::GlobSet::empty(),
-            include: globset::GlobSet::empty(),
-        }
-    }
-
-    pub fn from_globs(exclude: &[&str], include: &[&str]) -> Result<NotContent> {
-        fn set(pats: &[&str]) -> Result<globset::GlobSet> {
-            let mut b = globset::GlobSetBuilder::new();
-            for p in pats {
-                b.add(globset::Glob::new(p).with_context(|| format!("bad glob {p:?}"))?);
-            }
-            Ok(b.build()?)
-        }
-        Ok(NotContent {
-            exclude: set(exclude)?,
-            include: set(include)?,
-        })
-    }
-
-    pub fn included(&self, rel: &Path) -> bool {
-        self.include.is_match(rel)
-    }
-
-    pub fn included_dir(&self, rel: &Path) -> bool {
-        self.include.is_match(rel) || self.include.is_match(rel.join(""))
-    }
-
-    pub fn keeps(&self, rel: &Path) -> bool {
-        rel.as_os_str().is_empty() || self.include.is_match(rel) || !self.exclude.is_match(rel)
-    }
-
-    pub fn keeps_dir(&self, rel: &Path) -> bool {
-        let below = rel.join("");
-        rel.as_os_str().is_empty()
-            || self.include.is_match(rel)
-            || self.include.is_match(&below)
-            || !(self.exclude.is_match(rel) || self.exclude.is_match(&below))
-    }
 }
 
 pub(crate) fn walker_declarations(

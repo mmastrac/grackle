@@ -4,6 +4,7 @@ members = ["crates/*"]
 default-members = [
     "crates/assemble",
     "crates/cli",
+    "crates/config",
     "crates/core",
     "crates/db",
     "crates/graph",
@@ -24,6 +25,7 @@ grackle-inspect = { path = "crates/inspect" }
 grackle-markup = { path = "crates/markup" }
 grackle-media = { path = "crates/media" }
 grackle-serve = { path = "crates/serve" }
+grackle-config = { path = "crates/config" }
 grackle-core = { path = "crates/core" }
 grackle-db = { path = "crates/db" }
 grackle-model = { path = "crates/model" }

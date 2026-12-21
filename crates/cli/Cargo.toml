@@ -9,6 +9,7 @@ name = "grackle"
 path = "src/main.rs"
 
 [dependencies]
+grackle-config = { workspace = true }
 grackle-core = { workspace = true }
 grackle-db = { workspace = true }
 grackle-graph = { workspace = true }

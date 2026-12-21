@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use grackle_source::config::Config;
+use grackle_config::Config;
 
 #[test]
 fn examples_build() {

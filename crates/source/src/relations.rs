@@ -6,8 +6,8 @@ use grackle_model::{
     two_row_schema, Pool, RelLabel, Relation, SiteDb, DERIVED_RELATIONS, WALK_RELATIONS,
 };
 
-use crate::config::{Config, LocalizedStr, RelationCfg};
-use crate::schema::Schemas;
+use grackle_config::schema::Schemas;
+use grackle_config::{Config, LocalizedStr, RelationCfg};
 
 pub(crate) fn build_relations(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Result<()> {
     let mut out: BTreeMap<String, Vec<Relation>> = BTreeMap::new();

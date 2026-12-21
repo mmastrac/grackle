@@ -282,7 +282,7 @@ pub(crate) fn cascade(fields: &schema::Fields, whose: &Path) -> Result<Cascaded>
     };
     let shell = text("shell");
     if let Some(sh) = shell.as_deref() {
-        crate::shell::check_row(sh, whose)?;
+        grackle_config::shell::check_row(sh, whose)?;
     }
     Ok(Cascaded {
         theme: text("theme"),

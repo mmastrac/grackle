@@ -9,8 +9,8 @@ use crate::pipeline::{SiteOutput, Stats};
 use grackle_assemble::chain;
 use grackle_assemble::parts;
 use grackle_assemble::render;
+use grackle_config::View;
 use grackle_model::Route;
-use grackle_source::config::View;
 
 pub(crate) struct Listing;
 

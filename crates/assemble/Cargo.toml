@@ -5,6 +5,7 @@ edition = "2021"
 description = "Binds rows into theme fragments and page heads"
 
 [dependencies]
+grackle-config = { workspace = true }
 grackle-db = { workspace = true }
 grackle-graph = { workspace = true }
 grackle-markup = { workspace = true }

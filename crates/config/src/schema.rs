@@ -28,7 +28,7 @@ impl FieldType {
         })
     }
 
-    pub(crate) fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
             FieldType::Str => "string",
             FieldType::Int => "int",
@@ -418,11 +418,11 @@ fn parse_records_fields(table: &toml::Table, name: &str, whose: &str) -> Result<
     Ok(FieldType::Records { fields })
 }
 
-pub(crate) fn site_fields(table: &toml::Table, whose: &str) -> Result<BTreeMap<String, FieldType>> {
+pub fn site_fields(table: &toml::Table, whose: &str) -> Result<BTreeMap<String, FieldType>> {
     Ok(parse_fields(table.clone(), whose, &grackle_model::row_schema())?.0)
 }
 
-pub(crate) fn apply_defaults(
+pub fn apply_defaults(
     schema: &BTreeMap<&str, FieldType>,
     defaults: &BTreeMap<&str, &toml::Value>,
     fields: &mut Fields,
@@ -445,7 +445,7 @@ pub(crate) fn apply_defaults(
     Ok(())
 }
 
-pub(crate) fn apply_schema_defaults(
+pub fn apply_schema_defaults(
     schema: &BTreeMap<&str, FieldType>,
     defaults: &BTreeMap<&str, &toml::Value>,
     fields: &mut Fields,
@@ -462,7 +462,7 @@ pub(crate) fn apply_schema_defaults(
     Ok(())
 }
 
-pub(crate) fn force(
+pub fn force(
     forced: &BTreeMap<String, toml::Value>,
     schema: &BTreeMap<&str, FieldType>,
     fields: &mut Fields,
@@ -483,11 +483,11 @@ pub(crate) fn force(
     Ok(())
 }
 
-pub(crate) fn knowns(schema: &BTreeMap<&str, FieldType>) -> String {
+pub fn knowns(schema: &BTreeMap<&str, FieldType>) -> String {
     schema.keys().copied().collect::<Vec<_>>().join(", ")
 }
 
-pub(crate) fn write_typed(
+pub fn write_typed(
     ty: FieldType,
     name: &str,
     v: &toml::Value,
@@ -503,7 +503,7 @@ pub(crate) fn list_from_words(s: &str) -> Vec<String> {
     s.split_whitespace().map(String::from).collect()
 }
 
-pub(crate) fn typed(ty: &FieldType, name: &str, v: &toml::Value, whose: &str) -> Result<Value> {
+pub fn typed(ty: &FieldType, name: &str, v: &toml::Value, whose: &str) -> Result<Value> {
     Ok(match (ty, v) {
         (FieldType::Str | FieldType::Image, toml::Value::String(s)) => Value::Str(s.clone()),
         (FieldType::Date, toml::Value::String(s)) => Value::Str(date_str(s, name, whose)?),
@@ -665,18 +665,13 @@ pub fn validate(
     Ok(out)
 }
 
-pub(crate) fn cascade_front(
+pub fn cascade_front(
     schema: &BTreeMap<&str, FieldType>,
-    front: &crate::store::FrontMatter,
+    front: [(&str, Option<&str>); 3],
     fields: &mut Fields,
     path: &Path,
 ) -> Result<()> {
-    let typed_front: [(&str, Option<Value>); 3] = [
-        ("theme", front.theme.clone().map(Value::Str)),
-        ("shell", front.shell.clone().map(Value::Str)),
-        ("slot", front.slot.clone().map(Value::Str)),
-    ];
-    for (name, value) in typed_front {
+    for (name, value) in front {
         let Some(value) = value else { continue };
         if !schema.contains_key(name) {
             bail!(
@@ -686,7 +681,9 @@ pub(crate) fn cascade_front(
                 knowns(schema)
             );
         }
-        fields.values.insert(name.to_string(), value);
+        fields
+            .values
+            .insert(name.to_string(), Value::Str(value.to_string()));
     }
     Ok(())
 }

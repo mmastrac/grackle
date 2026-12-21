@@ -1,8 +1,8 @@
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 
-use crate::config::{Config, Query, View};
-use crate::schema::Schemas;
+use grackle_config::schema::Schemas;
+use grackle_config::{Config, Query, View};
 use grackle_db::filter;
 use grackle_db::group::{key_combos, SortKey};
 use grackle_db::template;
@@ -75,7 +75,7 @@ fn partition_values<'a>(cfg: &'a Config, v: &View) -> Vec<&'a str> {
 
 fn view_fields_at(
     v: &View,
-    route_schema: &BTreeMap<String, crate::schema::FieldType>,
+    route_schema: &BTreeMap<String, grackle_config::schema::FieldType>,
     cfg: &Config,
     axis_value: &str,
 ) -> anyhow::Result<BTreeMap<String, filter::Value>> {
@@ -174,28 +174,32 @@ pub(crate) fn build_adjacency(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) 
 
 fn view_fields(
     v: &View,
-    schema: &BTreeMap<String, crate::schema::FieldType>,
+    schema: &BTreeMap<String, grackle_config::schema::FieldType>,
 ) -> anyhow::Result<BTreeMap<String, filter::Value>> {
     let mut f = BTreeMap::new();
     for (name, raw) in &v.route_fields {
         let ty = schema.get(name.as_str()).cloned().with_context(|| {
             format!("view route field {name:?} was not validated against [schema]")
         })?;
-        f.insert(name.clone(), crate::schema::typed(&ty, name, raw, "view")?);
+        f.insert(
+            name.clone(),
+            grackle_config::schema::typed(&ty, name, raw, "view")?,
+        );
     }
     f.insert(
         "shell".to_string(),
         filter::Value::Str(
             v.shell
                 .clone()
-                .unwrap_or_else(|| crate::shell::VIEW_DEFAULT.to_string()),
+                .unwrap_or_else(|| grackle_config::shell::VIEW_DEFAULT.to_string()),
         ),
     );
     Ok(f)
 }
 
 pub(crate) fn build_views(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Result<()> {
-    let route_schema = crate::schema::site_fields(&cfg.schema.decls, "grackle.toml [schema]")?;
+    let route_schema =
+        grackle_config::schema::site_fields(&cfg.schema.decls, "grackle.toml [schema]")?;
     for (name, v) in &cfg.views {
         if v.reads_all_outputs() {
             continue;
@@ -268,7 +272,7 @@ fn axis_member_combos(cfg: &Config, name: &str, v: &View) -> Result<Vec<Vec<Axis
             .route
             .iter()
             .chain(v.routes.iter())
-            .any(|t| crate::load::spends(t, axis_name))
+            .any(|t| grackle_config::spends(t, axis_name))
         {
             bail!(
                 "view {name}: axis = {axis_name:?} but no path spends it — give the \
@@ -304,7 +308,7 @@ fn build_view(
     q: &Query,
     base: Base,
     axis_members: Vec<AxisMember>,
-    route_schema: &BTreeMap<String, crate::schema::FieldType>,
+    route_schema: &BTreeMap<String, grackle_config::schema::FieldType>,
 ) -> Result<()> {
     let Base {
         schema,
@@ -452,19 +456,19 @@ fn build_view(
                     }
                 })
             };
-            let mut coords: Vec<crate::load::Coord> = axis_members
+            let mut coords: Vec<grackle_config::Coord> = axis_members
                 .iter()
-                .map(|m| crate::load::Coord {
+                .map(|m| grackle_config::Coord {
                     axis: &m.axis,
                     value: &m.value,
                     canonical: m.canonical,
                 })
                 .collect();
-            coords.extend(crate::load::pairing_coord(cfg, &tmpls, axis_value));
+            coords.extend(grackle_config::pairing_coord(cfg, &tmpls, axis_value));
             let pick = |cands: &[&str], n: Option<usize>| -> Result<String> {
                 let rendered: Vec<String> =
                     cands.iter().map(|t| render(t, n)).collect::<Result<_>>()?;
-                crate::load::select_path(&rendered, &coords)
+                grackle_config::select_path(&rendered, &coords)
             };
             match v.paginate.map(|p| p.max(1)) {
                 Some(per) => {
@@ -535,7 +539,8 @@ fn declared_filter(name: &str, q: &Query, schema: &filter::Schema) -> Result<fil
 }
 
 pub(crate) fn build_pool_folds(cfg: &Config, db: &mut SiteDb) -> Result<()> {
-    let route_schema = crate::schema::site_fields(&cfg.schema.decls, "grackle.toml [schema]")?;
+    let route_schema =
+        grackle_config::schema::site_fields(&cfg.schema.decls, "grackle.toml [schema]")?;
     for (name, v) in &cfg.views {
         if !v.reads_all_outputs() {
             continue;

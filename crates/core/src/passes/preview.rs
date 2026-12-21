@@ -4,8 +4,8 @@ use std::path::Path;
 use crate::pipeline::types::PageBody;
 use grackle_assemble::parts;
 use grackle_assemble::theme;
+use grackle_config::{Collection, Config, View};
 use grackle_model::{Route, SiteDb};
-use grackle_source::config::{Collection, Config, View};
 
 pub struct ChromeFacts {
     search: bool,
@@ -431,7 +431,7 @@ fn render_config_prose(
     linkspace: &grackle_graph::links::LinkSpace,
     locale: &str,
     source: &str,
-    text: &grackle_source::config::LocalizedStr,
+    text: &grackle_config::LocalizedStr,
 ) -> Result<Option<String>> {
     let text = cfg.i18n_text(text, locale);
     let doc = grackle_markup::markdown::render_doc_with(text, &|form, href| {

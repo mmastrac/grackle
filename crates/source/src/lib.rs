@@ -1,12 +1,7 @@
-pub mod config;
-pub mod filename;
 pub mod git;
 pub mod load;
 pub mod markers;
 pub mod relations;
-pub mod schema;
-mod shape;
-pub mod shell;
 pub mod sidecar;
 pub mod store;
 pub mod views;

@@ -1,10 +1,11 @@
+use grackle_config as config;
 use grackle_core::pipeline;
 use grackle_db::filter;
 use grackle_graph::embed;
 use grackle_inspect::{debug, urls};
 use grackle_model as model;
 use grackle_serve::serve;
-use grackle_source::{config, store, views};
+use grackle_source::{store, views};
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};

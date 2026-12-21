@@ -3,10 +3,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
+use grackle_config::{select_path, spends, Coord};
+use grackle_config::{Config, LinkPolicy};
 use grackle_markup::util::decode_url;
 use grackle_model::SiteDb;
-use grackle_source::config::{Config, LinkPolicy};
-use grackle_source::load::{select_path, spends, Coord};
 
 use grackle_markup::Cite;
 
@@ -41,7 +41,7 @@ impl MemberKey {
 
 struct AxisSel<'a> {
     name: &'a str,
-    axis: &'a grackle_source::config::Axis,
+    axis: &'a grackle_config::Axis,
     value: &'a str,
 }
 

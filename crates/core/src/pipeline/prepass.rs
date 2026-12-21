@@ -9,9 +9,9 @@ use crate::pipeline::types::{Backlink, PageBody, SiteOutput, Stats};
 use crate::tags;
 use grackle_assemble::assets::is_absolute_url;
 use grackle_assemble::theme;
+use grackle_config::Config;
 use grackle_markup::markdown::Doc;
 use grackle_model::{Ask, Route, SiteDb};
-use grackle_source::config::Config;
 use grackle_source::store::split_front_matter;
 
 pub(crate) fn axis_alternates(

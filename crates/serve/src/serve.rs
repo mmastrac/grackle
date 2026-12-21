@@ -17,12 +17,12 @@ use notify::{EventKind, RecursiveMode, Watcher};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 
+use grackle_config::Config;
+use grackle_config::NotContent;
 use grackle_core::pipeline::{self, SiteOutput};
 use grackle_core::pipeline::{emit, pull};
 use grackle_model::graph::Node;
 use grackle_model::{Key, SiteDb};
-use grackle_source::config::Config;
-use grackle_source::store::NotContent;
 
 enum Reply {
     Bytes(Vec<u8>),

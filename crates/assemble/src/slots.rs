@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use grackle_source::store::{NotContent, THEMES};
+use grackle_config::{NotContent, THEMES};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

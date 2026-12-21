@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 
+use grackle_config::Config;
 use grackle_markup::util::{encode_url, esc};
 use grackle_model::Row;
-use grackle_source::config::Config;
 use std::fmt::Write as _;
 
 use grackle_model::{Alternate, Tag};
@@ -197,7 +197,7 @@ fn head_env(declared: &grackle_db::filter::Schema) -> grackle_db::filter::Schema
 }
 
 pub fn compile_metas(cfg: &Config, declared: &grackle_db::filter::Schema) -> Result<Metas> {
-    use grackle_source::config::HeadEntry;
+    use grackle_config::HeadEntry;
     let env = head_env(declared);
     let route_env = grackle_model::route_schema(declared);
     let mut tags = Vec::new();
@@ -301,7 +301,7 @@ pub fn compile_metas(cfg: &Config, declared: &grackle_db::filter::Schema) -> Res
 }
 
 fn compile_jsonld_map(
-    map: &std::collections::BTreeMap<String, grackle_source::config::JsonLdValue>,
+    map: &std::collections::BTreeMap<String, grackle_config::JsonLdValue>,
     env: &grackle_db::filter::Schema,
     whose: &str,
 ) -> Result<std::collections::BTreeMap<String, JsonLdNode>> {
@@ -314,11 +314,11 @@ fn compile_jsonld_map(
 }
 
 fn compile_jsonld_value(
-    val: &grackle_source::config::JsonLdValue,
+    val: &grackle_config::JsonLdValue,
     env: &grackle_db::filter::Schema,
     whose: &str,
 ) -> Result<JsonLdNode> {
-    use grackle_source::config::JsonLdValue;
+    use grackle_config::JsonLdValue;
     match val {
         JsonLdValue::Expr(src) => {
             let expr =
@@ -475,7 +475,7 @@ pub fn eval_expands<'a>(
     metas: &Metas,
     site: &Site,
     title: &str,
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     mut pool_for: impl FnMut(&str) -> Vec<ExpandMember<'a>>,
 ) -> Vec<Alternate> {
     let mut out = Vec::new();

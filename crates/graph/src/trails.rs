@@ -1,9 +1,9 @@
 use anyhow::{Context, Result};
 
+use grackle_config::{Config, View};
 use grackle_model::{Route, Row, SiteDb};
-use grackle_source::config::{Config, View};
 
-fn crumb_tmpl(v: &View) -> Option<&grackle_source::config::LocalizedStr> {
+fn crumb_tmpl(v: &View) -> Option<&grackle_config::LocalizedStr> {
     v.crumb.as_ref().or(v.title.as_ref())
 }
 
@@ -71,7 +71,7 @@ pub fn listing_title_and_trail(
             None => Some(raw),
         }
     };
-    let text = |t: &grackle_source::config::LocalizedStr| -> Result<String> {
+    let text = |t: &grackle_config::LocalizedStr| -> Result<String> {
         cfg.render_localized(t, loc, &param)
     };
     let title = match &v.title {

@@ -1,6 +1,6 @@
+use grackle_config::Config;
 use grackle_core::pipeline::SiteOutput;
 use grackle_model::{Key, Row, SiteDb};
-use grackle_source::config::Config;
 use std::path::Path;
 
 pub use grackle_testkit::{site, PNG};

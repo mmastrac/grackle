@@ -69,7 +69,7 @@ pub fn wrap(page: Page<'_>, inner: String) -> Result<String> {
 
 pub fn document_page(
     page: Page<'_>,
-    cfg: &grackle_source::config::Config,
+    cfg: &grackle_config::Config,
     row: Option<&Row>,
     doc: PartMap,
     body: &str,

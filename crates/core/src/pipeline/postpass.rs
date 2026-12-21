@@ -3,10 +3,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
+use grackle_config::Config;
 use grackle_markup::markdown::Doc;
 use grackle_markup::util::decode_url;
 use grackle_model::{Route, SiteDb};
-use grackle_source::config::Config;
 
 fn forced_fields(db: &SiteDb) -> Vec<(String, grackle_db::filter::Value)> {
     db.forced_fields

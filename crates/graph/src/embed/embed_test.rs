@@ -5,8 +5,8 @@ fn mkdb(posts: Vec<Row>) -> SiteDb {
     SiteDb::seed(posts)
 }
 
-fn embed_cfg() -> grackle_source::config::Config {
-    grackle_source::config::Config::from_toml(
+fn embed_cfg() -> grackle_config::Config {
+    grackle_config::Config::from_toml(
             "extends = \"none\"\n[site]\nurl=\"u\"\ntitle=\"t\"\nauthor=\"a\"\n\
              [[collections]]\nname=\"posts\"\nsource=\"_posts\"\n\
              [[collections.rules]]\nmatch=\"**\"\nroute=\"/{slug}/\"\n\

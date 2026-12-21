@@ -1,5 +1,4 @@
-use crate::config::effective::{collection_seg, index_seg, Prov, Trace};
-use crate::markers::MarkerDef;
+use crate::effective::{collection_seg, index_seg, Prov, Trace};
 use crate::shape::{annotated, field, Law, Shape, Shaped};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -15,6 +14,12 @@ pub use head::*;
 pub use localized::*;
 pub(crate) use merge::*;
 pub use query::*;
+
+pub type Defaults = BTreeMap<String, toml::Value>;
+
+#[derive(Debug, Deserialize)]
+#[serde(transparent)]
+pub struct MarkerDef(pub Defaults);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,7 +110,7 @@ pub(crate) fn default_extends() -> String {
     "default".to_string()
 }
 
-pub(crate) const BASE: &str = include_str!("../../assets/base.toml");
+pub(crate) const BASE: &str = include_str!("../assets/base.toml");
 
 #[allow(dead_code)]
 fn list_config_fields(c: Config) {
@@ -390,7 +395,7 @@ fn default_root() -> PathBuf {
     PathBuf::from(".")
 }
 
-pub(crate) fn is_templated(s: &str) -> bool {
+pub fn is_templated(s: &str) -> bool {
     grackle_db::template::tokens(s).map_or(true, |t| t.iter().any(|tok| !tok.contains(',')))
 }
 

@@ -25,8 +25,9 @@ repeat_exprs = { min_tokens = 24, min_paths = 2, min_places = 3 }
 layers = [
     ["crates/db/", "crates/search-core/", "crates/testkit/"],
     ["crates/model/", "crates/search-wasm/"],
+    ["crates/config/", "crates/media/"],
     ["crates/source/"],
-    ["crates/inspect/", "crates/markup/", "crates/media/"],
+    ["crates/inspect/", "crates/markup/"],
     ["crates/graph/"],
     ["crates/assemble/"],
     ["crates/core/"],
