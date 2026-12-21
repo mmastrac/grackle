@@ -51,7 +51,7 @@ fn post(rel: &str, url: &str) -> Row {
 }
 
 #[test]
-fn same_day_posts_are_each_others_neighbours() {
+fn same_day_neighbours() {
     let mut db = SiteDb::seed(vec![
         post("_posts/2026-01-05-beta.md", "/blog/2026/01/05/beta/"),
         post("_posts/2026-01-01-alpha.md", "/blog/2026/01/01/alpha/"),

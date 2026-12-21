@@ -2,7 +2,7 @@ use super::*;
 
 #[cfg(debug_assertions)]
 #[test]
-fn null_theme_is_complete_over_every_real_row() {
+fn null_theme_complete() {
     let cfg = grackle_source::config::Config::load(
         &crate::root_test::workspace_root().join("examples/field-notes/grackle.toml"),
     )

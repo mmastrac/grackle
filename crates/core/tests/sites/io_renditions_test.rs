@@ -99,7 +99,7 @@ fn renditions(db: &SiteDb) -> Vec<(String, Vec<String>, Rendition)> {
 }
 
 #[test]
-fn two_pages_asking_different_widths_are_two_outputs_of_one_input() {
+fn widths_split_outputs() {
     let (out_map, db) = built(&site("union"), None);
 
     let of_wide: Vec<(String, Rendition)> = renditions(&db)
@@ -144,7 +144,7 @@ fn two_pages_asking_different_widths_are_two_outputs_of_one_input() {
 }
 
 #[test]
-fn an_output_that_only_shows_a_rendition_still_depends_on_the_image() {
+fn rendition_needs_image() {
     let dir = site("fanout");
     let (before, db) = built(&dir, None);
 

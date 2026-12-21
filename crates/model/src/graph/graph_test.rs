@@ -9,7 +9,7 @@ fn inp(p: &str) -> Node {
 }
 
 #[test]
-fn a_facts_cycle_is_legal_because_facts_are_complete_at_planning() {
+fn facts_cycle_legal() {
     let g = Graph::from_edges([
         (out("/all.xml"), out("/all.xml"), Demand::Facts),
         (out("/a/"), out("/all.xml"), Demand::Facts),
@@ -21,7 +21,7 @@ fn a_facts_cycle_is_legal_because_facts_are_complete_at_planning() {
 }
 
 #[test]
-fn a_content_cycle_between_outputs_is_named() {
+fn content_cycle_named() {
     let g = Graph::from_edges([
         (out("/a.png"), out("/b.png"), Demand::Content),
         (out("/b.png"), out("/a.png"), Demand::Content),

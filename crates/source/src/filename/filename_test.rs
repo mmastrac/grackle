@@ -6,7 +6,7 @@ fn locale_axis() -> BTreeMap<&'static str, &'static [String]> {
 }
 
 #[test]
-fn axis_suffix_strips_to_logical_stem() {
+fn axis_suffix_strips() {
     let axes = locale_axis();
     let patterns = [
         FilePattern::compile("{stem}.{axis:locale}", &axes).unwrap(),

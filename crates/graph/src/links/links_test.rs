@@ -24,7 +24,7 @@ pub(super) fn resolve(
 }
 
 #[test]
-fn the_suggested_citation_round_trips() {
+fn suggested_citation_resolves() {
     let cfg: Config = Config::from_toml(
         "root = \".\"\nextends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
              [[collections]]\nname = \"blog\"\nsource = \"_posts\"\n\

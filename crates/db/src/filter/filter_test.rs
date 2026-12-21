@@ -59,7 +59,7 @@ fn ok(src: &str) -> Filter {
 }
 
 #[test]
-fn under_compares_whole_segments() {
+fn under_whole_segments() {
     let r = TestRow {
         path: "recipes-old/x.md".into(),
         ..Default::default()
@@ -68,7 +68,7 @@ fn under_compares_whole_segments() {
 }
 
 #[test]
-fn precedence_and_binds_tighter_than_or() {
+fn and_before_or() {
     let r = TestRow {
         draft: true,
         hidden: false,
@@ -79,7 +79,7 @@ fn precedence_and_binds_tighter_than_or() {
 }
 
 #[test]
-fn truthiness_of_nullable_and_lists() {
+fn nullable_list_truthiness() {
     let r = TestRow::default();
     assert!(!ok("description").eval(&r), "null description is falsy");
     assert!(ok("!description").eval(&r));
@@ -94,7 +94,7 @@ fn truthiness_of_nullable_and_lists() {
 }
 
 #[test]
-fn type_errors_are_caught_at_parse_time() {
+fn parse_type_errors() {
     let e = |s: &str| Filter::parse(s, &schema()).unwrap_err().to_string();
     assert!(e("year == \"2022\"").contains("compared to a string literal"));
     assert!(e("title > 5").contains("compared to a int literal"));
@@ -104,7 +104,7 @@ fn type_errors_are_caught_at_parse_time() {
 }
 
 #[test]
-fn relative_recovers_the_path() {
+fn relative_recovers_path() {
     let t = |src: &str| {
         Text::parse(src, &schema())
             .unwrap()
@@ -120,7 +120,7 @@ fn relative_recovers_the_path() {
 }
 
 #[test]
-fn rank_addition_composes_tiebreaks_by_dimension() {
+fn rank_addition_tiebreaks() {
     use std::cmp::Ordering;
     let mut s = Schema::new();
     s.insert("candidate.date", Type::Str);

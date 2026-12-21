@@ -41,7 +41,7 @@ fn names(t: &Table<Fixture>, v: &View) -> Vec<&'static str> {
 }
 
 #[test]
-fn a_null_column_sorts_last_ascending() {
+fn null_sorts_last() {
     let v = View::all().order(vec![Order::asc("rank")]);
     assert_eq!(names(&table(), &v), vec!["b", "c", "d", "a"]);
 }

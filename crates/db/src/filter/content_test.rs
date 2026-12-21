@@ -2,7 +2,7 @@ use super::filter_test::Empty;
 use super::*;
 
 #[test]
-fn map_literal_round_trips_through_to_json() {
+fn map_literal_json() {
     let s = Schema::new();
     let t = Text::parse(r#"to_json({"a": 1, "b": true, "c": "x"})"#, &s).unwrap();
     let json = t.eval(&Empty);
@@ -13,7 +13,7 @@ fn map_literal_round_trips_through_to_json() {
 }
 
 #[test]
-fn links_and_images_extract_and_index() {
+fn links_images_extract() {
     let s = Schema::new();
     assert_eq!(
         Text::parse(
@@ -64,7 +64,7 @@ fn links_and_images_extract_and_index() {
 }
 
 #[test]
-fn plain_survives_multibyte_prose() {
+fn plain_multibyte_prose() {
     let t = Text::parse(r#"plain(markdown("a — b, *c*"))"#, &Schema::new())
         .unwrap()
         .eval(&Empty);
@@ -72,7 +72,7 @@ fn plain_survives_multibyte_prose() {
 }
 
 #[test]
-fn html_drills_through_divs_and_text_chunks_paragraphs() {
+fn html_text_chunks() {
     let c = Content::from_html_document(r#"<div><div><h1>T</h1><p>one</p></div><p>two</p></div>"#);
     let tags: Vec<_> = c.blocks().unwrap().iter().map(|b| b.tag.as_str()).collect();
     assert_eq!(tags, ["h1", "p", "p"]);
@@ -85,7 +85,7 @@ fn html_drills_through_divs_and_text_chunks_paragraphs() {
 }
 
 #[test]
-fn keep_blocks_and_filter_blocks_take_multiple_tags() {
+fn blocks_multiple_tags() {
     let c = Content::new(vec![
         "<h1>T</h1>".into(),
         "<p>one</p>".into(),

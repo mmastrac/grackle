@@ -25,7 +25,7 @@ fn serde_keys<T: serde::de::DeserializeOwned>() -> Vec<String> {
 }
 
 #[test]
-fn the_shape_covers_the_config_surface() {
+fn shape_covers_config() {
     for (what, shape, serde) in [
         ("Config", Config::shape(), serde_keys::<Config>()),
         (
@@ -47,7 +47,7 @@ fn the_shape_covers_the_config_surface() {
 }
 
 #[test]
-fn merge_depths_fall_out_of_the_types() {
+fn merge_depths_derived() {
     let law = |key: &str| law_of(&Config::shape(), key);
     let collection_law = |key: &str| law_of(&Collection::shape(), key);
     assert_eq!(law("site"), Law::Descend(1));

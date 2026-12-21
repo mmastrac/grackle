@@ -29,7 +29,7 @@ fn site() -> Site<'static> {
 }
 
 #[test]
-fn baseurl_rides_absolute_urls_exactly_once() {
+fn baseurl_applied_once() {
     let c = Config::from_toml(
         "extends = \"none\"\n[site]\nurl = \"u\"\ntitle = \"t\"\nauthor = \"a\"\n\
              [html.head.link]\ncanonical = 'url'\n\

@@ -33,7 +33,7 @@ fn build_pools(dir: &Path, profile: Option<&str>) -> (String, String) {
 }
 
 #[test]
-fn a_forced_field_is_read_by_both_pools_filters() {
+fn forced_field_filters() {
     let dir = pools_site("under");
     let (rows, routes) = build_pools(&dir, Some("drafts"));
     assert!(

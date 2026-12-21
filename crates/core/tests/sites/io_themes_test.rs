@@ -61,7 +61,7 @@ const MARKERS: &str =
     "\n[schema]\ndraft = { type = \"bool\" }\n\n[markers]\n\".draft\" = { draft = true }\n";
 
 #[test]
-fn a_themes_declarations_are_not_the_sites() {
+fn theme_declarations_separate() {
     let dir = site_of(
         "declarations",
         &format!("{CONFIG}{TREE}{MARKERS}{CATCH_ALL}"),

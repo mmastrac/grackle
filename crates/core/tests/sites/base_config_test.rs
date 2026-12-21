@@ -15,7 +15,7 @@ fn urls(config: &Path) -> Vec<String> {
 }
 
 #[test]
-fn an_empty_config_and_the_printed_base_agree() {
+fn empty_matches_base() {
     let inherited = urls(&examples().join("minimal/grackle.toml"));
     let spelled_out = urls(&examples().join("raw/grackle.toml"));
     assert_eq!(
@@ -25,7 +25,7 @@ fn an_empty_config_and_the_printed_base_agree() {
 }
 
 #[test]
-fn every_sites_effective_config_parses_back() {
+fn effective_config_parses() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for rel in [
         "examples/theme-preview/grackle.toml",
@@ -45,7 +45,7 @@ fn every_sites_effective_config_parses_back() {
 }
 
 #[test]
-fn the_effective_config_shows_the_projection() {
+fn effective_config_projects() {
     let path = examples().join("field-notes/grackle.toml");
     let plain = grackle_source::config::Config::effective(&path, None).unwrap();
     let drafts = grackle_source::config::Config::effective(&path, Some("drafts")).unwrap();

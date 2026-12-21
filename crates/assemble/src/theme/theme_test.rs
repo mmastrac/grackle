@@ -10,7 +10,7 @@ fn no_tree_fills() -> NotContent {
 }
 
 #[test]
-fn every_gallery_theme_keeps_a_rows_name() {
+fn themes_keep_names() {
     let root = crate::root_test::workspace_root();
     let themes =
         Themes::load_all(&gallery(), &root, &[], None, &no_tree_fills()).expect("gallery loads");

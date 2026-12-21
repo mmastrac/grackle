@@ -48,7 +48,7 @@ const CHROME: &str = "<header><a data-slot=\"site_title\" href=\"/\"></a>\
                       <footer><p data-slot=\"copyright\"></p></footer>";
 
 #[test]
-fn a_head_style_lands_in_the_css_and_not_in_the_head() {
+fn head_style_moves() {
     let out = render(&site(
         "style",
         &format!(
@@ -82,7 +82,7 @@ fn a_head_style_lands_in_the_css_and_not_in_the_head() {
 }
 
 #[test]
-fn the_orphaned_tokens_warning_asks_the_whole_theme() {
+fn orphaned_tokens_warn() {
     const TOKENS: (&str, &str) = ("themes/mine/_tokens.scss", ":root { --edge: peru; }\n");
     const SHEET: (&str, &str) = ("themes/mine/theme.scss", "main { color: teal; }\n");
 

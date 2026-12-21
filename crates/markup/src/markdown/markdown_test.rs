@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn smart_punctuation_matches_kramdown_defaults() {
+fn punctuation_matches_kramdown() {
     assert!(render("it's").contains('\u{2019}'));
     assert!(render("a -- b").contains('\u{2013}'));
 }

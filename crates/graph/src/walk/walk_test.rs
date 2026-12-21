@@ -16,7 +16,7 @@ fn with(mut r: Row, field: &str, v: &str) -> Row {
 }
 
 #[test]
-fn a_cycle_is_a_build_error_naming_the_rows() {
+fn cycle_names_rows() {
     let rows = [
         row("root.md", "/"),
         with(row("a/index.md", "/a/"), "parent", "a/x.md"),

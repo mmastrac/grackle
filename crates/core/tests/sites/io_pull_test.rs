@@ -87,7 +87,7 @@ fn urls_of(inv: pull::Invalidate) -> std::collections::BTreeSet<String> {
 }
 
 #[test]
-fn a_pulled_route_matches_the_full_build() {
+fn pull_matches_build() {
     let dir = site("parity");
     let (full, _) = support::built(&dir);
 
@@ -123,7 +123,7 @@ fn a_pulled_route_matches_the_full_build() {
 }
 
 #[test]
-fn a_body_edit_invalidates_the_fanout_and_nothing_else() {
+fn body_edit_scoped() {
     let dir = site("body-edit");
     let old = planned(&dir);
     std::fs::write(
@@ -143,7 +143,7 @@ fn a_body_edit_invalidates_the_fanout_and_nothing_else() {
 }
 
 #[test]
-fn a_title_edit_invalidates_everything() {
+fn title_edit_everything() {
     let dir = site("title-edit");
     let old = planned(&dir);
     std::fs::write(
@@ -160,7 +160,7 @@ fn a_title_edit_invalidates_everything() {
 }
 
 #[test]
-fn a_recorded_citation_invalidates_its_citer() {
+fn citation_invalidates_citer() {
     let dir = site("cited");
     let old = planned(&dir);
     let new = planned(&dir);

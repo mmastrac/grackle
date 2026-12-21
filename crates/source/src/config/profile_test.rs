@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn the_fence_classifies_every_top_level_key() {
+fn fence_classifies_keys() {
     let shape = Config::shape();
     let keys: Vec<&str> = shape.fields().iter().map(|(k, _)| *k).collect();
     for k in &keys {
@@ -23,7 +23,7 @@ fn the_fence_classifies_every_top_level_key() {
 const BASE_LEANING: &str = "root = \".\"\n[site]\nurl = \"u\"\n";
 
 #[test]
-fn a_genuine_error_in_the_sites_own_text_keeps_its_span() {
+fn site_error_span() {
     let e = Config::from_toml(&format!("{BASE_LEANING}nope = 1\n"))
         .expect_err("`nope` is not a `[site]` key")
         .to_string();
@@ -32,7 +32,7 @@ fn a_genuine_error_in_the_sites_own_text_keeps_its_span() {
 }
 
 #[test]
-fn printing_the_merged_config_loses_nothing() {
+fn merged_config_prints() {
     for site in [
         "",
         "[site]\ntitle = \"Mine\"\n",

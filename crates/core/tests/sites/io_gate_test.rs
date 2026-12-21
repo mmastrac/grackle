@@ -15,7 +15,7 @@ fn site(who: &str, config: &str, files: &[(&str, &str)]) -> PathBuf {
 }
 
 #[test]
-fn an_unclosed_fence_is_refused() {
+fn unclosed_fence_refused() {
     let dir = site(
         "unclosed",
         &format!(

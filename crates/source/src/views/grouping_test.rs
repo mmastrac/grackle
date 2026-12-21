@@ -17,7 +17,7 @@ fn post(date: Option<&str>, tags: &[&str]) -> Row {
 }
 
 #[test]
-fn months_sort_numerically_not_lexically() {
+fn months_sort_numerically() {
     let month = |d| key_combos(&post(Some(d), &[]), &["date.month".to_string()]);
     let (march, december) = (month("2022-03-16"), month("2022-12-16"));
     assert!(

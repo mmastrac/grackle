@@ -37,7 +37,7 @@ fn site(whose: &str) -> PathBuf {
 }
 
 #[test]
-fn explain_prints_each_cascade_key_exactly_once() {
+fn cascade_keys_once() {
     let dir = site("cascade");
     let db = support::load(&dir);
     let fields = |url: &str| grackle_inspect::debug::row_fields(row_at(&db, url));
