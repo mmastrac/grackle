@@ -234,10 +234,10 @@ pub(crate) fn embed_address(
     }
     let bytes = std::fs::read(&f.path)
         .with_context(|| format!("embed address: reading {}", f.path.display()))?;
-    Ok(crate::strong::address(
+    Ok(grackle_model::strong::address(
         &bytes,
-        crate::strong::IDENTITY,
-        &crate::strong::ext_of(&f.rel),
+        grackle_model::strong::IDENTITY,
+        &grackle_model::strong::ext_of(&f.rel),
     ))
 }
 

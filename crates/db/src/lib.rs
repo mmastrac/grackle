@@ -1,4 +1,5 @@
 pub mod filter;
+pub mod group;
 pub mod key;
 pub mod table;
 pub mod template;

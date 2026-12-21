@@ -8,7 +8,6 @@ description = "Reads config and content into the site database"
 grackle-db = { workspace = true }
 grackle-model = { workspace = true }
 anyhow = { workspace = true }
-blake3 = "1"
 chrono = { workspace = true }
 globset = { workspace = true }
 ignore = { workspace = true }

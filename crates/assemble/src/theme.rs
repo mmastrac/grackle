@@ -567,7 +567,7 @@ impl Theme {
         lang: &str,
         html_attrs: &[(String, String)],
         body_attrs: &[(String, String)],
-        resolve_link: &dyn Fn(grackle_model::Cite, &Path, &str) -> Result<Option<String>>,
+        resolve_link: &dyn Fn(grackle_markup::Cite, &Path, &str) -> Result<Option<String>>,
         subtheme: Option<&str>,
         profile: Option<&str>,
         axis: &[grackle_model::AxisMember],

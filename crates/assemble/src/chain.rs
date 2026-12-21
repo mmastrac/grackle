@@ -41,7 +41,7 @@ pub struct Page<'a> {
     pub html_attrs: Vec<(String, String)>,
     pub body_attrs: Vec<(String, String)>,
     #[allow(clippy::type_complexity)]
-    pub resolve_link: &'a dyn Fn(grackle_model::Cite, &Path, &str) -> Result<Option<String>>,
+    pub resolve_link: &'a dyn Fn(grackle_markup::Cite, &Path, &str) -> Result<Option<String>>,
     pub subtheme: Option<&'a str>,
     pub profile: Option<&'a str>,
     pub axis: &'a [AxisMember],

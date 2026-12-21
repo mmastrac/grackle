@@ -166,7 +166,11 @@ fn canonical_into(m: &PartMap, out: &mut String) {
     use std::fmt::Write as _;
     let _ = write!(out, "<section data-kind=\"{}\"", m.kind);
     if !m.scope.is_empty() {
-        let _ = write!(out, " data-scope=\"{}\"", crate::render::esc(&m.scope));
+        let _ = write!(
+            out,
+            " data-scope=\"{}\"",
+            grackle_markup::util::esc(&m.scope)
+        );
     }
     for (n, p) in m.iter() {
         if matches!(p, Part::Flag(true)) {
@@ -178,14 +182,14 @@ fn canonical_into(m: &PartMap, out: &mut String) {
         match p {
             Part::Text(v) => {
                 if part_type(m.kind, n) == Some(PartType::Url) {
-                    let href = crate::render::esc(&grackle_markup::util::encode_url(v));
-                    let text = crate::render::esc(v);
+                    let href = grackle_markup::util::esc(&grackle_markup::util::encode_url(v));
+                    let text = grackle_markup::util::esc(v);
                     let _ = writeln!(out, "<a data-slot=\"{n}\" href=\"{href}\">{text}</a>");
                 } else {
                     let _ = writeln!(
                         out,
                         "<span data-slot=\"{n}\">{}</span>",
-                        crate::render::esc(v)
+                        grackle_markup::util::esc(v)
                     );
                 }
             }

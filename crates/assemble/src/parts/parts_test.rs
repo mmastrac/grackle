@@ -100,7 +100,7 @@ pub(crate) fn first_dropped(
         }
         let here = format!("{}.{name}", m.kind);
         let kept = match part {
-            Part::Text(v) => out.contains(crate::render::esc(v).as_str()),
+            Part::Text(v) => out.contains(grackle_markup::util::esc(v).as_str()),
             Part::Html(v) => out.contains(v.as_str()),
             Part::Flag(true) => out.contains(&format!("data-{name}")),
             Part::Flag(false) => true,

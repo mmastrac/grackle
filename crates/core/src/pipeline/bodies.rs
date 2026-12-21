@@ -153,11 +153,11 @@ pub(crate) fn render_page_bodies(
         let rel = row
             .map(|p| p.rel.to_string_lossy().to_string())
             .unwrap_or_default();
-        let resolve = |form: grackle_model::Cite, href: &str| {
+        let resolve = |form: grackle_markup::Cite, href: &str| {
             grackle_graph::links::resolve(cfg, linkspace, &dir, &r.url, locale, &rel, form, href)
         };
         let embeds = body.contains("{% view");
-        let guarded = |form: grackle_model::Cite, href: &str| {
+        let guarded = |form: grackle_markup::Cite, href: &str| {
             if embeds && linkspace.is_route(href) {
                 return Ok(None);
             }

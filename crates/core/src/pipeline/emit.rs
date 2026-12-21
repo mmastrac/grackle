@@ -261,7 +261,7 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
     let expanded = tags::expand(body, &cx)?;
     let dir = row.rel.parent().map(Path::to_path_buf).unwrap_or_default();
     let rel = row.rel.to_string_lossy().to_string();
-    let resolve = |form: grackle_model::Cite, href: &str| {
+    let resolve = |form: grackle_markup::Cite, href: &str| {
         grackle_graph::links::resolve(cfg, ctx.linkspace, &dir, &r.url, loc, &rel, form, href)
     };
     let (frag, _) = grackle_markup::markdown::render_source(

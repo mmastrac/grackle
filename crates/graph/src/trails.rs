@@ -113,7 +113,7 @@ pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<Str
         for name in cfg.grouped_chain(trail_view) {
             let v = &cfg.views[name.as_str()];
             let specs = cfg.group_specs(&name);
-            let combos = grackle_source::views::key_combos(p, &specs);
+            let combos = grackle_db::group::key_combos(p, &specs);
             let Some(combo) = combos.first() else { break };
             let params: Vec<(String, String)> =
                 combo.iter().flat_map(|k| k.params.clone()).collect();

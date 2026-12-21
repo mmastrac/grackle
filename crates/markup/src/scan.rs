@@ -61,12 +61,12 @@ fn fill(
             Arg::Literal(v) => v.clone(),
             Arg::Expr(e) => eval_arg(e)?,
         };
-        s = s.replace(&format!("{{{k}}}"), &esc(&value));
+        s = s.replace(&format!("{{{k}}}"), &esc_with_apostrophe(&value));
     }
     Ok(s)
 }
 
-fn esc(s: &str) -> String {
+fn esc_with_apostrophe(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

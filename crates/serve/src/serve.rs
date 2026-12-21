@@ -55,7 +55,7 @@ struct OverrideCtx {
 const VERSION_PATH: &str = "/__grackle/version";
 
 pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()> {
-    if grackle_assemble::base::enable_dev_source() {
+    if grackle_core::enable_dev_source() {
         println!("grackle: base theme is live from the source tree (dev build)");
     }
     let cfg = Config::load(config_path)?;
@@ -396,7 +396,7 @@ async fn handle(
             format!(
                 "<!doctype html><meta charset=utf-8><title>render error</title>\
                  <h1>render failed</h1><pre>{}</pre>{RELOAD_SCRIPT}",
-                grackle_assemble::render::esc(&msg)
+                grackle_markup::util::esc(&msg)
             )
             .into_bytes(),
         ),
@@ -406,7 +406,7 @@ async fn handle(
             format!(
                 "<!doctype html><meta charset=utf-8><title>404</title>\
                  <h1>404 — no route</h1><p><code>{}</code> is not in the database.</p>",
-                grackle_assemble::render::esc(&path)
+                grackle_markup::util::esc(&path)
             )
             .into_bytes(),
         ),
@@ -446,8 +446,8 @@ fn themed(path: &str, spec: &str, ctx: &OverrideCtx) -> Response<Full<Bytes>> {
                             "<!doctype html><meta charset=utf-8>\
                              <title>theme override</title>\
                              <h1>?theme={} failed</h1><pre>{}</pre>",
-                            grackle_assemble::render::esc(spec),
-                            grackle_assemble::render::esc(&format!("{e:#}"))
+                            grackle_markup::util::esc(spec),
+                            grackle_markup::util::esc(&format!("{e:#}"))
                         )
                         .into_bytes(),
                     );
@@ -553,7 +553,7 @@ fn spawn_watcher(
         }
     }
 
-    if let Some(base) = grackle_assemble::base::dev_source() {
+    if let Some(base) = grackle_core::dev_source() {
         let _ = watcher.watch(base, RecursiveMode::Recursive);
     }
 

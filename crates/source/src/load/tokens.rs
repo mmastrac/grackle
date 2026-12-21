@@ -59,7 +59,7 @@ impl RouteTokens<'_> {
             return cached.clone();
         }
         let v = std::fs::read(self.path).ok().map(|b| {
-            crate::strong::address(&b, crate::strong::IDENTITY, "")
+            grackle_model::strong::address(&b, grackle_model::strong::IDENTITY, "")
                 .rsplit('/')
                 .next()
                 .unwrap_or_default()

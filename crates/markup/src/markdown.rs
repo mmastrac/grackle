@@ -65,7 +65,7 @@ pub struct Doc {
 
 pub fn render_doc_with(
     src: &str,
-    resolve: &dyn Fn(grackle_model::Cite, &str) -> anyhow::Result<Option<String>>,
+    resolve: &dyn Fn(crate::Cite, &str) -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<Doc> {
     let arena = Arena::new();
     let opts = options();
@@ -75,12 +75,12 @@ pub fn render_doc_with(
         let mut data = node.data.borrow_mut();
         match data.value {
             comrak::nodes::NodeValue::Link(ref mut link) => {
-                if let Some(url) = resolve(grackle_model::Cite::Link, &link.url)? {
+                if let Some(url) = resolve(crate::Cite::Link, &link.url)? {
                     link.url = url;
                 }
             }
             comrak::nodes::NodeValue::Image(ref mut img) => {
-                if let Some(url) = resolve(grackle_model::Cite::Embed, &img.url)? {
+                if let Some(url) = resolve(crate::Cite::Embed, &img.url)? {
                     img.url = url;
                 }
             }
@@ -105,7 +105,7 @@ pub fn render_doc_with(
 pub fn render_source(
     src: &str,
     markdown: bool,
-    resolve: &dyn Fn(grackle_model::Cite, &str) -> anyhow::Result<Option<String>>,
+    resolve: &dyn Fn(crate::Cite, &str) -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<(String, Option<Doc>)> {
     if markdown {
         let doc = render_doc_with(src, resolve)?;
