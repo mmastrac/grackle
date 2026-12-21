@@ -24,6 +24,7 @@ pub mod assets;
 pub mod build;
 pub mod debug;
 pub mod embed;
+pub mod fonts;
 pub mod highlight;
 pub mod links;
 pub mod markdown;
