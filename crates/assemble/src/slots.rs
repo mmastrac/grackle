@@ -28,7 +28,7 @@ pub struct RenderedFill {
 impl Fill {
     pub fn render(
         &self,
-        resolve: &dyn Fn(grackle_model::Cite, &str) -> anyhow::Result<Option<String>>,
+        resolve: &dyn Fn(grackle_markup::Cite, &str) -> anyhow::Result<Option<String>>,
     ) -> Result<RenderedFill> {
         let markdown = self.format == Format::Md;
         let (html, _) = grackle_markup::markdown::render_source(self.raw.trim(), markdown, resolve)

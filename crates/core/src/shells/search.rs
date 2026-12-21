@@ -114,7 +114,7 @@ pub(crate) fn search_pass(
     if let Some(bin_route) = bin_route {
         let wasm = include_bytes!("../../assets/search.wasm");
         let wasm_url =
-            grackle_source::strong::address(wasm, grackle_source::strong::IDENTITY, "wasm");
+            grackle_model::strong::address(wasm, grackle_model::strong::IDENTITY, "wasm");
         out_map.insert(
             "/search.js".to_string(),
             search_js(cfg, &wasm_url, &bin_route),

@@ -1,25 +1,11 @@
 use anyhow::{Context, Result};
 
-use grackle_markup::util::encode_url;
+use grackle_markup::util::{encode_url, esc};
 use grackle_model::Row;
 use grackle_source::config::Config;
 use std::fmt::Write as _;
 
 use grackle_model::{Alternate, Tag};
-
-pub fn esc(s: &str) -> String {
-    let mut o = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '&' => o.push_str("&amp;"),
-            '<' => o.push_str("&lt;"),
-            '>' => o.push_str("&gt;"),
-            '"' => o.push_str("&quot;"),
-            _ => o.push(c),
-        }
-    }
-    o
-}
 
 #[derive(Debug, Default)]
 pub struct Head {

@@ -4,8 +4,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use super::parts::{Part, PartMap, PartType};
-use crate::render::esc;
 use grackle_markup::util::encode_url;
+use grackle_markup::util::esc;
 
 #[derive(Debug)]
 enum Node {

@@ -1,5 +1,5 @@
+use grackle_model::strong;
 use grackle_model::Key;
-use grackle_source::strong;
 use std::path::PathBuf;
 
 use crate::support;

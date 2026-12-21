@@ -5,7 +5,6 @@ edition = "2021"
 description = "Fonts and image thumbnails"
 
 [dependencies]
-grackle-source = { workspace = true }
 grackle-model = { workspace = true }
 anyhow = { workspace = true }
 blake3 = "1"

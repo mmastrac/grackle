@@ -204,8 +204,8 @@ pub(crate) fn fill_link_resolver<'a>(
     cfg: &'a Config,
     space: &'a grackle_graph::links::LinkSpace,
     locale: &'a str,
-) -> impl Fn(grackle_model::Cite, &Path, &str) -> Result<Option<String>> + 'a {
-    move |form: grackle_model::Cite, owner: &Path, href: &str| {
+) -> impl Fn(grackle_markup::Cite, &Path, &str) -> Result<Option<String>> + 'a {
+    move |form: grackle_markup::Cite, owner: &Path, href: &str| {
         grackle_graph::links::resolve(
             cfg,
             space,

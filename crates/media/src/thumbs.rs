@@ -68,10 +68,10 @@ fn one(
         .with_context(|| format!("{{% image %}} source not found: {}", source_path.display()))?;
 
     let variant = rendition.variant();
-    let hash = grackle_source::strong::digest(&bytes, &variant);
+    let hash = grackle_model::strong::digest(&bytes, &variant);
 
     let make = |ext: &str, cache_path: PathBuf| {
-        let address = grackle_source::strong::at(&hash, ext);
+        let address = grackle_model::strong::at(&hash, ext);
         Thumb {
             url: format!("{baseurl}{address}"),
             address,

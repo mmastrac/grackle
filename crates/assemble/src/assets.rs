@@ -26,7 +26,7 @@ impl Addressing {
             Addressing::Hashed => {
                 format!(
                     "{baseurl}{}",
-                    grackle_source::strong::address(bytes, CSS_VARIANT, "css")
+                    grackle_model::strong::address(bytes, CSS_VARIANT, "css")
                 )
             }
         }

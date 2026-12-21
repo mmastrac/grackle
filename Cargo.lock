@@ -1333,7 +1333,6 @@ dependencies = [
  "anyhow",
  "comrak",
  "grackle-db",
- "grackle-model",
  "grackle-source",
  "lol_html",
  "percent-encoding",
@@ -1347,7 +1346,6 @@ dependencies = [
  "anyhow",
  "blake3",
  "grackle-model",
- "grackle-source",
  "image",
  "rayon",
  "serde",
@@ -1360,6 +1358,7 @@ name = "grackle-model"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "chrono",
  "globset",
  "grackle-db",
@@ -1387,7 +1386,6 @@ name = "grackle-serve"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "grackle-assemble",
  "grackle-core",
  "grackle-graph",
  "grackle-inspect",
@@ -1407,7 +1405,6 @@ name = "grackle-source"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "blake3",
  "chrono",
  "globset",
  "grackle-db",

@@ -14,6 +14,7 @@ pub mod route;
 pub mod row;
 pub mod row_axis;
 pub mod site_db;
+pub mod strong;
 pub mod view_rows;
 
 pub use alternate::Alternate;
@@ -34,12 +35,6 @@ pub use view_rows::ViewRows;
 
 use chrono::NaiveDate;
 use std::collections::BTreeMap;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Cite {
-    Link,
-    Embed,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tag {

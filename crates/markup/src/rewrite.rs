@@ -5,10 +5,10 @@ use crate::util::encode_url;
 
 pub fn resolve_links(
     html: &str,
-    resolve: &dyn Fn(grackle_model::Cite, &str) -> Result<Option<String>>,
+    resolve: &dyn Fn(crate::Cite, &str) -> Result<Option<String>>,
 ) -> Result<String> {
     let failure: std::cell::RefCell<Option<anyhow::Error>> = std::cell::RefCell::new(None);
-    let one = |el: &mut lol_html::html_content::Element, attr: &str, form: grackle_model::Cite| {
+    let one = |el: &mut lol_html::html_content::Element, attr: &str, form: crate::Cite| {
         let Some(v) = el.get_attribute(attr) else {
             return;
         };
@@ -27,11 +27,11 @@ pub fn resolve_links(
     };
 
     let cited = [
-        ("a[href]", "href", grackle_model::Cite::Link),
+        ("a[href]", "href", crate::Cite::Link),
         (
             "img[src], iframe[src], video[src], audio[src], source[src]",
             "src",
-            grackle_model::Cite::Embed,
+            crate::Cite::Embed,
         ),
     ];
     let mut settings = RewriteStrSettings::new();

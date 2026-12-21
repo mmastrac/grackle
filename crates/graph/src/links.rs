@@ -8,7 +8,7 @@ use grackle_model::SiteDb;
 use grackle_source::config::{Config, LinkPolicy};
 use grackle_source::load::{select_path, spends, Coord};
 
-use grackle_model::Cite;
+use grackle_markup::Cite;
 
 pub struct LinkSpace {
     source_to_url: HashMap<String, String>,
@@ -526,7 +526,7 @@ fn view_link(
         }
         for (field, key) in chain.iter().zip(&keys).rev() {
             let value = cfg.record_slug(field, key).to_string();
-            params.extend(grackle_source::views::group_params(field, &value));
+            params.extend(grackle_db::group::group_params(field, &value));
         }
     }
     let rendered: Vec<String> = page1
