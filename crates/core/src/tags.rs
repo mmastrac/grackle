@@ -42,7 +42,7 @@ impl<'a> Ctx<'a> {
     }
 }
 
-pub use grackle_model::ImageTag;
+use grackle_model::ImageTag;
 
 fn image_tag(arg: &str) -> Result<ImageTag, String> {
     let mut parts = arg.split_whitespace();
@@ -87,7 +87,7 @@ fn image_tag(arg: &str) -> Result<ImageTag, String> {
     })
 }
 
-pub fn image_asks(body: &str) -> Vec<Ask> {
+pub(crate) fn image_asks(body: &str) -> Vec<Ask> {
     let mut out = Vec::new();
     let mut rest = body;
     while let Some(i) = rest.find("{%") {
@@ -269,7 +269,7 @@ pub fn expand(body: &str, cx: &Ctx) -> Result<String> {
     expand_used(body, cx, &mut used)
 }
 
-pub fn desugar_math(body: &str, source: &str, has_math_widget: bool) -> Result<String> {
+pub(crate) fn desugar_math(body: &str, source: &str, has_math_widget: bool) -> Result<String> {
     if !body.contains("$$") {
         return Ok(body.to_string());
     }
@@ -318,7 +318,7 @@ fn replace_math(text: &str, out: &mut String, replaced: &mut bool) {
     out.push_str(rest);
 }
 
-pub fn expand_used(
+pub(crate) fn expand_used(
     body: &str,
     cx: &Ctx,
     used: &mut std::collections::BTreeSet<String>,

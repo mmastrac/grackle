@@ -21,7 +21,7 @@ fn conflict(a: &str, av: &toml::Value, b: &str, bv: &toml::Value) -> String {
 }
 
 #[derive(Debug, Default)]
-pub struct Markers {
+pub(crate) struct Markers {
     by_dir: HashMap<PathBuf, Defaults>,
     names: Vec<String>,
     pub found: usize,

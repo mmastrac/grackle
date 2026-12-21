@@ -1176,7 +1176,7 @@ impl PartialEq<String> for LocalizedStr {
     }
 }
 
-pub fn parse_table_ref(s: &str) -> Option<(&str, &str)> {
+pub(crate) fn parse_table_ref(s: &str) -> Option<(&str, &str)> {
     let rest = s.strip_prefix('@').filter(|r| !r.starts_with('@'))?;
     let (name, after) = rest.split_once('[')?;
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
@@ -1186,7 +1186,7 @@ pub fn parse_table_ref(s: &str) -> Option<(&str, &str)> {
     Some((name, &after[..close]))
 }
 
-pub fn normalize_table_index(index: &str) -> String {
+pub(crate) fn normalize_table_index(index: &str) -> String {
     if !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()) {
         let trimmed = index.trim_start_matches('0');
         if trimmed.is_empty() {
@@ -1199,7 +1199,7 @@ pub fn normalize_table_index(index: &str) -> String {
     }
 }
 
-pub fn table_ref_names(text: &str) -> Vec<&str> {
+pub(crate) fn table_ref_names(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     scan_table_refs(text, |seg| {
         if let TableRefSeg::Ref { name, .. } = seg {

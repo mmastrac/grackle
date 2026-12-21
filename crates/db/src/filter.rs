@@ -717,7 +717,7 @@ pub trait Row {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Op {
+pub(crate) enum Op {
     Eq,
     Ne,
     Lt,
@@ -823,7 +823,7 @@ enum Expr {
     In(Operand, Operand),
 }
 
-pub struct Func {
+pub(crate) struct Func {
     name: &'static str,
     params: &'static [Type],
     rest: Option<Type>,
@@ -842,7 +842,7 @@ pub trait Ctx {
     }
 }
 
-pub struct NoCtx;
+pub(crate) struct NoCtx;
 impl Ctx for NoCtx {}
 
 fn url_pair(args: &[Value]) -> Option<(&str, &str)> {

@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default, Deserialize, Clone)]
-pub struct FrontMatter {
+pub(crate) struct FrontMatter {
     pub title: Option<String>,
     pub slot: Option<String>,
     pub permalink: Option<String>,
@@ -59,7 +59,7 @@ pub(crate) fn version_of(meta: &std::fs::Metadata) -> u64 {
     mtime ^ meta.len().rotate_left(32)
 }
 
-pub fn peek_front_matter(path: &Path) -> bool {
+pub(crate) fn peek_front_matter(path: &Path) -> bool {
     use std::io::Read;
     let Ok(mut f) = std::fs::File::open(path) else {
         return false;
@@ -71,7 +71,7 @@ pub fn peek_front_matter(path: &Path) -> bool {
     }
 }
 
-pub fn opens_front_matter(text: impl AsRef<[u8]>) -> bool {
+pub(crate) fn opens_front_matter(text: impl AsRef<[u8]>) -> bool {
     matches!(
         text.as_ref(),
         [b'-', b'-', b'-', b'\n' | b'\r', ..] | [b'+', b'+', b'+', b'\n' | b'\r', ..]
@@ -79,7 +79,7 @@ pub fn opens_front_matter(text: impl AsRef<[u8]>) -> bool {
 }
 
 #[derive(Debug)]
-pub struct TreeFile {
+pub(crate) struct TreeFile {
     pub path: PathBuf,
     pub rel: PathBuf,
     pub version: u64,
@@ -158,7 +158,11 @@ impl NotContent {
     }
 }
 
-pub fn walker_declarations(root: &Path, not: &NotContent, gitignore: bool) -> ignore::WalkBuilder {
+pub(crate) fn walker_declarations(
+    root: &Path,
+    not: &NotContent,
+    gitignore: bool,
+) -> ignore::WalkBuilder {
     let root_owned = root.to_path_buf();
     let not = not.clone();
     let mut b = walker(root, gitignore);
@@ -184,7 +188,7 @@ fn punches_through(rel: &Path, sources: &[PathBuf]) -> bool {
         .any(|s| rel.starts_with(s) || s.starts_with(rel))
 }
 
-pub fn walk_tree(
+pub(crate) fn walk_tree(
     root: &Path,
     not: &NotContent,
     gitignore: bool,

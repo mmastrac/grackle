@@ -115,19 +115,9 @@ pub fn render_source(
     }
 }
 
-pub use grackle_model::Heading;
-
 impl Doc {
-    pub fn headings(&self) -> Vec<Heading> {
-        grackle_db::Content::from_html_document(&self.whole)
-            .headings()
-            .into_iter()
-            .map(|h| Heading {
-                level: h.level,
-                id: h.id,
-                text: h.text,
-            })
-            .collect()
+    pub fn headings(&self) -> Vec<grackle_db::Heading> {
+        grackle_db::Content::from_html_document(&self.whole).headings()
     }
 }
 

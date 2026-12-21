@@ -1,6 +1,6 @@
 pub const IDENTITY: &str = "identity-v1";
 
-pub const PREFIX: &str = "/static";
+pub(crate) const PREFIX: &str = "/static";
 
 pub fn digest(bytes: &[u8], variant: &str) -> String {
     let mut hasher = blake3::Hasher::new();
@@ -20,7 +20,7 @@ pub fn address(bytes: &[u8], variant: &str, ext: &str) -> String {
     at(&digest(bytes, variant), ext)
 }
 
-pub fn ext_of(path: &std::path::Path) -> String {
+pub(crate) fn ext_of(path: &std::path::Path) -> String {
     path.extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default()

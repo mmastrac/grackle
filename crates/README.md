@@ -16,4 +16,5 @@
 <tr><td><a href="search-wasm">search-wasm/</a></td><td>grackle-search-wasm</td><td>The search index for browsers</td></tr>
 <tr><td><a href="serve">serve/</a></td><td>grackle-serve</td><td>The development server</td></tr>
 <tr><td><a href="source">source/</a></td><td>grackle-source</td><td>Reads config and content into the site database</td></tr>
+<tr><td><a href="testkit">testkit/</a></td><td>grackle-testkit</td><td>Writes throwaway sites for tests</td></tr>
 </table>

@@ -1257,6 +1257,7 @@ dependencies = [
  "grackle-media",
  "grackle-model",
  "grackle-source",
+ "grackle-testkit",
  "grass",
  "serde",
  "serde_json",
@@ -1279,6 +1280,7 @@ dependencies = [
  "grackle-model",
  "grackle-search-core",
  "grackle-source",
+ "grackle-testkit",
  "grass",
  "image",
  "rayon",
@@ -1412,6 +1414,7 @@ dependencies = [
  "globset",
  "grackle-db",
  "grackle-model",
+ "grackle-testkit",
  "ignore",
  "image",
  "rayon",
@@ -1421,6 +1424,10 @@ dependencies = [
  "toml",
  "walkdir",
 ]
+
+[[package]]
+name = "grackle-testkit"
+version = "0.1.0"
 
 [[package]]
 name = "grass"

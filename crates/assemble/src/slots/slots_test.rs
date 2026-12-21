@@ -1,5 +1,9 @@
 use super::*;
 
+fn tree(who: &str, files: &[(&str, &str)]) -> PathBuf {
+    grackle_testkit::site("slots", who, files)
+}
+
 #[test]
 fn single_paragraph_unwraps() {
     let (n, inline) = block_shape("<p>© 1998 <a href=\"/c/\">contact</a></p>\n");
@@ -28,17 +32,6 @@ fn list_is_one_block() {
 fn multibyte_whitespace_separates_blocks() {
     let (n, _) = block_shape("<p>a</p>\u{a0}<p>b</p>");
     assert_eq!(n, 2);
-}
-
-fn tree(who: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("grackle-slots-{who}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    for (rel, body) in files {
-        let p = dir.join(rel);
-        std::fs::create_dir_all(p.parent().expect("a fill has a directory")).unwrap();
-        std::fs::write(&p, body).unwrap();
-    }
-    dir
 }
 
 #[test]

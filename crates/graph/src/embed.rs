@@ -28,11 +28,11 @@ impl Default for RankPolicy {
     }
 }
 
-pub fn cache_key(p: &grackle_model::Row) -> String {
+pub(crate) fn cache_key(p: &grackle_model::Row) -> String {
     p.rel.to_string_lossy().to_string()
 }
 
-pub fn text_of(cfg: &Config, p: &grackle_model::Row, body: &str) -> Result<String> {
+pub(crate) fn text_of(cfg: &Config, p: &grackle_model::Row, body: &str) -> Result<String> {
     cfg.embedding_text(p, body)
 }
 

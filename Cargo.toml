@@ -14,6 +14,7 @@ default-members = [
     "crates/source",
     "crates/search-core",
     "crates/serve",
+    "crates/testkit",
 ]
 
 [workspace.dependencies]
@@ -28,6 +29,7 @@ grackle-db = { path = "crates/db" }
 grackle-model = { path = "crates/model" }
 grackle-search-core = { path = "crates/search-core" }
 grackle-source = { path = "crates/source" }
+grackle-testkit = { path = "crates/testkit" }
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 globset = "0.4"

@@ -367,7 +367,7 @@ pub fn spends(tmpl: &str, axis: &str) -> bool {
     tmpl.contains(&format!("{{{axis}}}")) || tmpl.contains(&format!("{{axis:{axis}}}"))
 }
 
-pub fn fill_axis(tmpl: &str, axis: &str, value: &str) -> String {
+pub(crate) fn fill_axis(tmpl: &str, axis: &str, value: &str) -> String {
     tmpl.replace(&format!("{{{axis}}}"), value)
         .replace(&format!("{{axis:{axis}}}"), value)
 }

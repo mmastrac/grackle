@@ -8,7 +8,7 @@ use grackle_model::SiteDb;
 use grackle_source::config::{Config, LinkPolicy};
 use grackle_source::load::{select_path, spends, Coord};
 
-pub use grackle_model::Cite;
+use grackle_model::Cite;
 
 pub struct LinkSpace {
     source_to_url: HashMap<String, String>,
@@ -196,7 +196,7 @@ fn closest_source<'a>(space: &'a LinkSpace, wanted: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
-pub fn misspelled_axis(cfg: &Config, source: &str, href: &str, key: &str) -> Option<String> {
+pub(crate) fn misspelled_axis(cfg: &Config, source: &str, href: &str, key: &str) -> Option<String> {
     let names: Vec<&str> = cfg.axes.keys().map(String::as_str).collect();
     if names.contains(&key) {
         return None;

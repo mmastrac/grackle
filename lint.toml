@@ -23,18 +23,14 @@ warn_rules = [
     "file-lines",
     "name-segments",
     "placement",
-    "reexport",
-    "repeated-fn",
     "shape-runs",
     "test-home",
     "thin-edge",
-    "type-copy",
-    "unused-pub",
 ]
 min_repeat_statements = 4
 repeat_exprs = { min_tokens = 24, min_paths = 2, min_places = 3 }
 layers = [
-    ["crates/db/", "crates/search-core/"],
+    ["crates/db/", "crates/search-core/", "crates/testkit/"],
     ["crates/model/", "crates/search-wasm/"],
     ["crates/source/"],
     ["crates/inspect/", "crates/markup/", "crates/media/"],

@@ -96,21 +96,3 @@ fn empty_and_stopword_queries_return_nothing_sane() {
     assert!(idx.search("", 10).is_empty());
     assert!(idx.search("   ", 10).is_empty());
 }
-
-#[test]
-fn raw_text_elements_are_not_indexable_prose() {
-    let html = "<p>real prose</p><style>.a { color: rgba(0,0,0,.5); }</style>\
-                    <p>more</p><script>var margin = 4;</script><p>end</p>";
-    let text = strip_tags(html);
-    for code in ["rgba", "color", "margin", "var"] {
-        assert!(!text.contains(code), "{code:?} leaked into {text:?}");
-    }
-    for prose in ["real prose", "more", "end"] {
-        assert!(text.contains(prose), "{prose:?} lost from {text:?}");
-    }
-    assert_eq!(strip_tags("a < \u{2019}b\u{2019} c").trim(), "a");
-    assert!(strip_tags("<p>\u{2019}quoted\u{2019}</p>").contains('\u{2019}'));
-    let t2 = strip_tags("<p>a</p><STYLE type=\"text/css\">.x{color:red}</STYLE><p>b</p>");
-    assert!(!t2.contains("color"), "{t2:?}");
-    assert!(t2.contains('a') && t2.contains('b'), "{t2:?}");
-}

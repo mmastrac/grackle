@@ -5,7 +5,7 @@ use grackle_model::Row;
 use grackle_source::config::Config;
 use std::fmt::Write as _;
 
-pub use grackle_model::{Alternate, Tag};
+use grackle_model::{Alternate, Tag};
 
 pub fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
@@ -435,7 +435,7 @@ pub fn eval_metas(
         .collect()
 }
 
-pub fn eval_jsonld(
+pub(crate) fn eval_jsonld(
     metas: &Metas,
     row: &impl grackle_db::filter::Row,
     site: &Site,
@@ -665,7 +665,7 @@ pub enum Theme {
     Light,
 }
 
-pub fn root_shell(
+pub(crate) fn root_shell(
     head: &str,
     html_attrs: &[(String, String)],
     body_attrs: &[(String, String)],
@@ -708,7 +708,7 @@ pub fn root_shell(
     )
 }
 
-pub fn light_head(head: &Head) -> String {
+pub(crate) fn light_head(head: &Head) -> String {
     format!(
         "\n\t<title>{}</title>{}\n\t<meta charset=\"utf-8\">\n",
         esc(&head.title),

@@ -8,7 +8,7 @@ use crate::render;
 use grackle_model::Row;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Slot {
+pub(crate) enum Slot {
     Document,
     Root,
 }
@@ -200,7 +200,7 @@ pub fn tree_faces(
         }
         outline_of(row)
             .into_iter()
-            .map(|n| anchored(n, &row.url))
+            .map(|n| crate::outline::anchor(n, &row.url))
             .collect()
     };
     let mut nodes = tree_nodes(&forest, rows, &forest.roots, &descend);
@@ -246,16 +246,6 @@ fn prune(nodes: &mut Vec<crate::outline::Node>, depth: usize) {
             false => prune(&mut n.children, depth - 1),
         }
     }
-}
-
-fn anchored(mut n: crate::outline::Node, page: &str) -> crate::outline::Node {
-    if let Some(u) = &n.url {
-        if u.starts_with('#') {
-            n.url = Some(format!("{page}{u}"));
-        }
-    }
-    n.children = n.children.into_iter().map(|c| anchored(c, page)).collect();
-    n
 }
 
 struct WalkBind<'a> {
