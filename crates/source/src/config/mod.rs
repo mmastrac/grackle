@@ -971,3 +971,5 @@ pub(crate) fn archive_route_fill(
 
 #[cfg(test)]
 mod config_test;
+#[cfg(test)]
+mod profile_test;
