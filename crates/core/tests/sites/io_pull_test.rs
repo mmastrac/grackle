@@ -69,8 +69,8 @@ fn site(who: &str) -> PathBuf {
 
 fn prepped(dir: &Path) -> (Config, SiteDb, pipeline::Prep) {
     let cfg = Config::load(&dir.join("grackle.toml")).expect("the config loads");
-    let mut db = grackle_source::load(&cfg).expect("the site loads");
-    let (prep, _) = pipeline::prepare(&cfg, &mut db, None).expect("the prepasses run");
+    let db = grackle_source::load(&cfg).expect("the site loads");
+    let (prep, _) = pipeline::prepare(&cfg, &db, None).expect("the prepasses run");
     (cfg, db, prep)
 }
 

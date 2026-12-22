@@ -321,8 +321,10 @@ pub fn row_facts(r: &grackle_model::Row) -> String {
     let output = match (&r.output, r.claimed, r.on_demand, &r.strong_url) {
         (Some(k), _, _, _) => k.to_string(),
         (None, true, _, _) => "- (claimed — the landing at that URL owns it)".to_string(),
-        (None, _, true, _) => "- (on demand — nothing has referenced it)".to_string(),
-        (None, _, _, Some(_)) => "- (embed-addressed — nothing has embedded it)".to_string(),
+        (None, _, true, _) => "- (on demand — it lands if something references it)".to_string(),
+        (None, _, _, Some(_)) => {
+            "- (embed-addressed — it lands if something embeds it)".to_string()
+        }
         (None, _, _, _) => "-".to_string(),
     };
     let strong = match &r.strong_url {

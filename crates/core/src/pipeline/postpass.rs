@@ -1,61 +1,19 @@
-use anyhow::{Context, Result};
-use std::collections::{BTreeMap, HashMap};
+use anyhow::Result;
+use std::collections::HashMap;
 use std::path::Path;
 
+use crate::pipeline::pull;
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
 use grackle_config::Config;
 use grackle_markup::markdown::Doc;
 use grackle_markup::util::decode_url;
-use grackle_model::{Route, SiteDb};
-
-fn forced_fields(db: &SiteDb) -> Vec<(String, grackle_db::filter::Value)> {
-    db.forced_fields
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect()
-}
-
-fn apply_forced(route: &mut Route, forced: &[(String, grackle_db::filter::Value)]) {
-    for (name, value) in forced {
-        route.fields.insert(name.clone(), value.clone());
-    }
-}
-
-pub(crate) fn join_citations(db: &mut SiteDb, cited: &[(String, Vec<String>)]) {
-    let mut found: Vec<(grackle_db::Key, Vec<grackle_db::Key>)> = Vec::new();
-    for (url, urls) in cited {
-        let rows: Vec<grackle_db::Key> =
-            urls.iter().flat_map(|u| resolve_citation(db, u)).collect();
-        if rows.is_empty() {
-            continue;
-        }
-        found.push((grackle_db::Key::new(url), rows));
-    }
-    for (route, rows) in found {
-        let Some(r) = db.routes.get_mut(&route) else {
-            continue;
-        };
-        r.inputs.extend(rows);
-        r.inputs.sort();
-        r.inputs.dedup();
-    }
-}
+use grackle_model::SiteDb;
 
 pub(crate) fn resolve_citation(db: &SiteDb, url: &str) -> Vec<grackle_db::Key> {
     if let Some(k) = db.by_url.get(url) {
         return vec![k.clone()];
     }
     db.by_strong.get(url).cloned().unwrap_or_default()
-}
-
-pub(crate) fn citation_map(out: &SiteOutput, site_url: &str) -> Vec<(String, Vec<String>)> {
-    out.iter()
-        .filter_map(|(u, b)| std::str::from_utf8(b).ok().map(|t| (u, t)))
-        .filter_map(|(u, t)| {
-            let c = cited_urls(t, u, site_url);
-            (!c.is_empty()).then(|| (u.clone(), c))
-        })
-        .collect()
 }
 
 pub(crate) fn strip_view_markers(out: &mut SiteOutput) {
@@ -77,153 +35,26 @@ pub(crate) fn strip_markers(bytes: &mut Vec<u8>) {
         .into_bytes();
 }
 
-pub(crate) fn join_renditions(
-    db: &mut SiteDb,
-    thumbs: &grackle_media::thumbs::Renditions,
-    cited: &[(String, Vec<String>)],
-) {
-    if thumbs.is_empty() {
-        return;
-    }
-    let forced = forced_fields(db);
-
-    let mut by_address: BTreeMap<String, (grackle_model::Rendition, Vec<grackle_db::Key>)> =
-        BTreeMap::new();
-    for (ask, t) in thumbs {
-        let e = by_address
-            .entry(t.address.clone())
-            .or_insert_with(|| (ask.rendition, Vec::new()));
-        let key = grackle_db::Key::new(&ask.src);
-        if db.rows.get(&key).is_some() {
-            e.1.push(key);
-        }
-    }
-    for (address, (rendition, inputs)) in &mut by_address {
-        inputs.sort();
-        inputs.dedup();
-        if db.routes.get(&grackle_db::Key::new(address)).is_some() {
+/// Publishes on-demand rows that outputs cite, directly or not.
+fn publish_cited(db: &SiteDb, out: &mut SiteOutput, site_url: &str) -> Result<usize> {
+    let cited = |url: &str, bytes: &[u8]| match std::str::from_utf8(bytes) {
+        Ok(text) => cited_urls(text, url, site_url),
+        Err(_) => Vec::new(),
+    };
+    let mut frontier: Vec<String> = out.iter().flat_map(|(u, b)| cited(u, b)).collect();
+    let mut published = 0;
+    while let Some(url) = frontier.pop() {
+        if out.contains_key(&url) {
             continue;
         }
-        let mut route = Route {
-            strong_url: Some(address.clone()),
-            inputs: inputs.clone(),
-            rendition: Some(*rendition),
-            ..Route::new(address.clone())
-        };
-        apply_forced(&mut route, &forced);
-        db.routes.push(route);
-    }
-
-    let mut addr_of: HashMap<&str, &String> = HashMap::new();
-    for t in thumbs.values() {
-        addr_of.insert(t.address.as_str(), &t.address);
-        addr_of.insert(t.url.as_str(), &t.address);
-    }
-    let mut found: Vec<(grackle_db::Key, Vec<grackle_db::Key>, Vec<grackle_db::Key>)> = Vec::new();
-    for (url, urls) in cited {
-        let mut facts: Vec<grackle_db::Key> = Vec::new();
-        let mut content: Vec<grackle_db::Key> = Vec::new();
-        for u in urls {
-            let Some(address) = addr_of.get(u.as_str()) else {
-                continue;
-            };
-            let key = grackle_db::Key::new(address);
-            if let Some((_, inputs)) = by_address.get(*address) {
-                content.extend(inputs.iter().cloned());
-            }
-            facts.push(key);
-        }
-        if facts.is_empty() {
-            continue;
-        }
-        found.push((grackle_db::Key::new(url), facts, content));
-    }
-    for (route, facts, content) in found {
-        let Some(r) = db.routes.get_mut(&route) else {
+        let Some((_, bytes)) = pull::on_demand(db, &url)? else {
             continue;
         };
-        r.route_members.extend(facts);
-        r.route_members.sort();
-        r.route_members.dedup();
-        r.inputs.extend(content);
-        r.inputs.sort();
-        r.inputs.dedup();
+        frontier.extend(cited(&url, &bytes));
+        out.insert(url, bytes);
+        published += 1;
     }
-}
-
-pub(crate) fn materialize_referenced(
-    db: &mut SiteDb,
-    out_map: &mut SiteOutput,
-    site_url: &str,
-    cited: &mut Vec<(String, Vec<String>)>,
-) -> Result<usize> {
-    if !db.rows.iter().any(|p| {
-        p.output.is_none() && (p.strong_url.is_some() || (p.on_demand && !p.url.is_empty()))
-    }) {
-        return Ok(0);
-    }
-    let forced = forced_fields(db);
-
-    let mut frontier: Vec<String> = cited.iter().flat_map(|(_, c)| c.iter().cloned()).collect();
-
-    let mut made = 0usize;
-    while !frontier.is_empty() {
-        let mut next: Vec<String> = Vec::new();
-        for url in std::mem::take(&mut frontier) {
-            for key in resolve_citation(db, &url) {
-                let Some(row) = db.rows.get(&key) else {
-                    continue;
-                };
-                if row.output.is_some() {
-                    continue;
-                }
-                let at = match &row.strong_url {
-                    Some(s) => s.clone(),
-                    None if row.on_demand => row.url.clone(),
-                    None => continue,
-                };
-                let at_key = grackle_db::Key::new(&at);
-                if let Some(existing) = db.routes.get_mut(&at_key) {
-                    existing.inputs.push(key.clone());
-                    existing.inputs.sort();
-                    existing.inputs.dedup();
-                    if let Some(row) = db.rows.get_mut(&key) {
-                        row.output = Some(at_key);
-                    }
-                    continue;
-                }
-                let path = row.path.clone();
-                let strong = row.strong_url.clone();
-                let front_mattered = row.front_mattered;
-                let bytes = std::fs::read(&path)
-                    .with_context(|| format!("on-demand publish: reading {}", path.display()))?;
-                if let Ok(text) = std::str::from_utf8(&bytes) {
-                    let mine = cited_urls(text, &at, site_url);
-                    next.extend(mine.iter().cloned());
-                    if !mine.is_empty() {
-                        cited.push((at.clone(), mine));
-                    }
-                }
-                let mut route = Route {
-                    row: Some(key.clone()),
-                    source: Some(path),
-                    front_mattered,
-                    strong_url: strong,
-                    inputs: vec![key.clone()],
-                    ..Route::new(at.clone())
-                };
-                apply_forced(&mut route, &forced);
-                if let Some(row) = db.rows.get_mut(&key) {
-                    row.output = Some(route.id.clone());
-                }
-                db.routes.push(route);
-                out_map.insert(at, bytes);
-                made += 1;
-            }
-        }
-        frontier = next;
-    }
-    Ok(made)
+    Ok(published)
 }
 
 pub(crate) fn cited_urls_cited(text: &str, base_url: &str, site_url: &str) -> Vec<String> {
@@ -390,27 +221,21 @@ pub(crate) fn search(
     linkspace: &grackle_graph::links::LinkSpace,
     out_map: &mut SiteOutput,
     stats: &mut Stats,
-) -> Result<Vec<String>> {
+) -> Result<()> {
     crate::shells::search::search_pass(cfg, db, bodies, page_bodies, out_map, stats)?;
-    let mut warnings = Vec::new();
     for w in linkspace.take_warnings() {
         eprintln!("grackle: {w}");
-        warnings.push(w);
     }
-    Ok(warnings)
+    Ok(())
 }
 
 pub(crate) fn citations(
     cfg: &Config,
-    db: &mut SiteDb,
-    thumbs: &grackle_media::thumbs::Renditions,
+    db: &SiteDb,
     out_map: &mut SiteOutput,
     stats: &mut Stats,
 ) -> Result<()> {
-    let mut cited = citation_map(out_map, &cfg.site.url);
-    stats.on_demand = materialize_referenced(db, out_map, &cfg.site.url, &mut cited)?;
-    join_citations(db, &cited);
-    join_renditions(db, thumbs, &cited);
+    stats.on_demand = publish_cited(db, out_map, &cfg.site.url)?;
     strip_view_markers(out_map);
     Ok(())
 }

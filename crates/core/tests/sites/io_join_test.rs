@@ -2,7 +2,7 @@ use grackle_db::filter::{Row as _, Value};
 use std::path::PathBuf;
 
 use crate::support;
-use crate::support::{built, load, row, PNG};
+use crate::support::{load, render, row, PNG};
 
 fn site(who: &str, files: &[(&str, &[u8])]) -> PathBuf {
     support::site("io-join", who, files)
@@ -120,26 +120,15 @@ fn row_shapes_output() {
 
     let kite = row(&db, "pics/kite.png");
     assert_eq!(kite.url, "/pics/kite.png", "the URL is computed at load");
-    assert!(!lands(kite), "nothing has referenced it yet");
+    assert!(!lands(kite), "an on-demand row has no route");
     assert!(!lands(row(&db, "pics/unseen.png")));
 
-    let (out, db) = built(&dir);
+    let out = render(&dir);
     assert!(
         out.contains_key("/pics/kite.png"),
         "the citation published it"
     );
     assert!(!out.contains_key("/pics/unseen.png"));
-    let kite = row(&db, "pics/kite.png");
-    assert!(
-        lands(kite),
-        "bare `output` is truthy once something referenced it"
-    );
-    assert_eq!(output_url(kite).as_deref(), Some("/pics/kite.png"));
-    assert!(
-        !lands(row(&db, "pics/unseen.png")),
-        "the uncited twin still lands nowhere"
-    );
-
     assert!(
         grackle_inspect::debug::row_facts(row(&db, "landing.md"))
             .contains("output      - (claimed — the landing at that URL owns it)"),
@@ -147,8 +136,8 @@ fn row_shapes_output() {
     );
     assert!(
         grackle_inspect::debug::row_facts(row(&db, "pics/unseen.png"))
-            .contains("output      - (on demand — nothing has referenced it)"),
-        "and so does the one nothing has asked for"
+            .contains("output      - (on demand — it lands if something references it)"),
+        "and so does the on-demand one"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
