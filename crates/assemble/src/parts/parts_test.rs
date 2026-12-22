@@ -1,91 +1,12 @@
 use super::*;
 
-#[cfg(debug_assertions)]
 #[test]
 fn null_theme_complete() {
-    let cfg = grackle_config::Config::load(
-        &crate::root_test::workspace_root().join("examples/field-notes/grackle.toml"),
-    )
-    .expect("grackle.toml loads");
-    let db = grackle_source::load(&cfg).expect("site db loads");
-    assert!(
-        db.rows.len() > 30,
-        "the field-notes corpus: got {}",
-        db.rows.len()
-    );
-
-    for p in db.rows.iter().filter(|p| cfg.body_held(p)) {
-        let trail = vec![
-            ("Home".to_string(), Some("/".to_string())),
-            (p.title.clone().unwrap_or_default(), None),
-        ];
-        let body = grackle_source::store::read_body(&p.path).unwrap_or_default();
-        let m = document(p, &body, trail, Vec::new());
-        let out = canonical(&m);
-        assert!(complete(&m, &out), "post {} dropped a part", p.url);
-    }
-
-    for r in &db.routes {
-        if r.view.is_none() || r.members.is_empty() {
-            continue;
-        }
-        let content = r
-            .members
-            .iter()
-            .filter_map(|k| db.rows.get(k))
-            .map(|p| {
-                let m = from_row(
-                    &cfg,
-                    &Schemas::engine_only(),
-                    &|s| s.to_string(),
-                    p,
-                    Presentation {
-                        content: Some(
-                            grackle_source::store::read_body(&p.path).unwrap_or_default(),
-                        ),
-                        ..Default::default()
-                    },
-                    FillOpts::default(),
-                )
-                .unwrap();
-                canonical(&m)
-            })
-            .collect::<String>();
-        let m = page_row(
-            r.key.as_deref().unwrap_or("listing"),
-            &r.url,
-            vec![("Home".to_string(), Some("/".to_string()))],
-            None,
-            content,
-            r.page.and_then(|n| {
-                let urls: Vec<String> = (1..=66).map(|i| format!("/blog/page/{i}")).collect();
-                pagination(n, &urls)
-            }),
-        );
-        let out = canonical(&m);
-        assert!(complete(&m, &out), "listing {} dropped a part", r.url);
-    }
-
-    for pg in db.rows.iter().filter(|p| {
-        cfg.collections
-            .get(&p.collection)
-            .is_some_and(|c| c.is_tree())
-            && p.rendered
-    }) {
-        let title = pg.title.clone().unwrap_or_default();
-        let m = document_tree(
-            &cfg,
-            &cfg.pairing_member(pg),
-            "/",
-            &title,
-            &pg.url,
-            &[("/code/".to_string(), "Code".to_string())],
-            Vec::new(),
-            Vec::new(),
-            "<p>body</p>",
-        );
-        let out = canonical(&m);
-        assert!(complete(&m, &out), "page {} dropped a part", pg.url);
+    let schemas = Schemas::engine_only();
+    for kind in schemas.kind_names() {
+        let m = populate(&schemas, kind, 2);
+        let dropped = first_dropped(&m, &canonical(&m), &[]);
+        assert_eq!(dropped, None, "{kind} dropped a part");
     }
 }
 
@@ -122,10 +43,6 @@ pub(crate) fn first_dropped(
         }
     }
     None
-}
-
-fn complete(m: &PartMap, out: &str) -> bool {
-    first_dropped(m, out, &[]).is_none()
 }
 
 pub(crate) fn populate(schemas: &Schemas, kind: &str, depth: usize) -> PartMap {

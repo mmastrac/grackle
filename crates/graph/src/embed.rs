@@ -42,13 +42,15 @@ pub struct Pending {
     pub text: String,
 }
 
+pub type ReadBody<'a> = &'a dyn Fn(&Path) -> Result<String>;
+
 pub struct Loaded {
     pub keys: Vec<grackle_model::Key>,
     pub vectors: Vec<Option<Vector>>,
     pub pending: Vec<Pending>,
 }
 
-pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
+pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path, read_body: ReadBody) -> Result<Loaded> {
     std::fs::create_dir_all(cache_dir)?;
     let index = read_index(cache_dir);
     let mut keys = Vec::new();
@@ -57,7 +59,7 @@ pub fn load(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
 
     for p in db.rows.iter().filter(|p| cfg.body_held(p)) {
         keys.push(p.key.clone());
-        let text = text_of(cfg, p, &grackle_source::store::read_body(&p.path)?)?;
+        let text = text_of(cfg, p, &read_body(&p.path)?)?;
         if text.trim().is_empty() {
             vectors.push(None);
             continue;
@@ -105,13 +107,13 @@ pub fn embed_pending(cache_dir: &Path, pending: &[Pending]) -> Result<()> {
     Ok(())
 }
 
-pub fn fresh(db: &SiteDb, cfg: &Config, cache_dir: &Path) -> Result<Loaded> {
-    let l = load(db, cfg, cache_dir)?;
+pub fn fresh(db: &SiteDb, cfg: &Config, cache_dir: &Path, read_body: ReadBody) -> Result<Loaded> {
+    let l = load(db, cfg, cache_dir, read_body)?;
     if l.pending.is_empty() {
         return Ok(l);
     }
     embed_pending(cache_dir, &l.pending)?;
-    load(db, cfg, cache_dir)
+    load(db, cfg, cache_dir, read_body)
 }
 
 pub struct Related {

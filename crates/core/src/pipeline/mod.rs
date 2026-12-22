@@ -38,7 +38,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 
 pub fn build(cfg: &Config, db: &mut SiteDb, out: &Path) -> Result<Stats> {
     let cache = cfg.root().join("_cache/embeddings");
-    if let Ok(l) = grackle_graph::embed::load(db, cfg, &cache) {
+    if let Ok(l) = grackle_graph::embed::load(db, cfg, &cache, &grackle_source::store::read_body) {
         if !l.pending.is_empty() {
             println!("grackle: embedding {} changed posts…", l.pending.len());
             if let Err(e) = grackle_graph::embed::embed_pending(&cache, &l.pending) {
@@ -206,7 +206,12 @@ pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Resu
 
     let (backlinks, links_to) = prepass::backlinks_map(db, &bodies, &page_bodies, &cfg.site.url);
 
-    let loaded = match grackle_graph::embed::load(db, cfg, &root.join("_cache/embeddings")) {
+    let loaded = match grackle_graph::embed::load(
+        db,
+        cfg,
+        &root.join("_cache/embeddings"),
+        &grackle_source::store::read_body,
+    ) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("grackle: embeddings unavailable, skipping related posts: {e:#}");

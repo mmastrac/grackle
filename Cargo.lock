@@ -1258,7 +1258,6 @@ dependencies = [
  "grackle-markup",
  "grackle-media",
  "grackle-model",
- "grackle-source",
  "grass",
  "serde",
  "serde_json",
@@ -1328,7 +1327,6 @@ dependencies = [
  "grackle-db",
  "grackle-markup",
  "grackle-model",
- "grackle-source",
  "serde_json",
 ]
 
@@ -1353,7 +1351,6 @@ dependencies = [
  "comrak",
  "grackle-config",
  "grackle-db",
- "grackle-source",
  "lol_html",
  "percent-encoding",
  "walkdir",

@@ -484,7 +484,12 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
             }
         }
         Query::Similar { url, limit } => {
-            let loaded = embed::fresh(db, cfg, &cfg.root().join("_cache/embeddings"))?;
+            let loaded = embed::fresh(
+                db,
+                cfg,
+                &cfg.root().join("_cache/embeddings"),
+                &store::read_body,
+            )?;
             let policy = embed::RankPolicy {
                 limit,
                 ..Default::default()

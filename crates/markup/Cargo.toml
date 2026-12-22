@@ -7,7 +7,6 @@ description = "Markdown, highlighting and URL text"
 [dependencies]
 grackle-config = { workspace = true }
 grackle-db = { workspace = true }
-grackle-source = { workspace = true }
 anyhow = { workspace = true }
 comrak = "0.54"
 lol_html = "3.0.0"
