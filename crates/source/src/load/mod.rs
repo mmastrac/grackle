@@ -1,4 +1,5 @@
 mod join;
+mod row;
 mod walk;
 
 use anyhow::{bail, Context, Result};
