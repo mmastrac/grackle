@@ -37,14 +37,8 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub fn build(cfg: &Config, db: &mut SiteDb, out: &Path) -> Result<Stats> {
-    let cache = cfg.root().join("_cache/embeddings");
-    if let Ok(l) = grackle_graph::embed::load(db, cfg, &cache, &grackle_source::store::read_body) {
-        if !l.pending.is_empty() {
-            println!("grackle: embedding {} changed posts…", l.pending.len());
-            if let Err(e) = grackle_graph::embed::embed_pending(&cache, &l.pending) {
-                eprintln!("grackle: embedding failed, using stale/absent vectors: {e:#}");
-            }
-        }
+    if let Err(e) = embed_changed(cfg, db) {
+        eprintln!("grackle: embedding failed, using stale/absent vectors: {e:#}");
     }
     let (map, stats) = render_site(cfg, db)?;
     if !stats.css_errors.is_empty() {
@@ -60,6 +54,18 @@ pub fn build(cfg: &Config, db: &mut SiteDb, out: &Path) -> Result<Stats> {
         write(&out_path(out, url), bytes)?;
     }
     Ok(stats)
+}
+
+/// Embeds changed posts. Call before a render.
+pub fn embed_changed(cfg: &Config, db: &SiteDb) -> Result<()> {
+    let cache = cfg.root().join("_cache/embeddings");
+    let read_body = &grackle_source::store::read_body;
+    let pending = grackle_graph::embed::load(db, cfg, &cache, read_body)?.pending;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    println!("grackle: embedding {} changed posts…", pending.len());
+    grackle_graph::embed::embed_pending(&cache, &pending)
 }
 
 pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)> {
@@ -222,7 +228,6 @@ pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Resu
             }
         }
     };
-    stats.embed_pending = loaded.pending;
 
     let rel_groups: HashMap<String, Vec<grackle_graph::relate::Group>> = {
         let relate = grackle_graph::relate::Engine::new(

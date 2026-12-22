@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -34,7 +34,7 @@ enum Reply {
 enum Req {
     Page {
         path: String,
-        reply: oneshot::Sender<Reply>,
+        reply: oneshot::Sender<(u64, Reply)>,
     },
     Inspect {
         reply: oneshot::Sender<Vec<u8>>,
@@ -67,9 +67,8 @@ pub fn serve(config_path: &Path, port: u16, profile: Option<&str>) -> Result<()>
     {
         let config_path = config_path.to_path_buf();
         let profile = profile.map(str::to_string);
-        let tx = tx.clone();
         let version = version.clone();
-        std::thread::spawn(move || worker(&config_path, profile.as_deref(), rx, tx, &version));
+        std::thread::spawn(move || worker(&config_path, profile.as_deref(), rx, &version));
     }
 
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -114,28 +113,34 @@ fn worker(
     config_path: &Path,
     profile: Option<&str>,
     mut rx: mpsc::UnboundedReceiver<Req>,
-    tx: mpsc::UnboundedSender<Req>,
     version: &AtomicU64,
 ) {
     let mut store = Store::default();
     let mut prev: Option<pull::Facts> = None;
     let mut changed: Option<Vec<PathBuf>> = None;
     let mut debug: Vec<u8> = Vec::new();
+    let mut can_embed = true;
     loop {
         let v = version.fetch_add(1, Ordering::SeqCst) + 1;
         let t = Instant::now();
         let built = (|| -> Result<(Config, SiteDb, pipeline::Prep, pipeline::Stats)> {
             let cfg = Config::load_profile(config_path, profile)?;
             let mut db = grackle_source::load(&cfg).context("loading site database")?;
+            if can_embed {
+                if let Err(e) = pipeline::embed_changed(&cfg, &db) {
+                    eprintln!("grackle: embedding failed, off until restart: {e:#}");
+                    can_embed = false;
+                }
+            }
             let (prep, stats) = pipeline::prepare(&cfg, &mut db, None)?;
             Ok((cfg, db, prep, stats))
         })();
-        let (cfg, db, prep, mut stats) = match built {
+        let (cfg, db, prep, stats) = match built {
             Ok(x) => x,
             Err(e) => {
                 eprintln!("grackle: reload failed: {e:#}");
                 let msg = format!("{e:#}");
-                match hold(&mut rx, &store, &debug, &msg) {
+                match hold(&mut rx, &store, &debug, &msg, v) {
                     Some(paths) => changed = Some(merge(changed.take(), paths)),
                     None => return,
                 }
@@ -175,7 +180,6 @@ fn worker(
             facts.urls.len(),
             t.elapsed().as_secs_f64() * 1000.0
         );
-        embed_in_background(&root, std::mem::take(&mut stats.embed_pending), tx.clone());
 
         let site = prep.site(&cfg);
         let ctx = prep.ctx(&cfg, &db, &site);
@@ -197,7 +201,7 @@ fn worker(
                 }
                 Some(Req::Page { path, reply }) => {
                     let r = respond(&ctx, &facts, &prep.base, &path, &mut store, &mut trees, v);
-                    let _ = reply.send(r);
+                    let _ = reply.send((v, r));
                 }
             }
         }
@@ -221,6 +225,7 @@ fn hold(
     store: &Store,
     debug: &[u8],
     error: &str,
+    v: u64,
 ) -> Option<Vec<PathBuf>> {
     loop {
         match rx.blocking_recv()? {
@@ -229,10 +234,11 @@ fn hold(
                 let _ = reply.send(debug.to_vec());
             }
             Req::Page { path, reply } => {
-                let _ = reply.send(match store.pages.get(&path) {
+                let answer = match store.pages.get(&path) {
                     Some(b) => Reply::Bytes(b.clone()),
                     None => Reply::Failed(error.to_string()),
-                });
+                };
+                let _ = reply.send((v, answer));
             }
         }
     }
@@ -384,23 +390,24 @@ async fn handle(
         Err(_) => None,
     };
     Ok(match answer {
-        Some(Reply::Bytes(bytes)) => page(&path, &bytes),
-        Some(Reply::MissingSlash) => Response::builder()
+        Some((v, Reply::Bytes(bytes))) => page(&path, &bytes, v),
+        Some((_, Reply::MissingSlash)) => Response::builder()
             .status(StatusCode::FOUND)
             .header(LOCATION, format!("{}/", req.uri().path()))
             .body(Full::new(Bytes::new()))
             .unwrap(),
-        Some(Reply::Failed(msg)) => reply(
+        Some((v, Reply::Failed(msg))) => reply(
             StatusCode::INTERNAL_SERVER_ERROR,
             "text/html; charset=utf-8",
             format!(
                 "<!doctype html><meta charset=utf-8><title>render error</title>\
-                 <h1>render failed</h1><pre>{}</pre>{RELOAD_SCRIPT}",
-                grackle_markup::util::esc(&msg)
+                 <h1>render failed</h1><pre>{}</pre>{}",
+                grackle_markup::util::esc(&msg),
+                reload_script(v)
             )
             .into_bytes(),
         ),
-        Some(Reply::NotFound) => reply(
+        Some((_, Reply::NotFound)) => reply(
             StatusCode::NOT_FOUND,
             "text/html; charset=utf-8",
             format!(
@@ -456,7 +463,7 @@ fn themed(path: &str, spec: &str, ctx: &OverrideCtx) -> Response<Full<Bytes>> {
         }
     };
     match pages.get(path) {
-        Some(bytes) => page(path, bytes),
+        Some(bytes) => page(path, bytes, v),
         None => reply(
             StatusCode::NOT_FOUND,
             "text/plain",
@@ -472,10 +479,10 @@ fn render_forced(config_path: &Path, profile: Option<&str>, spec: &str) -> Resul
     Ok(pages)
 }
 
-fn page(path: &str, bytes: &[u8]) -> Response<Full<Bytes>> {
+fn page(path: &str, bytes: &[u8], v: u64) -> Response<Full<Bytes>> {
     let ct = content_type(path);
     let body = if ct.starts_with("text/html") {
-        inject_reload(bytes)
+        inject_reload(bytes, v)
     } else {
         bytes.to_vec()
     };
@@ -488,35 +495,6 @@ fn reply(status: StatusCode, ct: &'static str, body: Vec<u8>) -> Response<Full<B
         .header(CONTENT_TYPE, ct)
         .body(Full::new(Bytes::from(body)))
         .unwrap()
-}
-
-fn embed_in_background(
-    root: &Path,
-    pending: Vec<grackle_graph::embed::Pending>,
-    tx: mpsc::UnboundedSender<Req>,
-) {
-    static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
-    if pending.is_empty() || IN_FLIGHT.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let cache = root.join("_cache/embeddings");
-    let paths: Vec<PathBuf> = pending.iter().map(|p| root.join(&p.name)).collect();
-    std::thread::spawn(move || {
-        let n = pending.len();
-        let t = Instant::now();
-        let ok = grackle_graph::embed::embed_pending(&cache, &pending);
-        IN_FLIGHT.store(false, Ordering::SeqCst);
-        match ok {
-            Ok(()) => {
-                println!(
-                    "grackle: embedded {n} posts in {:.1}s (background), reloading",
-                    t.elapsed().as_secs_f64()
-                );
-                let _ = tx.send(Req::Changed { paths });
-            }
-            Err(e) => eprintln!("grackle: background embedding failed: {e:#}"),
-        }
-    });
 }
 
 fn spawn_watcher(
@@ -622,12 +600,11 @@ fn content_type(path: &str) -> &'static str {
 
 const RELOAD_SCRIPT: &str = r#"<script>
 (function () {
-  var known = null;
+  var known = 'VERSION';
   setInterval(function () {
     fetch('/__grackle/version', { cache: 'no-store' })
       .then(function (r) { return r.text(); })
       .then(function (v) {
-        if (known === null) { known = v; return; }
         if (v !== known) { location.reload(); }
       })
       .catch(function () {});
@@ -636,20 +613,25 @@ const RELOAD_SCRIPT: &str = r#"<script>
 </script>
 "#;
 
-fn inject_reload(bytes: &[u8]) -> Vec<u8> {
+fn reload_script(v: u64) -> String {
+    RELOAD_SCRIPT.replace("VERSION", &v.to_string())
+}
+
+fn inject_reload(bytes: &[u8], v: u64) -> Vec<u8> {
+    let script = reload_script(v);
     let s = String::from_utf8_lossy(bytes);
     match s.rfind("</body>") {
         Some(i) => {
-            let mut out = String::with_capacity(s.len() + RELOAD_SCRIPT.len());
+            let mut out = String::with_capacity(s.len() + script.len());
             out.push_str(&s[..i]);
-            out.push_str(RELOAD_SCRIPT);
+            out.push_str(&script);
             out.push_str(&s[i..]);
             out.into_bytes()
         }
         None => {
-            let mut v = bytes.to_vec();
-            v.extend_from_slice(RELOAD_SCRIPT.as_bytes());
-            v
+            let mut out = bytes.to_vec();
+            out.extend_from_slice(script.as_bytes());
+            out
         }
     }
 }

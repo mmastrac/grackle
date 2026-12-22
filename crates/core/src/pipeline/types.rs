@@ -15,7 +15,6 @@ pub struct Stats {
     pub thumbs: usize,
     pub on_demand: usize,
     pub skipped: Vec<String>,
-    pub embed_pending: Vec<grackle_graph::embed::Pending>,
     pub search_bytes: usize,
     pub css_errors: Vec<String>,
     pub css_warnings: Vec<String>,
