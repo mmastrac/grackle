@@ -1,4 +1,4 @@
-use crate::{AxisMember, Key, Rendition};
+use crate::{AxisMember, Key};
 use grackle_db::{filter, Keyed};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -9,8 +9,6 @@ pub struct Route {
     #[serde(skip)]
     pub id: Key,
     pub url: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub strong_url: Option<String>,
     pub front_mattered: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection: Option<String>,
@@ -40,8 +38,6 @@ pub struct Route {
     pub members: Vec<Key>,
     #[serde(skip)]
     pub inputs: Vec<Key>,
-    #[serde(skip)]
-    pub rendition: Option<Rendition>,
 }
 
 impl Keyed for Route {
@@ -55,7 +51,6 @@ impl Route {
         Route {
             id: Key::new(&url),
             url,
-            strong_url: None,
             front_mattered: false,
             collection: None,
             row: None,
@@ -71,7 +66,6 @@ impl Route {
             members: Vec::new(),
             route_members: Vec::new(),
             inputs: Vec::new(),
-            rendition: None,
         }
     }
 

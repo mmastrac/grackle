@@ -66,7 +66,6 @@ fn force_route_fields(cfg: &Config, db: &mut SiteDb, schemas: &Schemas) -> Resul
             r.fields.insert(name.clone(), value.clone());
         }
     }
-    db.forced_fields = values.into_iter().collect();
     Ok(())
 }
 

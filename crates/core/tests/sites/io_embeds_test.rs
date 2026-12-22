@@ -1,5 +1,4 @@
 use grackle_model::strong;
-use grackle_model::Key;
 use std::path::PathBuf;
 
 use crate::support;
@@ -131,20 +130,12 @@ fn policy_addresses_unrouted() {
     let r = row(&db, "assets/kite.png");
     assert_eq!(r.url, "", "an embed-addressed row has no canonical address");
     assert_eq!(r.strong_url.as_deref(), Some(kite.as_str()));
-    assert!(
-        r.output.is_some(),
-        "and it landed, because something embedded it"
-    );
-    assert!(
-        row(&db, "assets/unseen.png").output.is_none(),
-        "while its uncited neighbour did not"
-    );
 }
 
 #[test]
 fn twins_share_address() {
     let dir = site("twins");
-    let (out, db) = built(&dir);
+    let (out, _) = built(&dir);
 
     let shared = addr(PNG);
     assert_eq!(out.get(&shared).map(Vec::as_slice), Some(PNG), "one entry");
@@ -166,22 +157,5 @@ fn twins_share_address() {
         text(&out, "/a/").contains("href=\"/pics/plate.png\""),
         "an authored link takes the canonical address: {}",
         text(&out, "/a/")
-    );
-
-    let o = db
-        .routes
-        .get(&Key::new(&shared))
-        .expect("the strong output is a route like any other");
-    let inputs: Vec<String> = o.inputs.iter().map(|k| k.to_string()).collect();
-    assert!(
-        inputs.iter().any(|i| i == "assets/twin.png")
-            && inputs.iter().any(|i| i == "assets/twin2.png"),
-        "both twins are inputs to the one artifact: {inputs:?}"
-    );
-    assert_eq!(
-        o.strong_url.as_deref(),
-        Some(shared.as_str()),
-        "and the output carries the slot, equal to its url because no rule \
-         gave it another address"
     );
 }

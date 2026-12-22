@@ -36,7 +36,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))
 }
 
-pub fn build(cfg: &Config, db: &mut SiteDb, out: &Path) -> Result<Stats> {
+pub fn build(cfg: &Config, db: &SiteDb, out: &Path) -> Result<Stats> {
     if let Err(e) = embed_changed(cfg, db) {
         eprintln!("grackle: embedding failed, using stale/absent vectors: {e:#}");
     }
@@ -68,34 +68,30 @@ pub fn embed_changed(cfg: &Config, db: &SiteDb) -> Result<()> {
     grackle_graph::embed::embed_pending(&cache, &pending)
 }
 
-pub fn render_site(cfg: &Config, db: &mut SiteDb) -> Result<(SiteOutput, Stats)> {
+pub fn render_site(cfg: &Config, db: &SiteDb) -> Result<(SiteOutput, Stats)> {
     render_site_forced(cfg, db, None)
 }
 
 pub fn render_site_forced(
     cfg: &Config,
-    db: &mut SiteDb,
+    db: &SiteDb,
     force_theme: Option<&str>,
 ) -> Result<(SiteOutput, Stats)> {
     let (mut prep, mut stats) = prepare(cfg, db, force_theme)?;
     let mut out_map = std::mem::take(&mut prep.base);
-    let warnings = {
-        let db = &*db;
-        let site = prep.site(cfg);
-        let ctx = prep.ctx(cfg, db, &site);
-        emit::run(&ctx, &mut out_map, &mut stats)?;
-        postpass::search(
-            cfg,
-            db,
-            &prep.bodies,
-            &prep.page_bodies,
-            &prep.linkspace,
-            &mut out_map,
-            &mut stats,
-        )?
-    };
-    db.warnings.extend(warnings);
-    postpass::citations(cfg, db, &prep.thumbs, &mut out_map, &mut stats)?;
+    let site = prep.site(cfg);
+    let ctx = prep.ctx(cfg, db, &site);
+    emit::run(&ctx, &mut out_map, &mut stats)?;
+    postpass::search(
+        cfg,
+        db,
+        &prep.bodies,
+        &prep.page_bodies,
+        &prep.linkspace,
+        &mut out_map,
+        &mut stats,
+    )?;
+    postpass::citations(cfg, db, &mut out_map, &mut stats)?;
 
     Ok((out_map, stats))
 }
@@ -157,7 +153,7 @@ impl Prep {
     }
 }
 
-pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Result<(Prep, Stats)> {
+pub fn prepare(cfg: &Config, db: &SiteDb, force_theme: Option<&str>) -> Result<(Prep, Stats)> {
     let icon = prepass::site_icon(cfg, db);
     let canon = cfg.pairing_canonical().unwrap_or("");
     let site = Site {
@@ -202,7 +198,6 @@ pub fn prepare(cfg: &Config, db: &mut SiteDb, force_theme: Option<&str>) -> Resu
         known.push("chrome");
         for w in grackle_assemble::slots::unknown_stems(themes.fills(), &known, &locales) {
             eprintln!("grackle: {w}");
-            db.warnings.push(w);
         }
     }
 

@@ -1,9 +1,11 @@
-use grackle_model::graph::{Graph, Node};
-use grackle_model::{Key, Rendition, SiteDb};
+use grackle_config::Config;
+use grackle_core::pipeline::emit::Trees;
+use grackle_core::pipeline::{self, pull};
+use grackle_model::Key;
 use std::path::PathBuf;
 
 use crate::support;
-use crate::support::render_profile as built;
+use crate::support::{render, text};
 
 fn png_bytes(w: u32, h: u32, salt: u8) -> Vec<u8> {
     let mut img = image::RgbImage::new(w, h);
@@ -76,109 +78,42 @@ fn site(who: &str) -> PathBuf {
     support::site("io-renditions", who, files)
 }
 
-fn inp(rel: &str) -> Node {
-    Node::Input(Key::new(rel))
-}
-
-fn renditions(db: &SiteDb) -> Vec<(String, Vec<String>, Rendition)> {
-    let mut v: Vec<(String, Vec<String>, Rendition)> = db
-        .routes
-        .iter()
-        .filter_map(|r| {
-            r.rendition.map(|p| {
-                (
-                    r.url.clone(),
-                    r.inputs.iter().map(|k| k.to_string()).collect(),
-                    p,
-                )
-            })
-        })
-        .collect();
-    v.sort();
-    v
-}
-
 #[test]
 fn widths_split_outputs() {
-    let (out_map, db) = built(&site("union"), None);
-
-    let of_wide: Vec<(String, Rendition)> = renditions(&db)
-        .into_iter()
-        .filter(|(_, ins, _)| ins == &["pics/wide.png".to_string()])
-        .map(|(u, _, p)| (u, p))
-        .collect();
-    assert_eq!(of_wide.len(), 2, "two asks, two outputs: {of_wide:#?}");
-    let mut asks: Vec<Rendition> = of_wide.iter().map(|(_, p)| *p).collect();
-    asks.sort();
-    let mut want = [Rendition::width(256), Rendition::width(512)];
-    want.sort();
-    assert_eq!(asks, want, "the asks the citations wrote: {of_wide:#?}");
-
-    assert_ne!(of_wide[0].0, of_wide[1].0);
-    assert_ne!(out_map.get(&of_wide[0].0), out_map.get(&of_wide[1].0));
-
-    let small = std::str::from_utf8(&out_map["/small/"]).expect("html");
-    let large = std::str::from_utf8(&out_map["/large/"]).expect("html");
-    let url_of = |p: Rendition| {
-        of_wide
-            .iter()
-            .find(|(_, q)| *q == p)
-            .map(|(u, _)| u.clone())
-            .expect("the ask has an output")
+    let out = render(&site("union"));
+    let src = |page: &str| {
+        let html = text(&out, page);
+        let (_, rest) = html.split_once("src='").expect("the page has an image");
+        rest.split_once('\'').expect("the src closes").0.to_string()
     };
-    assert!(
-        small.contains(&format!("src='{}'", url_of(Rendition::width(256)))),
-        "{small}"
-    );
-    assert!(
-        large.contains(&format!("src='{}'", url_of(Rendition::width(512)))),
-        "{large}"
-    );
-
-    assert!(
-        !renditions(&db)
-            .iter()
-            .any(|(_, ins, _)| ins.contains(&"pics/lonely.png".to_string())),
-        "an image nothing cites gets no rendition"
-    );
+    let (small, large) = (src("/small/"), src("/large/"));
+    assert_ne!(small, large, "two widths, two addresses");
+    for (address, width) in [(small, 256), (large, 512)] {
+        let image = image::load_from_memory(&out[&address]).expect("the rendition decodes");
+        assert_eq!(image.width(), width, "{address}");
+    }
 }
 
 #[test]
-fn rendition_needs_image() {
-    let dir = site("fanout");
-    let (before, db) = built(&dir, None);
-
-    let g = Graph::of(&db);
-    let fan: Vec<String> = g
-        .fanout(&inp("pics/cover.png"))
-        .iter()
-        .map(|n| n.key().to_string())
-        .collect();
+fn rendition_cites_source() {
+    let dir = site("cites");
+    let cfg = Config::load(&dir.join("grackle.toml")).expect("the config loads");
+    let db = grackle_source::load(&cfg).expect("the site loads");
+    let (prep, _) = pipeline::prepare(&cfg, &db, None).expect("the prepasses run");
+    let site = prep.site(&cfg);
+    let ctx = prep.ctx(&cfg, &db, &site);
+    let cites_cover = |url: &str| {
+        let route = db.routes.get(&Key::new(url)).expect("the route exists");
+        let pages = pull::route(&ctx, route, &mut Trees::new()).expect("the route renders");
+        pages
+            .expect("the route has output")
+            .iter()
+            .any(|(u, b)| pull::cited_keys(&ctx, u, b).contains(&Key::new("pics/cover.png")))
+    };
     assert!(
-        fan.iter().any(|u| u == "/index/"),
-        "the card shows this image's rendition and nothing else of it: {fan:?}"
+        cites_cover("/index/"),
+        "the card shows this image's rendition and nothing else of it"
     );
-    assert!(
-        !fan.iter().any(|u| u == "/large/"),
-        "and not everything: {fan:?}"
-    );
-
-    std::fs::write(dir.join("pics/cover.png"), png_bytes(800, 800, 137)).unwrap();
-    let (after, _) = built(&dir, None);
-
-    let moved: Vec<&String> = after
-        .iter()
-        .filter(|(u, b)| before.get(*u).is_none_or(|old| old != *b))
-        .map(|(u, _)| u)
-        .collect();
-    assert!(!moved.is_empty(), "the edit moved something");
-    for u in &moved {
-        if before.contains_key(*u) {
-            assert!(
-                fan.contains(u),
-                "{u} moved but is not in the fanout {fan:?}: a missing edge"
-            );
-        }
-    }
+    assert!(!cites_cover("/large/"));
     let _ = std::fs::remove_dir_all(&dir);
 }

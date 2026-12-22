@@ -125,14 +125,14 @@ fn worker(
         let t = Instant::now();
         let built = (|| -> Result<(Config, SiteDb, pipeline::Prep, pipeline::Stats)> {
             let cfg = Config::load_profile(config_path, profile)?;
-            let mut db = grackle_source::load(&cfg).context("loading site database")?;
+            let db = grackle_source::load(&cfg).context("loading site database")?;
             if can_embed {
                 if let Err(e) = pipeline::embed_changed(&cfg, &db) {
                     eprintln!("grackle: embedding failed, off until restart: {e:#}");
                     can_embed = false;
                 }
             }
-            let (prep, stats) = pipeline::prepare(&cfg, &mut db, None)?;
+            let (prep, stats) = pipeline::prepare(&cfg, &db, None)?;
             Ok((cfg, db, prep, stats))
         })();
         let (cfg, db, prep, stats) = match built {
@@ -474,8 +474,8 @@ fn themed(path: &str, spec: &str, ctx: &OverrideCtx) -> Response<Full<Bytes>> {
 
 fn render_forced(config_path: &Path, profile: Option<&str>, spec: &str) -> Result<SiteOutput> {
     let cfg = Config::load_profile(config_path, profile)?;
-    let mut db = grackle_source::load(&cfg).context("loading site database")?;
-    let (pages, _) = pipeline::render_site_forced(&cfg, &mut db, Some(spec))?;
+    let db = grackle_source::load(&cfg).context("loading site database")?;
+    let (pages, _) = pipeline::render_site_forced(&cfg, &db, Some(spec))?;
     Ok(pages)
 }
 

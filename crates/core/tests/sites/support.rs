@@ -24,16 +24,16 @@ pub fn built(dir: &Path) -> (SiteOutput, SiteDb) {
 }
 
 pub fn render_profile(dir: &Path, profile: Option<&str>) -> (SiteOutput, SiteDb) {
-    let (cfg, mut db) = open(dir, profile);
-    let (out, _) = grackle_core::pipeline::render_site(&cfg, &mut db).expect("the site renders");
+    let (cfg, db) = open(dir, profile);
+    let (out, _) = grackle_core::pipeline::render_site(&cfg, &db).expect("the site renders");
     let _ = std::fs::remove_dir_all(dir.join("_cache"));
     (out, db)
 }
 
 pub fn try_render(dir: &Path) -> anyhow::Result<SiteOutput> {
     let cfg = Config::load(&dir.join("grackle.toml"))?;
-    let mut db = grackle_source::load(&cfg)?;
-    let rendered = grackle_core::pipeline::render_site(&cfg, &mut db);
+    let db = grackle_source::load(&cfg)?;
+    let rendered = grackle_core::pipeline::render_site(&cfg, &db);
     let _ = std::fs::remove_dir_all(dir.join("_cache"));
     Ok(rendered?.0)
 }

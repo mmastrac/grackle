@@ -201,7 +201,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let cfg = config::Config::load_profile(&cli.config, profile.as_deref())?;
-    let mut db = grackle_source::load(&cfg).context("loading site database")?;
+    let db = grackle_source::load(&cfg).context("loading site database")?;
     let total_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     match cli.cmd {
@@ -224,7 +224,7 @@ fn main() -> Result<()> {
         }
         Cmd::Build { out } => {
             let t = std::time::Instant::now();
-            let s = pipeline::build(&cfg, &mut db, &out)?;
+            let s = pipeline::build(&cfg, &db, &out)?;
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             println!("built {} in {:.0}ms", out.display(), ms);
             println!("  posts     {}", s.posts);
@@ -254,7 +254,7 @@ fn main() -> Result<()> {
         } => {
             let mut prefixes = exempt;
             prefixes.push("/static/".to_string());
-            let (out_map, _) = pipeline::render_site(&cfg, &mut db)?;
+            let (out_map, _) = pipeline::render_site(&cfg, &db)?;
             let ours = urls::parity_set(out_map.keys().cloned(), &prefixes);
             let reference = urls::parity_set(
                 urls::urls_in_dir(&against)

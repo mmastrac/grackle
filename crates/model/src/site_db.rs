@@ -37,8 +37,6 @@ pub struct SiteDb {
     pub relations: BTreeMap<String, Vec<Relation>>,
     #[serde(skip)]
     pub warnings: Vec<String>,
-    #[serde(skip)]
-    pub forced_fields: BTreeMap<String, filter::Value>,
     pub stats: LoadStats,
 }
 
