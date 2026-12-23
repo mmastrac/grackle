@@ -1,11 +1,10 @@
-use anyhow::Result;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::pipeline::{Backlink, PageBody, SiteOutput, Stats};
+use crate::pipeline::{Backlink, PageBody};
 use grackle_assemble::render::Site;
 use grackle_assemble::theme;
-use grackle_config::{Config, View};
+use grackle_config::Config;
 use grackle_markup::markdown::Doc;
 use grackle_model::{Route, SiteDb};
 
@@ -64,44 +63,4 @@ impl<'a> Ctx<'a> {
             _ => None,
         }
     }
-}
-
-pub trait Pass {
-    fn render(
-        &self,
-        ctx: &Ctx,
-        r: &Route,
-        view: &str,
-        v: &View,
-        out: &mut SiteOutput,
-        stats: &mut Stats,
-    ) -> Result<()>;
-}
-
-pub fn all() -> Vec<Box<dyn Pass>> {
-    vec![Box::new(listing::Listing)]
-}
-
-pub fn run(
-    ctx: &Ctx,
-    passes: &[Box<dyn Pass>],
-    out: &mut SiteOutput,
-    stats: &mut Stats,
-) -> Result<()> {
-    for r in &ctx.db.routes {
-        let Some(view) = &r.view else { continue };
-        let Some(v) = ctx.cfg.views.get(view) else {
-            continue;
-        };
-        if v.content.is_some() || r.content.is_some() {
-            continue;
-        }
-        if v.layout.is_none() {
-            continue;
-        }
-        for p in passes {
-            p.render(ctx, r, view, v, out, stats)?;
-        }
-    }
-    Ok(())
 }

@@ -16,12 +16,6 @@ pub(crate) fn resolve_citation(db: &SiteDb, url: &str) -> Vec<grackle_db::Key> {
     db.by_strong.get(url).cloned().unwrap_or_default()
 }
 
-pub(crate) fn strip_view_markers(out: &mut SiteOutput) {
-    for bytes in out.values_mut() {
-        strip_markers(bytes);
-    }
-}
-
 pub(crate) fn strip_markers(bytes: &mut Vec<u8>) {
     let Ok(s) = std::str::from_utf8(bytes) else {
         return;
@@ -236,7 +230,6 @@ pub(crate) fn citations(
     stats: &mut Stats,
 ) -> Result<()> {
     stats.on_demand = publish_cited(db, out_map, &cfg.site.url)?;
-    strip_view_markers(out_map);
     Ok(())
 }
 

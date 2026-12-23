@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::passes::preview::resolve_theme;
+use crate::pipeline::emit::Kind;
 use crate::pipeline::types::PageBody;
 use crate::tags;
 use grackle_assemble::render::Site;
@@ -92,30 +93,17 @@ pub(crate) fn render_page_bodies(
 ) -> Result<HashMap<String, PageBody>> {
     let mut out = HashMap::new();
     for r in &db.routes {
-        if !r
-            .row
-            .as_ref()
-            .and_then(|k| db.rows.get(k))
-            .is_some_and(|p| p.rendered)
-        {
+        let Some(Kind::Page(p)) = Kind::of(cfg, db, r) else {
             continue;
-        }
-        if r.row
-            .as_ref()
-            .is_some_and(|k| db.rows.get(k).is_some_and(|p| cfg.body_held(p)))
-        {
-            continue;
-        }
-        let Some(src) = &r.source else { continue };
+        };
+        let src = &p.path;
         if src.extension().is_some_and(|e| e == "scss" || e == "sass") {
             continue;
         }
         let text =
             std::fs::read_to_string(src).with_context(|| format!("reading {}", src.display()))?;
         let (_, _, body) = split_front_matter(&text);
-        let row = r.row.as_ref().and_then(|k| db.rows.get(k));
-        let row_thm =
-            themes.get(resolve_theme(themes, r, row.and_then(|p| p.theme.as_deref())).0)?;
+        let row_thm = themes.get(resolve_theme(themes, r, p.theme.as_deref()).0)?;
         let cx = tags::Ctx {
             includes: Some(cfg.root().join("_includes")),
             site: Some(site),
@@ -123,7 +111,7 @@ pub(crate) fn render_page_bodies(
             theme: Some(row_thm),
             widgets: Some(&cfg.widgets),
             cfg: Some(cfg),
-            row,
+            row: Some(p),
             links: Some(linkspace),
             ..tags::Ctx::new(db, &cfg.site.baseurl, src.display().to_string())
         };
@@ -146,14 +134,10 @@ pub(crate) fn render_page_bodies(
             );
             continue;
         }
-        let dir = row
-            .map(|p| p.rel.parent().map(Path::to_path_buf).unwrap_or_default())
-            .unwrap_or_default();
-        let locale_owned = row.map(|p| cfg.pairing_member(p)).unwrap_or_default();
+        let dir = p.rel.parent().map(Path::to_path_buf).unwrap_or_default();
+        let locale_owned = cfg.pairing_member(p);
         let locale = locale_owned.as_str();
-        let rel = row
-            .map(|p| p.rel.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let rel = p.rel.to_string_lossy().to_string();
         let resolve = |form: grackle_markup::Cite, href: &str| {
             grackle_graph::links::resolve(cfg, linkspace, &dir, &r.url, locale, &rel, form, href)
         };

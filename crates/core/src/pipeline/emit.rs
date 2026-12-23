@@ -3,92 +3,125 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::passes::preview;
 use crate::passes::Ctx;
+use crate::passes::{listing, preview};
 use crate::pipeline::bodies::widget_heads;
+use crate::pipeline::postpass::strip_markers;
 use crate::pipeline::prepass;
 use crate::pipeline::types::{SiteOutput, Stats};
 use crate::tags;
 use grackle_assemble::chain;
 use grackle_assemble::parts;
 use grackle_assemble::render::{self, Theme};
-use grackle_model::Route;
+use grackle_config::{Config, View};
+use grackle_model::{Route, Row, SiteDb};
 use grackle_source::store::split_front_matter;
 
 pub type Trees = HashMap<PathBuf, Vec<grackle_assemble::outline::Node>>;
 
-pub(crate) enum PageOut {
-    Page(Vec<u8>),
-    Copied(Vec<u8>),
-    Skipped,
+/// What renders a route.
+pub(crate) enum Kind<'a> {
+    Post(&'a Row),
+    Page(&'a Row),
+    Copy(&'a Path),
+    Landing(&'a str, &'a View),
+    Listing(&'a str, &'a View),
+    Fold(&'a str, &'a str),
+    Search,
+}
+
+impl<'a> Kind<'a> {
+    /// Returns nothing for a route that has no output.
+    pub(crate) fn of(cfg: &'a Config, db: &'a SiteDb, r: &'a Route) -> Option<Kind<'a>> {
+        let Some(name) = r.view.as_deref() else {
+            let row = r.row.as_ref().and_then(|k| db.rows.get(k));
+            return match row.filter(|p| p.rendered) {
+                Some(p) if cfg.body_held(p) => Some(Kind::Post(p)),
+                Some(p) => Some(Kind::Page(p)),
+                None => r.source.as_deref().map(Kind::Copy),
+            };
+        };
+        let v = cfg.views.get(name)?;
+        match v.shell.as_deref() {
+            Some("search") => Some(Kind::Search),
+            Some(shell) => Some(Kind::Fold(name, shell)),
+            None if r.content.is_some() || v.content.is_some() => Some(Kind::Landing(name, v)),
+            None => v.layout.as_ref().map(|_| Kind::Listing(name, v)),
+        }
+    }
+
+    fn count<'s>(&self, stats: &'s mut Stats) -> &'s mut usize {
+        match self {
+            Kind::Post(_) => &mut stats.posts,
+            Kind::Page(_) => &mut stats.pages,
+            Kind::Copy(_) => &mut stats.copied,
+            Kind::Landing(..) | Kind::Listing(..) => &mut stats.listings,
+            Kind::Fold(..) | Kind::Search => &mut stats.serialized,
+        }
+    }
 }
 
 pub(crate) fn run(ctx: &Ctx, out_map: &mut SiteOutput, stats: &mut Stats) -> Result<()> {
-    let db = ctx.db;
-    let body_routes: Vec<&Route> = db
+    let kinds = ctx
+        .db
         .routes
         .iter()
-        .filter(|r| r.row.as_ref().is_some_and(|k| ctx.bodies.contains_key(k)))
-        .collect();
-    let rendered: Vec<(String, String)> = body_routes
+        .filter_map(|r| Some((r, Kind::of(ctx.cfg, ctx.db, r)?)));
+    let (posts, rest): (Vec<_>, Vec<_>) = kinds.partition(|(_, k)| matches!(k, Kind::Post(_)));
+    let rendered: Vec<Option<Vec<u8>>> = posts
         .par_iter()
-        .map(|r| {
-            Ok((
-                r.url.clone(),
-                post(ctx, r)?.expect("filtered to post routes"),
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    for (url, html) in rendered {
-        out_map.insert(url, html.into_bytes());
-        stats.posts += 1;
-    }
-
-    crate::passes::run(ctx, &crate::passes::all(), out_map, stats)?;
-
-    let mut trees: Trees = HashMap::new();
-    for r in &db.routes {
-        if let Some(html) = landing(ctx, r, &mut trees)? {
-            out_map.insert(r.url.clone(), html.into_bytes());
-            stats.listings += 1;
-        }
-    }
-
-    for r in &db.routes {
-        if let Some(bytes) = crate::shells::fold(ctx, r)? {
+        .map(|(r, kind)| render(ctx, r, kind, &mut Trees::new()))
+        .collect::<Result<_>>()?;
+    let mut keep = |r: &Route, kind: &Kind, bytes: Option<Vec<u8>>| match bytes {
+        Some(bytes) => {
             out_map.insert(r.url.clone(), bytes);
-            stats.serialized += 1;
+            *kind.count(stats) += 1;
+        }
+        None if ctx.page_bodies.get(&r.url).is_some_and(|b| b.skipped) => {
+            stats.skipped.push(r.url.clone());
+        }
+        None => {}
+    };
+    for ((r, kind), bytes) in posts.iter().zip(rendered) {
+        keep(r, kind, bytes);
+    }
+    let mut trees = Trees::new();
+    for (r, kind) in &rest {
+        // The search index is built after the other outputs.
+        if !matches!(kind, Kind::Search) {
+            keep(r, kind, render(ctx, r, kind, &mut trees)?);
         }
     }
-
-    for r in &db.routes {
-        match page(ctx, r, &mut trees)? {
-            Some(PageOut::Page(bytes)) => {
-                out_map.insert(r.url.clone(), bytes);
-                stats.pages += 1;
-            }
-            Some(PageOut::Copied(bytes)) => {
-                out_map.insert(r.url.clone(), bytes);
-                stats.copied += 1;
-            }
-            Some(PageOut::Skipped) => stats.skipped.push(r.url.clone()),
-            None => {}
-        }
-    }
-
     Ok(())
 }
 
-pub(crate) fn post(ctx: &Ctx, r: &Route) -> Result<Option<String>> {
-    let (cfg, db) = (ctx.cfg, ctx.db);
-    let Some(p) = r
-        .row
-        .as_ref()
-        .filter(|k| ctx.bodies.contains_key(*k))
-        .and_then(|k| db.rows.get(k))
-    else {
-        return Ok(None);
+/// Renders one route for `build` and `serve`.
+pub(crate) fn render(
+    ctx: &Ctx,
+    r: &Route,
+    kind: &Kind,
+    trees: &mut Trees,
+) -> Result<Option<Vec<u8>>> {
+    let html = match kind {
+        Kind::Copy(src) => {
+            let bytes = std::fs::read(src).with_context(|| format!("reading {}", src.display()))?;
+            return Ok(Some(bytes));
+        }
+        Kind::Search => return Ok(None),
+        Kind::Fold(view, shell) => Some(crate::shells::fold(ctx, r, view, shell)?),
+        Kind::Post(p) => post(ctx, r, p)?.map(String::into_bytes),
+        Kind::Page(p) => page(ctx, r, p, trees)?.map(String::into_bytes),
+        Kind::Landing(view, v) => landing(ctx, r, view, v, trees)?.map(String::into_bytes),
+        Kind::Listing(view, v) => Some(listing::render(ctx, r, view, v)?.into_bytes()),
     };
+    Ok(html.map(|mut bytes| {
+        strip_markers(&mut bytes);
+        bytes
+    }))
+}
+
+fn post(ctx: &Ctx, r: &Route, p: &Row) -> Result<Option<String>> {
+    let (cfg, db) = (ctx.cfg, ctx.db);
     let resolve_asset = |src: &str| ctx.asset_of(src);
     let lang = cfg.pairing_member(p);
     let site = ctx.site.with_title(cfg.site_title(lang.as_str()));
@@ -146,13 +179,15 @@ pub(crate) fn post(ctx: &Ctx, r: &Route) -> Result<Option<String>> {
     Ok(Some(html))
 }
 
-pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<String>> {
+fn landing(
+    ctx: &Ctx,
+    r: &Route,
+    view: &str,
+    v: &View,
+    trees: &mut Trees,
+) -> Result<Option<String>> {
     let (cfg, db) = (ctx.cfg, ctx.db);
     let resolve_asset = |src: &str| ctx.asset_of(src);
-    let Some(view) = &r.view else { return Ok(None) };
-    let Some(v) = cfg.views.get(view) else {
-        return Ok(None);
-    };
     let Some(content) = r.content.as_deref().or(v.content.as_deref()) else {
         return Ok(None);
     };
@@ -252,7 +287,7 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
         widgets: Some(&cfg.widgets),
         cfg: Some(cfg),
         links: Some(ctx.linkspace),
-        embed: Some((view.as_str(), SENTINEL)),
+        embed: Some((view, SENTINEL)),
         ..tags::Ctx::new(db, &cfg.site.baseurl, src.display().to_string())
     };
     let source = src.display().to_string();
@@ -349,43 +384,22 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
     Ok(Some(html))
 }
 
-pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<PageOut>> {
+fn page(ctx: &Ctx, r: &Route, p: &Row, trees: &mut Trees) -> Result<Option<String>> {
     let (cfg, db) = (ctx.cfg, ctx.db);
-    if r.view.is_some() {
-        return Ok(None);
-    }
     let resolve_asset = |src: &str| ctx.asset_of(src);
-    let row = r.row.as_ref().and_then(|k| db.rows.get(k));
-    if !row.is_some_and(|p| p.rendered) {
-        let Some(src) = &r.source else {
-            return Ok(None);
-        };
-        let bytes = std::fs::read(src).with_context(|| format!("reading {}", src.display()))?;
-        return Ok(Some(PageOut::Copied(bytes)));
-    }
-    if r.row.as_ref().is_some_and(|k| ctx.bodies.contains_key(k)) {
-        return Ok(None);
-    }
-    let Some(src) = &r.source else {
-        return Ok(None);
-    };
-    let title = row.and_then(|p| p.title.clone()).unwrap_or_default();
+    let title = p.title.clone().unwrap_or_default();
 
     let Some(pb) = ctx.page_bodies.get(&r.url) else {
         return Ok(None);
     };
     if pb.skipped {
-        return Ok(Some(PageOut::Skipped));
+        return Ok(None);
     }
     let pairing_keep = cfg
         .pairing_axis()
         .map(|(_, a)| (a.field.as_str(), a.canonical().unwrap_or("")));
-    let own = row
-        .map(|p| grackle_assemble::outline::own_toc(p, pb.doc.as_ref()))
-        .unwrap_or_default();
-    let section = row
-        .map(|p| section_parts(ctx, trees, &p.rel, &r.url, pairing_keep, &own))
-        .unwrap_or_default();
+    let own = grackle_assemble::outline::own_toc(p, pb.doc.as_ref());
+    let section = section_parts(ctx, trees, &p.rel, &r.url, pairing_keep, &own);
     let spy = grackle_assemble::outline::target_rules(&own);
     let frag = match spy.is_empty() {
         true => pb.frag.clone(),
@@ -393,32 +407,24 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
     };
     let frag = &frag;
 
-    let (theme_name, subtheme) =
-        preview::resolve_theme(ctx.themes, r, row.and_then(|p| p.theme.as_deref()));
+    let (theme_name, subtheme) = preview::resolve_theme(ctx.themes, r, p.theme.as_deref());
     let row_thm = ctx.themes.get(theme_name)?;
     let row_css = ctx.css_urls.of(&cfg.site.baseurl, theme_name);
-    let lang = row.map(|p| cfg.pairing_member(p)).unwrap_or_default();
+    let lang = cfg.pairing_member(p);
     let lang = lang.as_str();
     let site = ctx.site.with_title(cfg.site_title(lang));
-    let head = match row {
-        Some(p) => prepass::page_head(ctx, r, &site, &title, &p.url, p, &pb.heads),
-        None => prepass::page_head(ctx, r, &site, &title, &r.url, r, &pb.heads),
-    };
-    let shell = preview::axis_field(r, "shell").or(row.and_then(|p| p.shell.as_deref()));
+    let head = prepass::page_head(ctx, r, &site, &title, &p.url, p, &pb.heads);
+    let shell = preview::axis_field(r, "shell").or(p.shell.as_deref());
     if shell == Some("raw") {
-        return Ok(Some(PageOut::Page(frag.clone().into_bytes())));
+        return Ok(Some(frag.clone()));
     }
     let tier = match shell {
         Some("light_html") => Theme::Light,
         _ => Theme::Default,
     };
-    let attr_row: &dyn grackle_db::filter::Row = match row {
-        Some(p) => p,
-        None => r,
-    };
     let (html_attrs, body_attrs) = (
-        render::eval_attrs(&ctx.attrs.html, cfg, attr_row, &site, &title, &r.url),
-        render::eval_attrs(&ctx.attrs.body, cfg, attr_row, &site, &title, &r.url),
+        render::eval_attrs(&ctx.attrs.html, cfg, p, &site, &title, &r.url),
+        render::eval_attrs(&ctx.attrs.body, cfg, p, &site, &title, &r.url),
     );
     let html = match tier {
         Theme::Light => {
@@ -443,10 +449,8 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
                 groups,
                 frag,
             );
-            if let Some(p) = row {
-                doc.set_scope(parts::scope_chain(&p.rel));
-            }
-            let dir = src.parent().unwrap_or(ctx.root_path());
+            doc.set_scope(parts::scope_chain(&p.rel));
+            let dir = p.path.parent().unwrap_or(ctx.root_path());
             chain::document_page(
                 chain::Page {
                     theme: row_thm,
@@ -464,7 +468,7 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
                     chrome: preview::chrome_input(cfg, ctx.chrome, lang),
                 },
                 cfg,
-                row,
+                Some(p),
                 doc,
                 frag,
                 &resolve_asset,
@@ -476,7 +480,7 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
             )?
         }
     };
-    Ok(Some(PageOut::Page(html.into_bytes())))
+    Ok(Some(html))
 }
 
 fn section_parts(

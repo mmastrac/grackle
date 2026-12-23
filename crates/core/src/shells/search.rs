@@ -1,6 +1,7 @@
 use anyhow::Result;
 use std::collections::HashMap;
 
+use crate::pipeline::emit::Kind;
 use crate::pipeline::types::{PageBody, SiteOutput, Stats};
 use grackle_config::Config;
 use grackle_markup::markdown::Doc;
@@ -58,11 +59,7 @@ pub(crate) fn search_pass(
 ) -> Result<()> {
     let mut bin_route: Option<String> = None;
     for fold in &db.routes {
-        let Some(view) = &fold.view else { continue };
-        let Some(v) = cfg.views.get(view) else {
-            continue;
-        };
-        if v.shell.as_deref() != Some("search") {
+        if !matches!(Kind::of(cfg, db, fold), Some(Kind::Search)) {
             continue;
         }
         let route = &fold.url;
