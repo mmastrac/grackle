@@ -28,6 +28,8 @@ pub struct Row {
     pub images: BTreeMap<String, String>,
     pub order: Option<i64>,
     #[serde(skip)]
+    pub date: Option<NaiveDate>,
+    #[serde(skip)]
     pub logical: String,
     pub url: String,
     #[serde(skip_serializing_if = "Option::is_none")]

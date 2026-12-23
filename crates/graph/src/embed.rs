@@ -128,7 +128,7 @@ pub fn rank(
 ) -> Related {
     use chrono::Datelike;
     let row = |i: usize| keys.get(i).and_then(|k| db.rows.get(k));
-    let year = |i: usize| row(i).and_then(|r| r.as_date("date")).map(|d| d.year());
+    let year = |i: usize| row(i).and_then(|r| r.date).map(|d| d.year());
     let mut by_post = HashMap::new();
     for (i, vi) in vectors.iter().enumerate() {
         let Some(vi) = vi else { continue };

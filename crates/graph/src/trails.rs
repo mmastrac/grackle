@@ -135,7 +135,7 @@ pub fn post_trail(cfg: &Config, db: &SiteDb, p: &Row) -> Vec<(String, Option<Str
             }
         }
     }
-    if let Some(d) = p.as_date("date") {
+    if let Some(d) = p.date {
         let tail = if chained {
             d.format("%-d").to_string()
         } else {

@@ -1,4 +1,4 @@
-use crate::{date_fields, Key, LoadStats, Relation, Route, Row, ViewRows};
+use crate::{date_fields, primary_date, Key, LoadStats, Relation, Route, Row, ViewRows};
 use anyhow::{bail, Result};
 use chrono::NaiveDate;
 use grackle_db::{filter, Table};
@@ -41,14 +41,6 @@ pub struct SiteDb {
 }
 
 impl SiteDb {
-    pub fn primary_date_field(&self) -> Option<&'static str> {
-        date_fields(&self.declared).into_iter().next()
-    }
-
-    pub fn row_date(&self, p: &Row) -> Option<NaiveDate> {
-        self.primary_date_field().and_then(|f| p.as_date(f))
-    }
-
     pub fn row_by_url(&self, url: &str) -> Option<&Row> {
         self.by_url.get(url).and_then(|k| self.rows.get(k))
     }
@@ -81,6 +73,10 @@ impl SiteDb {
         pictures: &HashSet<Key>,
     ) -> Result<()> {
         key_by_rel(&mut rows);
+        let date_field = primary_date(&self.declared);
+        for r in &mut rows {
+            r.date = date_field.and_then(|f| r.as_date(f));
+        }
         self.rows = Table::new(rows);
         self.by_name = self.rows.multi_index(|r| {
             pictures.contains(&r.key).then(|| {
@@ -90,13 +86,14 @@ impl SiteDb {
                     .unwrap_or_default()
             })
         });
-        self.index_rows(pairing_keep, dated)
+        self.index_rows(pairing_keep, dated, date_field.unwrap_or("date"))
     }
 
     fn index_rows(
         &mut self,
         pairing_keep: Option<(&str, &str)>,
         dated: &HashSet<String>,
+        date_field: &str,
     ) -> Result<()> {
         let mut seen: HashMap<&Key, &Row> = HashMap::new();
         for p in self.rows.iter() {
@@ -118,17 +115,12 @@ impl SiteDb {
                 }
         };
 
-        let date_field = self.primary_date_field();
-
         let by_url = self
             .rows
             .unique_index(|p| (!p.url.is_empty()).then(|| p.url.clone()));
-        let by_key = self.rows.unique_index(|p| {
-            keep(p).then(|| {
-                let d = date_field.and_then(|f| p.as_date(f));
-                (d, p.slug.clone())
-            })
-        });
+        let by_key = self
+            .rows
+            .unique_index(|p| keep(p).then(|| (p.date, p.slug.clone())));
         let by_logical = self
             .rows
             .multi_index(|p| p.rendered.then(|| p.logical.clone()));
@@ -169,9 +161,8 @@ impl SiteDb {
         self.by_key = by_key.map_err(|c| {
             let (day, slug) = &c.key;
             let day = day.map(|d| d.to_string()).unwrap_or("none".into());
-            let field = date_field.unwrap_or("date");
             self.collision(
-                &format!("duplicate ({field}, slug) key ({day}, {slug:?}):"),
+                &format!("duplicate ({date_field}, slug) key ({day}, {slug:?}):"),
                 c,
             )
         })?;

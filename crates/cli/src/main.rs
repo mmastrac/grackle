@@ -369,7 +369,7 @@ fn routes_tree(db: &model::SiteDb, depth: usize, under: Option<&str>) {
 fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) -> Result<()> {
     match q {
         Query::Stats => {
-            let dated = db.rows.iter().filter(|r| db.row_date(r).is_some()).count();
+            let dated = db.rows.iter().filter(|r| r.date.is_some()).count();
             let pictures: usize = db.by_name.values().map(|v| v.len()).sum();
             let shared: Vec<_> = db.by_slug.iter().filter(|(_, v)| v.len() > 1).collect();
             println!("rows            {}", db.rows.len());
@@ -443,7 +443,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                     None => true,
                 })
                 .collect();
-            ix.sort_by(|&a, &b| views::chronological(&db.declared, &db.rows, a, b));
+            ix.sort_by(|&a, &b| views::chronological(&db.rows[a], &db.rows[b]));
             for &i in &ix {
                 let r = &db.rows[i];
                 if let Some((field, value)) = &has {
@@ -462,11 +462,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                         continue;
                     }
                 }
-                println!(
-                    "{}  {}",
-                    fmt_date(r, &db.declared),
-                    r.title.as_deref().unwrap_or("-")
-                );
+                println!("{}  {}", fmt_date(r), r.title.as_deref().unwrap_or("-"));
                 println!("    {}", r.url);
                 n += 1;
                 if n >= limit {
@@ -578,7 +574,7 @@ fn run_query(q: Query, cfg: &config::Config, db: &model::SiteDb, total_ms: f64) 
                 print!("{}", debug::row_facts(r));
                 println!("source      {}", r.path.display());
                 println!("version     {:016x}", r.version);
-                println!("date        {}", fmt_date(r, &db.declared));
+                println!("date        {}", fmt_date(r));
                 println!("slug        {}", r.slug);
                 println!("stem        {}", r.stem);
                 println!("source      {}  (embedding cache key)", r.rel.display());
@@ -658,10 +654,8 @@ fn parse_has(spec: &str) -> Result<(String, String)> {
     Ok((field.to_string(), value.to_string()))
 }
 
-fn fmt_date(p: &model::Row, declared: &filter::Schema) -> String {
-    model::date_fields(declared)
-        .into_iter()
-        .find_map(|f| p.as_date(f))
+fn fmt_date(p: &model::Row) -> String {
+    p.date
         .map(model::iso_date)
         .unwrap_or_else(|| "----------".into())
 }

@@ -362,12 +362,7 @@ impl<'a> Engine<'a> {
                 },
                 None => None,
             };
-            scored.push((
-                cand.url.clone(),
-                score,
-                cand.as_date("date"),
-                cand.rel.clone(),
-            ));
+            scored.push((cand.url.clone(), score, cand.date, cand.rel.clone()));
         }
         scored.sort_by(|a, b| {
             match (&a.1, &b.1) {
@@ -469,7 +464,7 @@ impl Ctx for RelCtx<'_> {
         use chrono::Datelike;
         let ra = self.engine.db.row_by_url(a)?;
         let rb = self.engine.db.row_by_url(b)?;
-        let (da, db) = (ra.as_date("date")?, rb.as_date("date")?);
+        let (da, db) = (ra.date?, rb.date?);
         Some((da.year() - db.year()).abs() as f64)
     }
 }

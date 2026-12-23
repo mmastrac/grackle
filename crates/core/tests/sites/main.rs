@@ -2,6 +2,7 @@ mod base_config_test;
 mod evolution_test;
 mod examples_test;
 mod fixtures_test;
+mod io_dates_test;
 mod io_embeds_test;
 mod io_explain_test;
 mod io_gate_test;

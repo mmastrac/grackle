@@ -9,7 +9,7 @@ pub(crate) fn of(p: &Row) -> Option<NaiveDate> {
             return Some(d);
         }
     }
-    p.as_date("date")
+    p.date
 }
 
 pub(crate) fn latest<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Option<NaiveDate> {
