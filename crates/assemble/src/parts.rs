@@ -542,7 +542,7 @@ pub(crate) fn fill_from_fields(
             continue;
         }
         if *name == "date_pretty" {
-            let Some(d) = row.as_date("date") else {
+            let Some(d) = row.date else {
                 continue;
             };
             let member = cfg.pairing_member(row);

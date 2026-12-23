@@ -189,6 +189,7 @@ impl<'a> RowBuilder<'a> {
             front_mattered: has_identity,
             sidecar: sidecar.is_some(),
             size: f.size,
+            date: None,
             order,
             theme: worn.theme,
             shell: worn.shell,

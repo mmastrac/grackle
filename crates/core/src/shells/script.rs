@@ -33,7 +33,7 @@ pub(crate) fn one(
             serde_json::json!({
                 "url": p.url,
                 "title": p.title,
-                "date": p.as_date("date").map(render::xmlschema),
+                "date": p.date.map(render::xmlschema),
                 "fields": fields,
                 "html": bodies::row_body_html(p, bodies, page_bodies).unwrap_or(""),
             })

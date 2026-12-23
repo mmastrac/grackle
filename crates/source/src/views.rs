@@ -98,17 +98,8 @@ fn insert_routeless(db: &mut SiteDb, name: &str, v: &View, members: Vec<grackle_
     );
 }
 
-pub fn chronological(
-    declared: &grackle_db::filter::Schema,
-    rows: &[grackle_model::Row],
-    a: usize,
-    b: usize,
-) -> std::cmp::Ordering {
-    let field = grackle_model::date_fields(declared).into_iter().next();
-    let (x, y) = (&rows[a], &rows[b]);
-    let xd = field.and_then(|f| x.as_date(f));
-    let yd = field.and_then(|f| y.as_date(f));
-    match (xd, yd) {
+pub fn chronological(x: &grackle_model::Row, y: &grackle_model::Row) -> std::cmp::Ordering {
+    match (x.date, y.date) {
         (Some(p), Some(q)) => q.cmp(&p),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
@@ -119,7 +110,7 @@ pub fn chronological(
 
 fn newest_first(declared: &grackle_db::filter::Schema) -> Vec<grackle_db::Order> {
     let mut orders = Vec::new();
-    if let Some(f) = grackle_model::date_fields(declared).into_iter().next() {
+    if let Some(f) = grackle_model::primary_date(declared) {
         orders.push(grackle_db::Order::desc(f));
     }
     orders.push(grackle_db::Order::asc("path"));

@@ -99,6 +99,13 @@ pub fn date_fields(declared: &filter::Schema) -> Vec<&'static str> {
     out
 }
 
+/// The date field: `date`, else the first by name.
+pub fn primary_date(declared: &filter::Schema) -> Option<&'static str> {
+    let fields = date_fields(declared);
+    let named = fields.iter().copied().find(|f| *f == "date");
+    named.or(fields.first().copied())
+}
+
 pub fn iso_date(d: NaiveDate) -> String {
     d.format("%Y-%m-%d").to_string()
 }
