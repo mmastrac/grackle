@@ -57,8 +57,10 @@ enum Cmd {
     Theme(ThemeCmd),
     #[command(about = "Render the site to a directory")]
     Build {
-        #[arg(help = "Output directory")]
-        #[arg(long, default_value = "_site-grackle")]
+        #[arg(
+            help = "Output directory, replaced on each build. Must be new, empty or a past build"
+        )]
+        #[arg(long, default_value = pipeline::DEFAULT_OUT)]
         out: PathBuf,
     },
     #[command(about = "Serve the site on 127.0.0.1 and re-render on change")]

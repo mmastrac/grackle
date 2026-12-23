@@ -11,12 +11,14 @@ use grackle_model::SiteDb;
 
 pub mod bodies;
 pub mod emit;
+mod output;
 pub mod postpass;
 pub mod prepass;
 pub mod pull;
 pub mod types;
 
 pub use crate::shells::search::search_docs;
+pub use output::DEFAULT_OUT;
 pub(crate) use types::Backlink;
 pub use types::{PageBody, SiteOutput, Stats};
 
@@ -37,6 +39,7 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 pub fn build(cfg: &Config, db: &SiteDb, out: &Path) -> Result<Stats> {
+    output::check(out)?;
     if let Err(e) = embed_changed(cfg, db) {
         eprintln!("grackle: embedding failed, using stale/absent vectors: {e:#}");
     }
@@ -48,8 +51,7 @@ pub fn build(cfg: &Config, db: &SiteDb, out: &Path) -> Result<Stats> {
             stats.css_errors.join("\n  ")
         );
     }
-    let _ = std::fs::remove_dir_all(out);
-    std::fs::create_dir_all(out)?;
+    output::reset(out)?;
     for (url, bytes) in &map {
         write(&out_path(out, url), bytes)?;
     }
