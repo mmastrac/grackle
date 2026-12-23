@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::path::Path;
 
-use crate::pipeline::types::PageBody;
+use crate::pipeline::bodies::Bodies;
 use grackle_assemble::parts;
 use grackle_assemble::theme;
 use grackle_config::{Collection, Config, View};
@@ -281,8 +281,7 @@ pub(crate) fn member_rows(
     view: &str,
     members: &[grackle_model::Key],
     thumbs: &grackle_media::thumbs::Renditions,
-    bodies: &std::collections::HashMap<grackle_model::Key, grackle_markup::markdown::Doc>,
-    page_bodies: &std::collections::HashMap<String, PageBody>,
+    bodies: &Bodies,
     is_object: impl Fn(&grackle_model::Key) -> bool,
 ) -> anyhow::Result<Vec<parts::PartMap>> {
     let summary = cfg
@@ -301,27 +300,21 @@ pub(crate) fn member_rows(
         let m = if is_object(&p.key) {
             object_row(cfg, schemas, resolve_asset, p, thumbs)?
         } else {
-            let (html, truncated) = match bodies.get(&p.key) {
-                Some(d) => match &summary {
-                    Some(expr) => {
-                        let c = match expr.eval(&grackle_assemble::parts::FieldBind {
-                            row: p,
-                            content: grackle_db::Content::new(d.blocks.clone()),
-                        }) {
-                            grackle_db::Value::Content(c) => c,
-                            _ => grackle_db::Content::new(d.blocks.clone()),
-                        };
-                        (c.html_string(), c.truncated)
-                    }
-                    None => (d.whole.clone(), false),
-                },
-                None => (
-                    page_bodies
-                        .get(&p.url)
-                        .map(|pb| pb.frag.clone())
-                        .unwrap_or_default(),
-                    false,
-                ),
+            let doc = bodies.of_row(p);
+            let (html, truncated) = match (doc, &summary) {
+                (None, _) => (String::new(), false),
+                (Some(d), None) => (d.whole.clone(), false),
+                (Some(d), Some(expr)) => {
+                    let content = grackle_db::Content::new(d.blocks.clone());
+                    let c = match expr.eval(&grackle_assemble::parts::FieldBind {
+                        row: p,
+                        content: content.clone(),
+                    }) {
+                        grackle_db::Value::Content(c) => c,
+                        _ => content,
+                    };
+                    (c.html_string(), c.truncated)
+                }
             };
             content_row(
                 cfg,
@@ -332,7 +325,7 @@ pub(crate) fn member_rows(
                 thumbs,
                 Some(html),
                 truncated,
-                bodies.get(&p.key).map(|d| d.blocks.as_slice()),
+                doc.map(|d| d.blocks.as_slice()),
             )?
         };
         out.push(m);

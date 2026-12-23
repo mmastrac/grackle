@@ -6,7 +6,6 @@ use crate::passes::preview;
 use grackle_assemble::render::{self, Site};
 use grackle_assemble::theme;
 use grackle_config::Config;
-use grackle_markup::markdown::Doc;
 use grackle_model::SiteDb;
 
 pub mod bodies;
@@ -18,9 +17,10 @@ pub mod pull;
 pub mod types;
 
 pub use crate::shells::search::search_docs;
+pub use bodies::Bodies;
 pub use output::DEFAULT_OUT;
 pub(crate) use types::Backlink;
-pub use types::{PageBody, SiteOutput, Stats};
+pub use types::{SiteOutput, Stats};
 
 fn out_path(out: &Path, url: &str) -> PathBuf {
     let rel = url.trim_start_matches('/');
@@ -88,7 +88,6 @@ pub fn render_site_forced(
         cfg,
         db,
         &prep.bodies,
-        &prep.page_bodies,
         &prep.linkspace,
         &mut out_map,
         &mut stats,
@@ -104,8 +103,7 @@ pub struct Prep {
     pub attrs: render::HtmlAttrs,
     pub themes: theme::Themes,
     pub thumbs: grackle_media::thumbs::Renditions,
-    pub bodies: HashMap<grackle_db::Key, Doc>,
-    pub page_bodies: HashMap<String, PageBody>,
+    pub bodies: Bodies,
     pub linkspace: grackle_graph::links::LinkSpace,
     pub backlinks: HashMap<String, Vec<Backlink>>,
     pub rel_groups: HashMap<String, Vec<grackle_graph::relate::Group>>,
@@ -140,7 +138,6 @@ impl Prep {
             themes: &self.themes,
             thumbs: &self.thumbs,
             bodies: &self.bodies,
-            page_bodies: &self.page_bodies,
             linkspace: &self.linkspace,
             backlinks: &self.backlinks,
             rel_groups: &self.rel_groups,
@@ -204,10 +201,17 @@ pub fn prepare(cfg: &Config, db: &SiteDb, force_theme: Option<&str>) -> Result<(
     }
 
     let linkspace = grackle_graph::links::LinkSpace::new(cfg, db, &root);
-    let bodies = bodies::render_bodies(cfg, db, &thumbs, &linkspace)?;
-    let page_bodies = bodies::render_page_bodies(cfg, db, &site, &themes, &thumbs, &linkspace)?;
+    let renderer = bodies::Renderer {
+        cfg,
+        db,
+        site: &site,
+        thumbs: &thumbs,
+        links: &linkspace,
+    };
+    let (bodies, unknown_tags) = renderer.all(&themes)?;
+    stats.unknown_tags = unknown_tags;
 
-    let (backlinks, links_to) = prepass::backlinks_map(db, &bodies, &page_bodies, &cfg.site.url);
+    let (backlinks, links_to) = prepass::backlinks_map(db, &bodies, &cfg.site.url);
 
     let loaded = match grackle_graph::embed::load(
         db,
@@ -256,7 +260,6 @@ pub fn prepare(cfg: &Config, db: &SiteDb, force_theme: Option<&str>) -> Result<(
             themes,
             thumbs,
             bodies,
-            page_bodies,
             linkspace,
             backlinks,
             rel_groups,

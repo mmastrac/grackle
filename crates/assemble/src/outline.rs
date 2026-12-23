@@ -132,11 +132,10 @@ pub fn graft_own(nodes: &[Node], page_url: &str, headings: &[Node]) -> Vec<Node>
         .collect()
 }
 
-pub fn own_toc(row: &grackle_model::Row, doc: Option<&grackle_markup::markdown::Doc>) -> Vec<Node> {
+pub fn own_toc(row: &grackle_model::Row, doc: &grackle_markup::markdown::Doc) -> Vec<Node> {
     if grackle_db::filter::Row::field(row, "toc") != grackle_db::Value::Bool(true) {
         return Vec::new();
     }
-    let Some(doc) = doc else { return Vec::new() };
     heading_tree(&doc.headings(), 2, 3)
         .into_iter()
         .map(|n| anchor(n, &row.url))

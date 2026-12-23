@@ -102,17 +102,23 @@ pub fn render_doc_with(
     })
 }
 
+/// Renders Markdown, or resolves the links of HTML.
 pub fn render_source(
     src: &str,
     markdown: bool,
     resolve: &dyn Fn(crate::Cite, &str) -> anyhow::Result<Option<String>>,
-) -> anyhow::Result<(String, Option<Doc>)> {
+) -> anyhow::Result<Doc> {
     if markdown {
-        let doc = render_doc_with(src, resolve)?;
-        Ok((doc.whole.clone(), Some(doc)))
-    } else {
-        Ok((crate::rewrite::resolve_links(src, resolve)?, None))
+        return render_doc_with(src, resolve);
     }
+    let whole = crate::rewrite::resolve_links(src, resolve)?;
+    let content = grackle_db::Content::from_html_document(&whole);
+    let blocks = content.blocks().unwrap_or_default();
+    Ok(Doc {
+        blocks: blocks.iter().map(|b| b.html.clone()).collect(),
+        whole,
+        heads: Vec::new(),
+    })
 }
 
 impl Doc {

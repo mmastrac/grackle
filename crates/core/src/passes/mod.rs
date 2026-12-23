@@ -1,11 +1,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::pipeline::{Backlink, PageBody};
+use crate::pipeline::{Backlink, Bodies};
 use grackle_assemble::render::Site;
 use grackle_assemble::theme;
 use grackle_config::Config;
-use grackle_markup::markdown::Doc;
 use grackle_model::{Route, SiteDb};
 
 pub mod listing;
@@ -17,8 +16,7 @@ pub struct Ctx<'a> {
     pub site: &'a Site<'a>,
     pub themes: &'a theme::Themes,
     pub thumbs: &'a grackle_media::thumbs::Renditions,
-    pub bodies: &'a HashMap<grackle_db::Key, Doc>,
-    pub page_bodies: &'a HashMap<String, PageBody>,
+    pub bodies: &'a Bodies,
     pub linkspace: &'a grackle_graph::links::LinkSpace,
     pub backlinks: &'a HashMap<String, Vec<Backlink>>,
     pub rel_groups: &'a HashMap<String, Vec<grackle_graph::relate::Group>>,

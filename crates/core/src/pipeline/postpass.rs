@@ -1,11 +1,10 @@
 use anyhow::Result;
-use std::collections::HashMap;
 use std::path::Path;
 
+use crate::pipeline::bodies::Bodies;
 use crate::pipeline::pull;
-use crate::pipeline::types::{PageBody, SiteOutput, Stats};
+use crate::pipeline::types::{SiteOutput, Stats};
 use grackle_config::Config;
-use grackle_markup::markdown::Doc;
 use grackle_markup::util::decode_url;
 use grackle_model::SiteDb;
 
@@ -210,13 +209,12 @@ pub(crate) fn stylesheets(
 pub(crate) fn search(
     cfg: &Config,
     db: &SiteDb,
-    bodies: &HashMap<grackle_db::Key, Doc>,
-    page_bodies: &HashMap<String, PageBody>,
+    bodies: &Bodies,
     linkspace: &grackle_graph::links::LinkSpace,
     out_map: &mut SiteOutput,
     stats: &mut Stats,
 ) -> Result<()> {
-    crate::shells::search::search_pass(cfg, db, bodies, page_bodies, out_map, stats)?;
+    crate::shells::search::search_pass(cfg, db, bodies, out_map, stats)?;
     for w in linkspace.take_warnings() {
         eprintln!("grackle: {w}");
     }

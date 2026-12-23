@@ -1,19 +1,15 @@
 use anyhow::{Context, Result};
-use std::collections::HashMap;
 use std::path::Path;
 
-use crate::pipeline::bodies;
-use crate::pipeline::types::PageBody;
+use crate::pipeline::bodies::Bodies;
 use grackle_assemble::render::{self, Site};
-use grackle_markup::markdown::Doc;
 use grackle_model::SiteDb;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn one(
     db: &SiteDb,
     site: &Site<'_>,
-    bodies: &HashMap<grackle_db::Key, Doc>,
-    page_bodies: &HashMap<String, PageBody>,
+    bodies: &Bodies,
     root: &Path,
     r: &grackle_model::Route,
     view: &str,
@@ -35,7 +31,7 @@ pub(crate) fn one(
                 "title": p.title,
                 "date": p.date.map(render::xmlschema),
                 "fields": fields,
-                "html": bodies::row_body_html(p, bodies, page_bodies).unwrap_or(""),
+                "html": bodies.html(p),
             })
         })
         .collect();

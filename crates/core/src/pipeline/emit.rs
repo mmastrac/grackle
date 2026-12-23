@@ -71,15 +71,11 @@ pub(crate) fn run(ctx: &Ctx, out_map: &mut SiteOutput, stats: &mut Stats) -> Res
         .par_iter()
         .map(|(r, kind)| render(ctx, r, kind, &mut Trees::new()))
         .collect::<Result<_>>()?;
-    let mut keep = |r: &Route, kind: &Kind, bytes: Option<Vec<u8>>| match bytes {
-        Some(bytes) => {
+    let mut keep = |r: &Route, kind: &Kind, bytes: Option<Vec<u8>>| {
+        if let Some(bytes) = bytes {
             out_map.insert(r.url.clone(), bytes);
             *kind.count(stats) += 1;
         }
-        None if ctx.page_bodies.get(&r.url).is_some_and(|b| b.skipped) => {
-            stats.skipped.push(r.url.clone());
-        }
-        None => {}
     };
     for ((r, kind), bytes) in posts.iter().zip(rendered) {
         keep(r, kind, bytes);
@@ -108,7 +104,7 @@ pub(crate) fn render(
         }
         Kind::Search => return Ok(None),
         Kind::Fold(view, shell) => Some(crate::shells::fold(ctx, r, view, shell)?),
-        Kind::Post(p) => Some(post(ctx, r, p)?.into_bytes()),
+        Kind::Post(p) => post(ctx, r, p)?.map(String::into_bytes),
         Kind::Page(p) => page(ctx, r, p, trees)?.map(String::into_bytes),
         Kind::Landing(view, v) => listing::landing(ctx, r, view, v, trees)?.map(String::into_bytes),
         Kind::Listing(view, v) => Some(listing::render(ctx, r, view, v)?.into_bytes()),
@@ -119,8 +115,10 @@ pub(crate) fn render(
     }))
 }
 
-fn post(ctx: &Ctx, r: &Route, p: &Row) -> Result<String> {
-    let body = &ctx.bodies[&p.key];
+fn post(ctx: &Ctx, r: &Route, p: &Row) -> Result<Option<String>> {
+    let Some(body) = ctx.bodies.at(&r.url) else {
+        return Ok(None);
+    };
     let frame = Frame::of_row(ctx, r, p, &body.heads);
     let main = Main {
         row: p,
@@ -130,20 +128,20 @@ fn post(ctx: &Ctx, r: &Route, p: &Row) -> Result<String> {
         trail: grackle_graph::trails::post_trail(ctx.cfg, ctx.db, p),
         section: Vec::new(),
     };
-    document(ctx, r, &frame, main)
+    document(ctx, r, &frame, main).map(Some)
 }
 
 fn page(ctx: &Ctx, r: &Route, p: &Row, trees: &mut Trees) -> Result<Option<String>> {
-    let Some(pb) = ctx.page_bodies.get(&r.url).filter(|pb| !pb.skipped) else {
+    let Some(doc) = ctx.bodies.at(&r.url) else {
         return Ok(None);
     };
-    let own = outline::own_toc(p, pb.doc.as_ref());
-    let body = format!("{}{}", pb.frag, outline::target_rules(&own));
-    let frame = Frame::of_row(ctx, r, p, &pb.heads);
+    let own = outline::own_toc(p, doc);
+    let body = format!("{}{}", doc.whole, outline::target_rules(&own));
+    let frame = Frame::of_row(ctx, r, p, &doc.heads);
     let main = Main {
         row: p,
         body: &body,
-        blocks: pb.doc.as_ref().map(|d| d.blocks.as_slice()),
+        blocks: Some(&doc.blocks),
         tree: true,
         trail: tree_trail(ctx, r, &frame),
         section: section_parts(ctx, trees, &p.rel, &r.url, &own),
