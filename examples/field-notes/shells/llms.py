@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The first script shell (DESIGN §5g): /llms.txt prototyped on the
+# The first script shell: /llms.txt prototyped on the
 # experimental bench before the md shell exists as a built-in. Reads the
 # grackle-shell/0 JSON payload on stdin, prints a markdown listing.
 import json

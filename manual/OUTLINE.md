@@ -2,7 +2,7 @@
 
 Status: outline only. Prose at release. `[unbuilt]` = not built (flag in text).
 The manual and the code are the reference for everything built; `DESIGN.md`
-keeps only unbuilt designs and open questions (qNN).
+keeps decisions, unbuilt designs and open questions.
 
 ---
 
@@ -42,7 +42,7 @@ grackle/manual/
 | row faces | `card` on `/news/`; `row.html` for chapters |
 | row `shell:` (`raw`/`html`) | one verbatim imported artifact |
 | base config (`extends`) | near-empty `grackle.toml` |
-| axes | shell-axis md twin per page (q53) |
+| axes | shell-axis md twin per page |
 | sidecars | title/alt for non-FM files |
 | profiles + `_drafts` | in-progress chapters |
 | search fold | manual search |
@@ -149,7 +149,7 @@ Reader: Jekyll/Hugo or none. Running site by ch. 3; no "view" before ch. 6.
 - Crumbs from nesting: see ch. 18 (breadcrumb sources).
 - Pages group too (one row type): `date` on tree page => `group_by = "date.year"` (ch. 22/24).
 - Group + paginate over every base (one materializer); objects: `group_by = "ext"`.
-- Paginate inside each partition. Not q30 (paginate with subdivision still refused): grouped+paginated stays a leaf.
+- Paginate inside each partition. Paginate with subdivision still refused: grouped+paginated stays a leaf.
 - error: paginated view with single `path` (not `paths`).
 
 ### 9. Feeds, sitemap, and fold shells
@@ -162,7 +162,7 @@ Reader: Jekyll/Hugo or none. Running site by ch. 3; no "view" before ch. 6.
 - Bare name vs path: `/` or `://` => path; else name, bubble (siblings -> bucket -> ascend -> root -> error).
 - `bucket = "assets"` = directory name rather than path.
 - `{% image [left|right|inline] ref %}`; `![]()` rewritten too.
-- Width/height/thumbs free for image parts and body images (q26).
+- Width/height/thumbs free for image parts and body images.
 - Link sources rather than URLs: `[a](carbonara.md)`, `[b](view:blog_index)`, `[c](view:tag_index/rust)`.
 - Axis member: `[x](page.md?theme=ledger)`; self-pivot `[fr](.?locale=fr)`. Else canonical URL; undeclared value = load error; only declared axis names (`?utm=x` literal). -> ch. 20.
 - Strict links default; raw internal URL = error with correct form. `{% post_url %}` retired.
@@ -231,7 +231,7 @@ Reader: Part I working. One idea (ch. 12), never contradicted.
   - View picks member face via `layout` / `variant`; `{% view name | face %}` overrides. Resolve: `row--{face}` -> `row` -> base. Listing = concat; no `listing` fragment.
   - Missing face degrades to `row` (request, not demand). Unclaimed aggregate missing `layout` face = **build error**.
   - Worked: galleries, cards (object rows, `order_by`).
-  - [unbuilt] q45/q50: missing hole silent. [unbuilt] `explain <url> --parts` lists unplaced parts.
+  - [unbuilt] missing hole silent. [unbuilt] `explain <url> --parts` lists unplaced parts.
 - `@import "tokens"|"base"|"search"|"type"|"skin"` resolves from binary; local `_<name>.scss` wins.
 - Base stylesheet tiers:
 1. reset: always on.
@@ -292,7 +292,7 @@ Deliberate gap. Close in a later renumber.
 - Dogfood: `/reference/` mode B.
 
 Breadcrumb sources (authoritative):
-1. URL nesting / mode-B landings: crumbs climbed, not declared (`trail` only for group-key chains, q46).
+1. URL nesting / mode-B landings: crumbs climbed, not declared (`trail` only for group-key chains).
 2. Tree ancestors: path axis / `.section` (ch. 23).
 3. Grouped-route keys: nest from subdivision (ch. 8).
 
@@ -315,7 +315,7 @@ Breadcrumb sources (authoritative):
 - `raw` = row in DB + byte-exact artifact (imported HTML with FM).
 - FM `layout:` gone; `layout: default` = chrome only (`slot: root`).
 - Pair imported artifacts with `hidden: true` (sitemap/search out; linkable).
-- [unbuilt] `raw` != transplant through theme (q50).
+- [unbuilt] `raw` != transplant through theme.
 - Folds may omit `from`; listing may not. Set may not wear shell/route.
 - Script shells: `[shells.llms] command = "..."`; route `shell = "llms"` **must** `from`. JSON stdin (`grackle-shell/0`); stdout -> route; non-zero fails build.
 - Gotcha: script source in tree is published unless `exclude`. Command from config, not content row.
@@ -393,7 +393,7 @@ Reader: 100+ files, several kinds, multi-author. Database framing OK here.
 
 - Selection = query's job; relax `published` -> all consumers follow. Closed keys: `url`, `noindex`, `sets`, `routes`.
 - Sitemap leak survives profiles: fold must filter itself (ch. 9).
-- Settled: q10 (drafts force `noindex`). Open: listing `noindex` name-match (q33).
+- Settled: drafts force `noindex`. Open: listing `noindex` name-match.
 
 ### 25. Bringing an existing site across
 Needs: routes (5), shells (19), flags (24). Case: large tree, mostly passthrough HTML.
@@ -407,13 +407,13 @@ Needs: routes (5), shells (19), flags (24). Case: large tree, mostly passthrough
 
 - Most files stay top two tiers.
 - `shell: raw` = DB row + byte-exact output.
-- URL parity first: `grackle urls --against <old-build>` (hard gate). Works on any built tree (incl. rsynced live). [unbuilt] redirects (q28) unsolved.
+- URL parity first: `grackle urls --against <old-build>` (hard gate). Works on any built tree (incl. rsynced live). [unbuilt] redirects unsolved.
 - Frozen legacy: eager object rule `match = "{code,demos,writing}/**"`, `route = "/{path}"`. Else `on_demand` for cited assets.
 - Ugly imports: `hidden: true` or `.noindex` marker (ch. 21).
-- Sidecars (q49): `X.toml` beside `X` -> identity, not bytes. Read on declaration walk; lone `.toml` = ordinary content.
+- Sidecars: `X.toml` beside `X` -> identity, not bytes. Read on declaration walk; lone `.toml` = ordinary content.
   - [unbuilt] image sidecar + `shell: html` (description page) refused pending outputs model.
   - Principle: reads what a file says; does not guess from omissions. [unbuilt] HTML `<title>` derive not yet.
-- [unbuilt] Transplant (q50): extraction + chrome, unfused. Today: `raw` or rewrite.
+- [unbuilt] Transplant: extraction + chrome, unfused. Today: `raw` or rewrite.
 - Order: point config at tree -> URL parity -> FM where queryable -> shells -> flags -> markdown at leisure.
 
 ### 26. Widgets, and the line at control flow
@@ -429,7 +429,7 @@ Needs: routes (5), shells (19), flags (24). Case: large tree, mostly passthrough
 
 ### 27. Blocks and rewrites
 - Body = block sequence. Address: position (summaries, built), selector (rewrites), identity (notes).
-- Body images: `width`/`height` (q26).
+- Body images: `width`/`height`.
 - Rewrite stage: resolves `a[href]` in HTML-source rows only. [unbuilt] authored `.rewrite.toml` still specced: don't teach as usable.
 - Notes stream / sidenotes (ch. 15). Dead footnote anchors in summaries possible today.
 - Pipeline: tags -> comrak -> (narrow) rewrites -> layout picks blocks -> theme.
@@ -469,7 +469,7 @@ Needs: routes (5), shells (19), flags (24). Case: large tree, mostly passthrough
 - Default pool: `[sets.published]` or collection `!draft && !hidden`. Explicit `from` verbatim: only default adds filter.
 - Ties: `(rank, date desc, url)`. [unbuilt] same-day posts neither's neighbour for earlier/later.
 - Embed text = title/tags/body; retitle re-embeds. `grackle query similar <url>`.
-- [unbuilt] Edges: cross-kind only shared fields; `(a + b) > c` unsupported (lift to rank); model upgrade / `reindex` (q13).
+- [unbuilt] Edges: cross-kind only shared fields; `(a + b) > c` unsupported (lift to rank); model upgrade / `reindex`.
 
 ### 30. Search
 - Searchable set = query: `[routes.search] from = "*" shell = "search"` + `where`.
@@ -580,13 +580,13 @@ or in the chapter that teaches the feature):
   rewrite-stage asymmetry, scoped to unavoidable cases.
 
 ### 36. What isn't real yet
-Ledger (from `TODO-1.0.md`):
-- `.slots/` typed fills; authored `.rewrite.toml`; notes/footnote stream + sidenotes; per-post `<style>`; `md` shell; board kind; serve v2 (fanout built, still full rebuild); pagination with subdivision (q30); per-block facts; audio/video types; faceted filter; transclusion; profile `baseurl`; JSON-LD from `records` (q40); `light_html` into one chain; collapse `variant`/`layout` to one face key.
+Ledger:
+- `.slots/` typed fills; authored `.rewrite.toml`; notes/footnote stream + sidenotes; per-post `<style>`; `md` shell; board kind; pagination with subdivision; per-block facts; audio/video types; faceted filter; transclusion; profile `baseurl`; JSON-LD from `records`; collapse `variant`/`layout` to one face key.
 - Theme distribution [unbuilt]: `theme.toml` extends, `head.html`, `grackle theme` subcommands + lockfile, `?theme=` override, nested `@layer`, child-on-ancestor invalidation. Today: `cp -r` + `[site] theme`.
 - Pre-1.0 tooling: `explain --parts` (`explain` alias and `config
   --effective` are built).
-- Each row: look, blocker, q number.
-- Still open for readers: q48 (`type:` as row data); q50 transplant + forgotten-hole warning; q28 redirects; q30 paginate with subdivision.
+- Each row: look, blocker.
+- Still open for readers: `type:` as row data; transplant + forgotten-hole warning; redirects; paginate with subdivision.
 - Keep current or delete. Stale worse than absent.
 
 ---
@@ -599,7 +599,7 @@ Ledger (from `TODO-1.0.md`):
 3. [unbuilt]-heavy ch. 26/27 premature for v1? Hold out; ch. 36 carries until the notes stream lands.
 4. Release notes as posts imply a publishing schedule. OK?
 5. Deploy: `grackle/manual/` -> `grack.com/grackle/`? Own repo later?
-6. Ch. 25 (migration) half [unbuilt]: ship loud [unbuilt]s, or hold for `<title>` derive / q50 / q28?
+6. Ch. 25 (migration) half [unbuilt]: ship loud [unbuilt]s, or hold for `<title>` derive / transplant / redirects?
 7. Ch. 25 worked migration? `field-notes` has `demos/pane.html` (`raw`); add `light_html` row for spectrum.
 8. Reference must be generated: `grackle docs` from config structs / parts / error enums. Before hand-writing 33a-d.
 9. CI grep gate for retired spellings: `[views]`, `over`, `filter`, `layout:`, `adjacency`, `[related]`, ...
