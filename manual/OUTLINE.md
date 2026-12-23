@@ -251,7 +251,7 @@ Reader: Part I working. One idea (ch. 12), never contradicted.
 - Arrangement may decline a part; canonical may not. Edge: `<img>` has only attr holes: empty content rule doesn't delete; cover on text row => broken image without exemption.
 - Grouped-parts tax: rule 2 deletes part element, not your wrapper -> `:not(:has(*)) { display: none }`.
 - errors: unknown slot; flag-as-content; stream missing `data-fragment`; missing aggregate face.
-- `<head>` = config: `[html.head.meta|property|link]` text exprs over row + `site.*`; empty => no tag. CEL ternary = deliberate `if` exception. Supersedes old `theme.toml` head-fact selection.
+- `<head>` = config: `[html.head.meta|property|link]` text exprs over row + `site.*` + `page_url`; empty => no tag. CEL ternary = deliberate `if` exception. Supersedes old `theme.toml` head-fact selection.
 - [unbuilt] `head.html` theme fragment (webfonts etc.).
 - `theme.toml` extends chains; config `extends` built (ch. 3).
 - [unbuilt] New part vocabulary needs Rust (ch. 34).
@@ -336,6 +336,7 @@ Breadcrumb sources (authoritative):
 - Reuse axis (`theme`): one row N ways, shared content. File axis (`locale`): per-member file; missing file => no materialize. Locale **is** a file axis.
 - Built: `theme`, `shell` (md twin). Unused `field` OK (CSS-only `data-axis-theme`).
 - CSS: `data-axis-theme="ledger"`; `--axis-theme: "ledger"`. Alternates via `[html.head.link] alternate = { from = "axis.<name>", ... }`.
+- `url` = canonical on every member; `page_url` = the page's own. Both absolute, in `[html.head.*]` and `[html.html|body.attribute]`.
 - Switcher: `data-slot="axes"`; listing views too. Self-pivot: `[fr](.?locale=fr)`.
 - Composition: cartesian product; constraint on member-tuple; each axis its segment.
 - [unbuilt] `light_html` head: no canonical/alternates.

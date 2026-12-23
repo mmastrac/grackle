@@ -77,6 +77,11 @@ date = 'date ? date + "T00:00:00+00:00" : ""'
 # head talks to the outside world. `relative(url)` recovers the
 # root-relative path; `site.url` is origin + baseurl.
 #
+# A file on an axis publishes at several URLs. `url` is the canonical one on
+# all of them. `page_url` is the URL of the page itself, absolute too. The
+# two are equal on every other page. In an expand, `url` is the member's and
+# `page_url` is still the page's.
+#
 # A value may also be an expand: `{ from = "...", attr = 'expr', ... }`
 # emits one tag per member of a candidate pool. A variable-length list
 # (`rel="alternate" hreflang` per locale) folds into the same tables.

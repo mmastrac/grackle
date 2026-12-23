@@ -167,3 +167,36 @@ fn front_matter_applies() {
     assert!(landing.contains(r#"name="description" content="About.""#));
     assert_eq!(text(&out, "/blog/2020/01/01/raw/").trim(), "<p>Hello.</p>");
 }
+
+#[test]
+fn page_url_per_member() {
+    let config = r#"
+[site]
+url = "https://example.com"
+title = "T"
+author = "A"
+[axes.look]
+values = ["plain", "fancy"]
+field = "look"
+[html.body.attribute]
+data-canonical = "url"
+data-page = "page_url"
+[[collections]]
+name = "pages"
+source = "."
+[[collections.rules]]
+match = "twin.md"
+route = "/{look}/twin/"
+"#;
+    let files = [
+        ("grackle.toml", config),
+        ("twin.md", "---\ntitle: Twin\n---\nHi.\n"),
+    ];
+    let out = render(&support::site("io-root", "page-url", &files));
+    for look in ["plain", "fancy"] {
+        let page = text(&out, &format!("/{look}/twin/"));
+        assert!(page.contains(r#"data-canonical="https://example.com/plain/twin/""#));
+        let own = format!(r#"data-page="https://example.com/{look}/twin/""#);
+        assert!(page.contains(&own), "{look} names another page");
+    }
+}

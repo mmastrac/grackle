@@ -116,12 +116,14 @@ impl Default for Schemas {
 
 impl Schemas {
     pub fn new() -> Schemas {
+        let mut reserved = grackle_model::row_schema();
+        reserved.insert("page_url", grackle_db::filter::Type::Str);
         Schemas {
             by_dir: BTreeMap::new(),
             by_collection: BTreeMap::new(),
             site: BTreeMap::new(),
             site_defaults: BTreeMap::new(),
-            reserved: grackle_model::row_schema(),
+            reserved,
         }
     }
 

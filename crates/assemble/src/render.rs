@@ -130,6 +130,7 @@ struct HeadRow<'a, R: grackle_db::filter::Row + ?Sized> {
     site: &'a Site<'a>,
     title: &'a str,
     url: &'a str,
+    page_url: &'a str,
 }
 
 impl<R: grackle_db::filter::Row + ?Sized> HeadRow<'_, R> {
@@ -142,6 +143,7 @@ impl<R: grackle_db::filter::Row + ?Sized> HeadRow<'_, R> {
             "site.icon" => V::Str(self.site.icon.to_string()),
             "title" => V::Str(self.title.to_string()),
             "url" => V::Str(self.site.absolute(self.url)),
+            "page_url" => V::Str(self.site.absolute(self.page_url)),
             _ => return None,
         })
     }
@@ -189,7 +191,13 @@ fn head_env(declared: &grackle_db::filter::Schema) -> grackle_db::filter::Schema
     for (k, t) in declared {
         s.insert(k, *t);
     }
-    for n in ["site.url", "site.title", "site.author", "site.icon"] {
+    for n in [
+        "page_url",
+        "site.url",
+        "site.title",
+        "site.author",
+        "site.icon",
+    ] {
         s.insert(n, grackle_db::filter::Type::Str);
     }
     s
@@ -353,6 +361,7 @@ pub fn eval_attrs(
     site: &Site,
     title: &str,
     url: &str,
+    page_url: &str,
 ) -> Vec<(String, String)> {
     let env = AttrRow {
         head: HeadRow {
@@ -360,6 +369,7 @@ pub fn eval_attrs(
             site,
             title,
             url,
+            page_url,
         },
         cfg,
     };
@@ -378,12 +388,14 @@ fn eval_metas(
     site: &Site,
     title: &str,
     url: &str,
+    page_url: &str,
 ) -> Vec<MetaItem> {
     let env = HeadRow {
         row,
         site,
         title,
         url,
+        page_url,
     };
     metas
         .tags
@@ -426,6 +438,7 @@ pub(crate) fn eval_jsonld(
     site: &Site,
     title: &str,
     url: &str,
+    page_url: &str,
 ) -> Option<String> {
     if metas.jsonld.is_empty() {
         return None;
@@ -435,6 +448,7 @@ pub(crate) fn eval_jsonld(
         site,
         title,
         url,
+        page_url,
     };
     let obj = eval_jsonld_object(&metas.jsonld, &env)?;
     let ty = obj.get("@type").and_then(|v| v.as_str()).unwrap_or("");
@@ -474,6 +488,7 @@ pub fn eval_expands<'a>(
     metas: &Metas,
     site: &Site,
     title: &str,
+    page_url: &str,
     cfg: &grackle_config::Config,
     mut pool_for: impl FnMut(&str) -> Vec<ExpandMember<'a>>,
 ) -> Vec<Alternate> {
@@ -504,6 +519,7 @@ pub fn eval_expands<'a>(
                 site,
                 title,
                 url: m.url,
+                page_url,
             };
             let mut href = String::new();
             let mut hreflang = None;
@@ -537,6 +553,7 @@ pub fn eval_fold_expands<'a>(
     metas: &Metas,
     site: &Site,
     title: &str,
+    page_url: &str,
     mut pool_for: impl FnMut(
         &grackle_db::filter::Filter,
     ) -> Vec<(&'a dyn grackle_db::filter::Row, &'a str)>,
@@ -563,6 +580,7 @@ pub fn eval_fold_expands<'a>(
                 site,
                 title,
                 url,
+                page_url,
             };
             let mut rel = None;
             let mut value = String::new();
@@ -622,14 +640,15 @@ impl grackle_db::filter::Row for MemberRow<'_> {
 pub fn head_for(
     title: &str,
     url: &str,
+    page_url: &str,
     site: &Site,
     metas: &Metas,
     row: &impl grackle_db::filter::Row,
 ) -> Head {
     Head {
         title: title.to_string(),
-        meta: eval_metas(metas, row, site, title, url),
-        jsonld: eval_jsonld(metas, row, site, title, url),
+        meta: eval_metas(metas, row, site, title, url, page_url),
+        jsonld: eval_jsonld(metas, row, site, title, url, page_url),
         ..Default::default()
     }
 }

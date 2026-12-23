@@ -41,7 +41,7 @@ fn baseurl_applied_once() {
         baseurl: "/sub",
         ..site()
     };
-    let got: Vec<(String, String)> = eval_metas(&m, &row(false), &site, "Hello", "/u/")
+    let got: Vec<(String, String)> = eval_metas(&m, &row(false), &site, "Hello", "/u/", "/u/")
         .into_iter()
         .map(|m| (m.key, m.value))
         .collect();
