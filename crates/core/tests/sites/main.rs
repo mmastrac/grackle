@@ -7,6 +7,7 @@ mod io_explain_test;
 mod io_gate_test;
 mod io_graph_test;
 mod io_join_test;
+mod io_output_test;
 mod io_pull_test;
 mod io_renditions_test;
 mod io_root_test;

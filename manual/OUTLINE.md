@@ -168,7 +168,7 @@ Reader: Jekyll/Hugo or none. Running site by ch. 3; no "view" before ch. 6.
 - Strict links default; raw internal URL = error with correct form. `{% post_url %}` retired.
 
 ### 11. Going live
-- `grackle build`; output dir contents.
+- `grackle build`; output dir contents. The build replaces the dir, so `--out` must be new, empty or a past build (`.grackle-output` marks one).
 - `_cache/`: content-keyed, gitignored, deletable.
 - `/static/{hash}.{ext}`: `immutable` by construction.
 - `urls --against <dir>`: URL set = contract; derived `/static/{hash}` exempt. Body `diff` = spot-check.
