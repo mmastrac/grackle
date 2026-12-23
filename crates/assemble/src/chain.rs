@@ -21,10 +21,7 @@ impl Slot {
         }
     }
 
-    pub fn of_row(row: Option<&Row>) -> Slot {
-        let Some(row) = row else {
-            return Slot::Document;
-        };
+    pub fn of_row(row: &Row) -> Slot {
         match row.fields.get("slot") {
             Some(grackle_db::Value::Str(s)) => Self::parse(Some(s)),
             _ => Slot::Document,
@@ -67,31 +64,21 @@ pub fn wrap(page: Page<'_>, inner: String) -> Result<String> {
     )
 }
 
-pub fn document_page(
-    page: Page<'_>,
+/// Renders a row's document from its parts and fields.
+pub fn document(
+    theme: &Theme,
     cfg: &grackle_config::Config,
-    row: Option<&Row>,
-    doc: PartMap,
+    row: &Row,
+    mut doc: PartMap,
     body: &str,
     resolve_asset: &dyn Fn(&str) -> String,
     fill: parts::FillOpts<'_>,
 ) -> Result<String> {
-    let mut doc = doc;
-    if let Some(row) = row {
-        parts::fill_from_fields(
-            cfg,
-            &mut doc,
-            row,
-            page.theme.schemas(),
-            resolve_asset,
-            fill,
-        )?;
-    }
-    let inner = match Slot::of_row(row) {
+    parts::fill_from_fields(cfg, &mut doc, row, theme.schemas(), resolve_asset, fill)?;
+    Ok(match Slot::of_row(row) {
         Slot::Root => body.to_string(),
-        Slot::Document => page.theme.fragments.render(&doc),
-    };
-    wrap(page, inner)
+        Slot::Document => theme.fragments.render(&doc),
+    })
 }
 
 pub fn light_page(
