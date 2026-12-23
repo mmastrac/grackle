@@ -258,7 +258,8 @@ fn declared(
     site: &render::Site,
 ) -> (render::Head, Attrs, Attrs) {
     let fields = Fields(frame.row, r);
-    let attrs = |of: &_| render::eval_attrs(of, ctx.cfg, &fields, site, &frame.title, frame.url);
+    let attrs =
+        |of: &_| render::eval_attrs(of, ctx.cfg, &fields, site, &frame.title, frame.url, &r.url);
     (
         prepass::page_head(ctx, r, site, &frame.title, frame.url, &fields, frame.heads),
         attrs(&ctx.attrs.html),

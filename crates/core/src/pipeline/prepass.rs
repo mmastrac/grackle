@@ -49,9 +49,9 @@ pub(crate) fn page_head(
     widget_heads: &[String],
 ) -> grackle_assemble::render::Head {
     let (cfg, db) = (ctx.cfg, ctx.db);
-    let mut head = grackle_assemble::render::head_for(title, url, site, ctx.metas, row);
+    let mut head = grackle_assemble::render::head_for(title, url, &r.url, site, ctx.metas, row);
     head.meta
-        .extend(head_fold_links(ctx.metas, site, title, db));
+        .extend(head_fold_links(ctx.metas, site, title, &r.url, db));
     head.alternates = head_alternates(ctx.metas, site, title, cfg, db, r, &cfg.media_types);
     head.injected = widget_heads.to_vec();
     head
@@ -66,22 +66,23 @@ fn head_alternates<'a>(
     r: &'a Route,
     media_types: &std::collections::BTreeMap<String, String>,
 ) -> Vec<grackle_model::Alternate> {
-    let mut alternates = grackle_assemble::render::eval_expands(metas, site, title, cfg, |name| {
-        let mut members: Vec<grackle_assemble::render::ExpandMember<'a>> =
-            crate::passes::preview::axis_pool(cfg, db, r, name)
-                .into_iter()
-                .map(|m| grackle_assemble::render::ExpandMember {
-                    row: m.row,
-                    url: if m.current { r.url.as_str() } else { m.url },
-                    member: m.member,
-                })
-                .collect();
-        if members.iter().all(|m| m.url == r.url) {
-            return Vec::new();
-        }
-        members.sort_by_key(|m| m.url != r.url.as_str());
-        members
-    });
+    let mut alternates =
+        grackle_assemble::render::eval_expands(metas, site, title, &r.url, cfg, |name| {
+            let mut members: Vec<grackle_assemble::render::ExpandMember<'a>> =
+                crate::passes::preview::axis_pool(cfg, db, r, name)
+                    .into_iter()
+                    .map(|m| grackle_assemble::render::ExpandMember {
+                        row: m.row,
+                        url: if m.current { r.url.as_str() } else { m.url },
+                        member: m.member,
+                    })
+                    .collect();
+            if members.iter().all(|m| m.url == r.url) {
+                return Vec::new();
+            }
+            members.sort_by_key(|m| m.url != r.url.as_str());
+            members
+        });
     alternates.extend(axis_alternates(db, &cfg.site.url, r, media_types));
     alternates
 }
@@ -90,9 +91,12 @@ fn head_fold_links(
     metas: &grackle_assemble::render::Metas,
     site: &grackle_assemble::render::Site,
     title: &str,
+    page_url: &str,
     db: &SiteDb,
 ) -> Vec<grackle_assemble::render::MetaItem> {
-    grackle_assemble::render::eval_fold_expands(metas, site, title, |filter| where_pool(db, filter))
+    grackle_assemble::render::eval_fold_expands(metas, site, title, page_url, |filter| {
+        where_pool(db, filter)
+    })
 }
 
 fn where_pool<'a>(
