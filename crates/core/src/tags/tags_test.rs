@@ -18,7 +18,9 @@ fn mutual_include_refused() {
         includes: Some(dir),
         ..Ctx::new(&db, "", "t")
     };
-    let e = expand("{% include a.html %}", &c).unwrap_err().to_string();
+    let e = expand_used("{% include a.html %}", &c, &mut Default::default())
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("is a cycle"), "{e}");
     assert!(e.contains("a.html -> ") && e.contains("b.html -> "), "{e}");
 }

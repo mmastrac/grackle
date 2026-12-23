@@ -188,12 +188,11 @@ fn normalize(p: &Path) -> PathBuf {
 fn closest_source<'a>(space: &'a LinkSpace, wanted: &str) -> Option<&'a str> {
     let name = Path::new(wanted).file_name()?.to_string_lossy().to_string();
     let stem = Path::new(wanted).file_stem()?.to_string_lossy().to_string();
-    space
-        .source_to_url
-        .keys()
-        .find(|k| Path::new(k).file_name().is_some_and(|f| *f == *name))
-        .or_else(|| space.source_to_url.keys().find(|k| k.contains(&stem)))
-        .map(String::as_str)
+    let sources = || space.source_to_url.keys().map(String::as_str);
+    sources()
+        .filter(|k| Path::new(k).file_name().is_some_and(|f| *f == *name))
+        .min()
+        .or_else(|| sources().filter(|k| k.contains(&stem)).min())
 }
 
 pub(crate) fn misspelled_axis(cfg: &Config, source: &str, href: &str, key: &str) -> Option<String> {

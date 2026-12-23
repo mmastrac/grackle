@@ -2,7 +2,6 @@ use anyhow::{Context, Result};
 
 use grackle_config::Config;
 use grackle_markup::util::{encode_url, esc};
-use grackle_model::Row;
 use std::fmt::Write as _;
 
 use grackle_model::{Alternate, Tag};
@@ -373,7 +372,7 @@ pub fn eval_attrs(
         .collect()
 }
 
-pub fn eval_metas(
+fn eval_metas(
     metas: &Metas,
     row: &impl grackle_db::filter::Row,
     site: &Site,
@@ -633,16 +632,6 @@ pub fn head_for(
         jsonld: eval_jsonld(metas, row, site, title, url),
         ..Default::default()
     }
-}
-
-pub fn head_for_post(p: &Row, site: &Site, metas: &Metas) -> Head {
-    head_for(
-        p.title.as_deref().unwrap_or_default(),
-        &p.url,
-        site,
-        metas,
-        p,
-    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -133,3 +133,21 @@ fn bytes_move_fanout() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn stable_link_hint() {
+    let page = "---\ntitle: P\n---\nProse.\n";
+    let files = [
+        (
+            "grackle.toml",
+            "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n",
+        ),
+        ("c/thing.md", page),
+        ("a/thing.md", page),
+        ("b/thing.md", page),
+        ("links.md", "---\ntitle: L\n---\n[x](nowhere/thing.md)\n"),
+    ];
+    let err = crate::support::try_render(&crate::support::site("io-heads", "hint", &files))
+        .expect_err("the link is broken");
+    assert!(format!("{err:#}").contains("\"a/thing.md\""), "{err:#}");
+}

@@ -23,6 +23,7 @@ pub struct Stats {
 pub struct PageBody {
     pub(crate) frag: String,
     pub(crate) doc: Option<Doc>,
+    pub(crate) heads: Vec<String>,
     pub(crate) skipped: bool,
 }
 

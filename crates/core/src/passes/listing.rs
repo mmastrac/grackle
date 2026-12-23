@@ -5,6 +5,7 @@ use crate::passes::preview::{
     axes_part, chrome_input, fill_link_resolver, member_rows, pagination_parts, resolve_view_theme,
     route_intro,
 };
+use crate::pipeline::prepass::page_head;
 use crate::pipeline::{SiteOutput, Stats};
 use grackle_assemble::chain;
 use grackle_assemble::parts;
@@ -94,10 +95,7 @@ impl Pass for Listing {
             &title, &r.url, trail, intro, content, pagination,
         ));
         let site = ctx.site.with_title(cfg.site_title(loc.as_str()));
-        let mut head = render::head_for(&title, &r.url, &site, ctx.metas, r);
-        head.meta.extend(crate::pipeline::prepass::head_fold_links(
-            ctx.metas, &site, &title, ctx.db,
-        ));
+        let head = page_head(ctx, r, &site, &title, &r.url, r, &[]);
         let resolve = fill_link_resolver(cfg, ctx.linkspace, loc.as_str());
         let html_attrs = render::eval_attrs(&ctx.attrs.html, cfg, r, &site, &title, &r.url);
         let body_attrs = render::eval_attrs(&ctx.attrs.body, cfg, r, &site, &title, &r.url);
