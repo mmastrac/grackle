@@ -4,6 +4,7 @@ use std::path::Path;
 
 use crate::passes::preview::view_base_collection;
 use crate::pipeline::bodies::row_body_html;
+use crate::pipeline::emit::Kind;
 use crate::pipeline::postpass::cited_urls_cited;
 use crate::pipeline::types::{Backlink, PageBody, SiteOutput, Stats};
 use crate::tags;
@@ -209,16 +210,10 @@ pub(crate) fn thumbs_pass(
         );
     }
     for r in &db.routes {
-        let row = r.row.as_ref().and_then(|k| db.rows.get(k));
-        if row.is_some_and(|p| p.rendered) {
-            let in_bodies = row.is_some_and(|p| cfg.body_held(p));
-            if !in_bodies {
-                if let Some(src) = &r.source {
-                    if let Ok(text) = std::fs::read_to_string(src) {
-                        let (_, _, body) = split_front_matter(&text);
-                        asks.extend(tags::image_asks(body));
-                    }
-                }
+        if let Some(Kind::Page(p)) = Kind::of(cfg, db, r) {
+            if let Ok(text) = std::fs::read_to_string(&p.path) {
+                let (_, _, body) = split_front_matter(&text);
+                asks.extend(tags::image_asks(body));
             }
         }
         if let Some(view) = &r.view {

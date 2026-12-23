@@ -11,42 +11,14 @@ use grackle_model::{Key, Route, Row, SiteDb};
 pub type Outputs = Vec<(String, Vec<u8>)>;
 
 pub fn route(ctx: &Ctx, r: &Route, trees: &mut emit::Trees) -> Result<Option<Outputs>> {
-    let one = |bytes: Vec<u8>| Some(vec![(r.url.clone(), bytes)]);
-    if let Some(view) = &r.view {
-        let Some(v) = ctx.cfg.views.get(view) else {
-            return Ok(None);
-        };
-        if v.shell.as_deref() == Some("search") {
-            return Ok(Some(search(ctx)?));
+    match emit::Kind::of(ctx.cfg, ctx.db, r) {
+        None => Ok(None),
+        Some(emit::Kind::Search) => Ok(Some(search(ctx)?)),
+        Some(kind) => {
+            let bytes = emit::render(ctx, r, &kind, trees)?;
+            Ok(bytes.map(|b| vec![(r.url.clone(), b)]))
         }
-        if let Some(bytes) = crate::shells::fold(ctx, r)? {
-            return Ok(one(bytes));
-        }
-        if v.content.is_some() || r.content.is_some() {
-            return Ok(emit::landing(ctx, r, trees)?
-                .map(|h| stripped(h.into_bytes()))
-                .and_then(one));
-        }
-        if v.layout.is_some() {
-            let mut scratch = SiteOutput::new();
-            let mut stats = Stats::default();
-            for p in crate::passes::all() {
-                p.render(ctx, r, view, v, &mut scratch, &mut stats)?;
-            }
-            return Ok(Some(
-                scratch.into_iter().map(|(u, b)| (u, stripped(b))).collect(),
-            ));
-        }
-        return Ok(None);
     }
-    if let Some(html) = emit::post(ctx, r)? {
-        return Ok(one(stripped(html.into_bytes())));
-    }
-    Ok(match emit::page(ctx, r, trees)? {
-        Some(emit::PageOut::Page(b)) => one(stripped(b)),
-        Some(emit::PageOut::Copied(b)) => one(b),
-        Some(emit::PageOut::Skipped) | None => None,
-    })
 }
 
 pub fn search(ctx: &Ctx) -> Result<Outputs> {
@@ -61,11 +33,6 @@ pub fn search(ctx: &Ctx) -> Result<Outputs> {
         &mut stats,
     )?;
     Ok(scratch.into_iter().collect())
-}
-
-fn stripped(mut bytes: Vec<u8>) -> Vec<u8> {
-    postpass::strip_markers(&mut bytes);
-    bytes
 }
 
 pub fn on_demand(db: &SiteDb, url: &str) -> Result<Option<(Key, Vec<u8>)>> {
