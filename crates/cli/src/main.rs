@@ -239,12 +239,12 @@ fn main() -> Result<()> {
             }
             println!("  xml       {} (feed + sitemap)", s.serialized);
             println!("  css       {} bytes", s.css);
-            if !s.skipped.is_empty() {
+            if !s.unknown_tags.is_empty() {
                 println!(
-                    "  skipped   {} (page templates using liquid)",
-                    s.skipped.len()
+                    "  tags      {} pages keep an unknown {{% tag %}}",
+                    s.unknown_tags.len()
                 );
-                for u in s.skipped.iter().take(8) {
+                for u in s.unknown_tags.iter().take(8) {
                     println!("              {u}");
                 }
             }

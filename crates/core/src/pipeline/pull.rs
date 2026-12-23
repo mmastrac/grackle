@@ -24,14 +24,7 @@ pub fn route(ctx: &Ctx, r: &Route, trees: &mut emit::Trees) -> Result<Option<Out
 pub fn search(ctx: &Ctx) -> Result<Outputs> {
     let mut scratch = SiteOutput::new();
     let mut stats = Stats::default();
-    crate::shells::search::search_pass(
-        ctx.cfg,
-        ctx.db,
-        ctx.bodies,
-        ctx.page_bodies,
-        &mut scratch,
-        &mut stats,
-    )?;
+    crate::shells::search::search_pass(ctx.cfg, ctx.db, ctx.bodies, &mut scratch, &mut stats)?;
     Ok(scratch.into_iter().collect())
 }
 

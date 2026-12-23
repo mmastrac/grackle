@@ -3,17 +3,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::passes::preview::view_base_collection;
-use crate::pipeline::bodies::row_body_html;
-use crate::pipeline::emit::Kind;
+use crate::pipeline::bodies::Bodies;
 use crate::pipeline::postpass::cited_urls_cited;
-use crate::pipeline::types::{Backlink, PageBody, SiteOutput, Stats};
+use crate::pipeline::types::{Backlink, SiteOutput, Stats};
 use crate::tags;
 use grackle_assemble::assets::is_absolute_url;
 use grackle_assemble::theme;
 use grackle_config::Config;
-use grackle_markup::markdown::Doc;
 use grackle_model::{Ask, Route, SiteDb};
-use grackle_source::store::split_front_matter;
 
 pub(crate) fn axis_alternates(
     db: &SiteDb,
@@ -200,10 +197,10 @@ pub(crate) fn thumbs_pass(
     stats: &mut Stats,
 ) -> Result<grackle_media::thumbs::Renditions> {
     let mut asks: Vec<Ask> = Vec::new();
-    for p in db.rows.iter().filter(|p| cfg.body_held(p)) {
-        asks.extend(tags::image_asks(&grackle_source::store::read_body(
-            &p.path,
-        )?));
+    // An embedded row has no URL and is not rendered.
+    for p in db.rows.iter().filter(|p| p.rendered && !p.url.is_empty()) {
+        let body = grackle_source::store::read_body(&p.path)?;
+        asks.extend(tags::image_asks(&body));
     }
     for p in db.rows.iter() {
         asks.extend(
@@ -214,12 +211,6 @@ pub(crate) fn thumbs_pass(
         );
     }
     for r in &db.routes {
-        if let Some(Kind::Page(p)) = Kind::of(cfg, db, r) {
-            if let Ok(text) = std::fs::read_to_string(&p.path) {
-                let (_, _, body) = split_front_matter(&text);
-                asks.extend(tags::image_asks(body));
-            }
-        }
         if let Some(view) = &r.view {
             if view_base_collection(cfg, view).is_some_and(|c| c.is_objects()) {
                 for k in &r.members {
@@ -246,8 +237,7 @@ pub(crate) fn thumbs_pass(
 
 pub(crate) fn backlinks_map(
     db: &SiteDb,
-    bodies: &HashMap<grackle_db::Key, Doc>,
-    page_bodies: &HashMap<String, PageBody>,
+    bodies: &Bodies,
     site_url: &str,
 ) -> (HashMap<String, Vec<Backlink>>, HashMap<String, Vec<String>>) {
     let is_target: HashSet<&str> = db
@@ -262,12 +252,12 @@ pub(crate) fn backlinks_map(
         if !grackle_model::queryable(&p.fields) {
             continue;
         }
-        if let Some(html) = row_body_html(p, bodies, page_bodies) {
+        if let Some(doc) = bodies.of_row(p) {
             sources.push((
                 p.url.as_str(),
                 p.title.clone().unwrap_or_default(),
                 p.date,
-                html,
+                doc.whole.as_str(),
             ));
         }
     }

@@ -3,7 +3,7 @@ use lol_html::{element, rewrite_str, RewriteStrSettings};
 
 use crate::util::encode_url;
 
-pub fn resolve_links(
+pub(crate) fn resolve_links(
     html: &str,
     resolve: &dyn Fn(crate::Cite, &str) -> Result<Option<String>>,
 ) -> Result<String> {

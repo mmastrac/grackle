@@ -1,10 +1,7 @@
-use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use crate::pipeline::bodies;
-use crate::pipeline::types::PageBody;
+use crate::pipeline::bodies::Bodies;
 use grackle_assemble::render::{self, Site};
-use grackle_markup::markdown::Doc;
 use grackle_model::{Row, SiteDb};
 
 fn expand_urls(html: &str, url: &str) -> String {
@@ -98,20 +95,14 @@ pub(crate) fn xml(site: &Site, self_path: &str, updated: &str, entries: &[(&Row,
 pub(crate) fn one(
     db: &SiteDb,
     site: &Site<'_>,
-    bodies: &HashMap<grackle_db::Key, Doc>,
-    page_bodies: &HashMap<String, PageBody>,
+    bodies: &Bodies,
     r: &grackle_model::Route,
 ) -> Vec<u8> {
     let entries: Vec<(&Row, &str)> = r
         .members
         .iter()
         .filter_map(|k| db.rows.get(k))
-        .map(|p| {
-            (
-                p,
-                bodies::row_body_html(p, bodies, page_bodies).unwrap_or(""),
-            )
-        })
+        .map(|p| (p, bodies.html(p)))
         .collect();
     let updated = super::modified::latest(entries.iter().map(|(p, _)| *p))
         .map(render::xmlschema)

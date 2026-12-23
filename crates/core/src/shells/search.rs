@@ -1,10 +1,9 @@
 use anyhow::Result;
-use std::collections::HashMap;
 
+use crate::pipeline::bodies::Bodies;
 use crate::pipeline::emit::Kind;
-use crate::pipeline::types::{PageBody, SiteOutput, Stats};
+use crate::pipeline::types::{SiteOutput, Stats};
 use grackle_config::Config;
-use grackle_markup::markdown::Doc;
 use grackle_model::{Row, SiteDb};
 
 fn search_doc(
@@ -52,8 +51,7 @@ pub(crate) const SEARCH_VER: &str = "v1";
 pub(crate) fn search_pass(
     cfg: &Config,
     db: &SiteDb,
-    bodies: &HashMap<grackle_db::Key, Doc>,
-    page_bodies: &HashMap<String, PageBody>,
+    bodies: &Bodies,
     out_map: &mut SiteOutput,
     stats: &mut Stats,
 ) -> Result<()> {
@@ -77,21 +75,9 @@ pub(crate) fn search_pass(
             .filter_map(|k| db.routes.get(k))
             .filter_map(|r| {
                 let p = r.row.as_ref().and_then(|k| db.rows.get(k))?;
-                if let Some(doc) = bodies.get(&p.key) {
-                    let content = grackle_db::Content::new(doc.blocks.clone());
-                    return Some(search_doc(&exprs, p, content));
-                }
-                let pb = page_bodies.get(&r.url).filter(|pb| !pb.skipped)?;
-                let html = pb
-                    .doc
-                    .as_ref()
-                    .map(|d| d.whole.as_str())
-                    .unwrap_or(pb.frag.as_str());
-                Some(search_doc(
-                    &exprs,
-                    p,
-                    grackle_db::Content::from_html_document(html),
-                ))
+                let doc = bodies.at(&r.url)?;
+                let content = grackle_db::Content::new(doc.blocks.clone());
+                Some(search_doc(&exprs, p, content))
             })
             .collect();
         let t = std::time::Instant::now();

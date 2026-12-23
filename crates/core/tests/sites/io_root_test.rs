@@ -132,32 +132,41 @@ fn orphaned_tokens_warn() {
     );
 }
 
+const SITE: &str = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n";
+
 #[test]
-fn widget_heads_reach_pages() {
-    let config = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\
-         [widgets.w]\ntemplate = \"<b>{body}</b>\"\n\
-         head = \"<script src=/w.js></script>\"\n";
-    let page = "---\ntitle: P\n---\n{% w %}hi{% endw %}\n";
-    let landing = format!("{page}\n{{% view home %}}\n");
+fn bodies_agree() {
+    let config = format!(
+        "{SITE}[widgets.w]\ntemplate = \"<b>{{body}}</b>\"\n\
+         head = \"<script src=/w.js></script>\"\n\
+         [views.docs]\npath = \"/docs/\"\nfrom = \"pages\"\nlayout = \"card\"\n\
+         fields.summary = 'truncate_blocks(content, 1)'\n"
+    );
+    let body = "---\ntitle: P\n---\n{% include n.md %}\n\n{% w %}hi{% endw %}\n\n{% new %}\n";
+    let landing = format!("{body}\n{{% view home %}}\n");
     let files = [
-        ("grackle.toml", config),
+        ("grackle.toml", config.as_str()),
+        ("_includes/n.md", "<p>Included.</p>\n"),
         ("index.md", landing.as_str()),
-        ("about.md", page),
-        ("plain.html", page),
-        ("_posts/2020-01-01-hello.md", "Hello.\n"),
+        ("about.md", body),
+        ("plain.html", body),
+        ("_posts/2020-01-01-hello.md", body),
     ];
-    let out = render(&support::site("io-heads", "widget", &files));
-    for url in ["/", "/about/", "/plain/"] {
-        assert!(text(&out, url).contains("/w.js"), "{url} lacks the script");
+    let out = render(&support::site("io-bodies", "agree", &files));
+    for url in ["/", "/about/", "/plain/", "/blog/2020/01/01/hello/"] {
+        for want in ["/w.js", "Included.", "<b>hi</b>", "{% new %}"] {
+            assert!(text(&out, url).contains(want), "{url} lacks {want}");
+        }
     }
+    let docs = text(&out, "/docs/");
+    assert!(docs.contains("Included.") && !docs.contains("<b>hi</b>"));
 }
 
 #[test]
 fn front_matter_applies() {
-    let config = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n";
     let home = "---\ntitle: H\ndescription: About.\nnoindex: true\n---\n{% view home %}\n";
     let files = [
-        ("grackle.toml", config),
+        ("grackle.toml", SITE),
         ("index.md", home),
         ("_posts/2020-01-01-raw.md", "---\nshell: raw\n---\nHello.\n"),
     ];
@@ -171,10 +180,6 @@ fn front_matter_applies() {
 #[test]
 fn page_url_per_member() {
     let config = r#"
-[site]
-url = "https://example.com"
-title = "T"
-author = "A"
 [axes.look]
 values = ["plain", "fancy"]
 field = "look"
@@ -188,8 +193,9 @@ source = "."
 match = "twin.md"
 route = "/{look}/twin/"
 "#;
+    let config = format!("{SITE}{config}");
     let files = [
-        ("grackle.toml", config),
+        ("grackle.toml", config.as_str()),
         ("twin.md", "---\ntitle: Twin\n---\nHi.\n"),
     ];
     let out = render(&support::site("io-root", "page-url", &files));

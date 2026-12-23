@@ -1,13 +1,11 @@
 use anyhow::{bail, Context, Result};
-use std::path::Path;
 
 use super::Ctx;
 use crate::passes::preview::{
     member_rows, pagination_parts, resolve_view_theme, route_intro, view_base_collection,
 };
-use crate::pipeline::bodies::widget_heads;
+use crate::pipeline::bodies::{Place, Renderer};
 use crate::pipeline::emit::{self, Frame, Main, Trees};
-use crate::tags;
 use grackle_assemble::chain;
 use grackle_assemble::outline;
 use grackle_assemble::parts;
@@ -61,8 +59,7 @@ fn faces(ctx: &Ctx, r: &Route, view: &str, v: &View, theme: &Theme) -> Result<St
             .filter_map(|k| ctx.db.rows.get(k))
             .collect();
         let outline_of = |row: &Row| {
-            let page = || ctx.page_bodies.get(&row.url)?.doc.as_ref();
-            let doc = ctx.bodies.get(&row.key).or_else(page);
+            let doc = ctx.bodies.of_row(row);
             doc.map(|d| outline::heading_tree(&d.headings(), 2, 3))
                 .unwrap_or_default()
         };
@@ -84,7 +81,6 @@ fn faces(ctx: &Ctx, r: &Route, view: &str, v: &View, theme: &Theme) -> Result<St
         &r.members,
         ctx.thumbs,
         ctx.bodies,
-        ctx.page_bodies,
         |k| ctx.objects.contains(k),
     )?;
     chain::member_faces(theme, layout, v.variant.as_deref(), &items)
@@ -134,7 +130,7 @@ pub(crate) fn landing(
 
     let text =
         std::fs::read_to_string(src).with_context(|| format!("reading {}", src.display()))?;
-    let (_, _, body) = split_front_matter(&text);
+    let body = split_front_matter(&text).2;
     let tag = format!("{{% view {view} %}}");
     if !body.contains(&tag) {
         bail!(
@@ -146,39 +142,27 @@ pub(crate) fn landing(
     }
 
     const SENTINEL: &str = "<!--grackle:landing-embed-->";
-    let cx = tags::Ctx {
-        includes: Some(cfg.root().join("_includes")),
-        site: Some(ctx.site),
-        thumbs: Some(ctx.thumbs),
-        theme: Some(row_thm),
-        widgets: Some(&cfg.widgets),
-        cfg: Some(cfg),
-        links: Some(ctx.linkspace),
+    let renderer = Renderer {
+        cfg,
+        db,
+        site: ctx.site,
+        thumbs: ctx.thumbs,
+        links: ctx.linkspace,
+    };
+    let place = Place {
+        url: &r.url,
+        lang: loc,
+        theme: row_thm,
         embed: Some((view, SENTINEL)),
-        ..tags::Ctx::new(db, &cfg.site.baseurl, src.display().to_string())
     };
-    let source = src.display().to_string();
-    let body = tags::desugar_math(body, &source, cfg.widgets.contains_key("math"))?;
-    let mut used = std::collections::BTreeSet::new();
-    let expanded = tags::expand_used(&body, &cx, &mut used)?;
-    let dir = row.rel.parent().map(Path::to_path_buf).unwrap_or_default();
-    let rel = row.rel.to_string_lossy().to_string();
-    let resolve = |form: grackle_markup::Cite, href: &str| {
-        grackle_graph::links::resolve(cfg, ctx.linkspace, &dir, &r.url, loc, &rel, form, href)
-    };
-    let (frag, _) = grackle_markup::markdown::render_source(
-        &expanded,
-        src.extension().is_some_and(|e| e == "md"),
-        &resolve,
-    )?;
-    let frag = frag.replace(SENTINEL, &embed_html);
+    let (doc, _) = renderer.one(row, &place)?;
+    let frag = doc.whole.replace(SENTINEL, &embed_html);
 
     let title = match &row.title {
         Some(title) => title.clone(),
         None => grackle_graph::trails::listing_title_and_trail(cfg, db, view, v, r)?.0,
     };
-    let own = outline::own_toc(row, ctx.bodies.get(&row.key));
-    let heads = widget_heads(cfg, &used);
+    let own = outline::own_toc(row, &doc);
     let frame = Frame {
         row: Some(row),
         title,
@@ -186,7 +170,7 @@ pub(crate) fn landing(
         lang: loc.to_string(),
         theme,
         subtheme,
-        heads: &heads,
+        heads: &doc.heads,
     };
     let main = Main {
         row,

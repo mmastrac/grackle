@@ -31,8 +31,9 @@ impl Fill {
         resolve: &dyn Fn(grackle_markup::Cite, &str) -> anyhow::Result<Option<String>>,
     ) -> Result<RenderedFill> {
         let markdown = self.format == Format::Md;
-        let (html, _) = grackle_markup::markdown::render_source(self.raw.trim(), markdown, resolve)
-            .with_context(|| format!("slot fill {}", self.file.display()))?;
+        let html = grackle_markup::markdown::render_source(self.raw.trim(), markdown, resolve)
+            .with_context(|| format!("slot fill {}", self.file.display()))?
+            .whole;
         let (block_count, inline) = block_shape(&html);
         Ok(RenderedFill {
             blocks: html,

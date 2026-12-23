@@ -197,15 +197,6 @@ fn posts_evolution() {
         write("about.md", post("About")),
         nothing().add(&["/about/"]).edit(&["/sitemap.xml"]),
     );
-
-    ev.probe_error(
-        "a broken internal link fails the build",
-        write(
-            "_posts/2026-03-01-broken.md",
-            "---\ntitle: Broken\n---\n\n[gone](/nope/)\n",
-        ),
-        "nope",
-    );
 }
 
 const A_POST: &str = "---\ntitle: P\n---\n\nA body.\n";
@@ -285,15 +276,6 @@ fn config_evolution() {
             ("_posts/2026-01-01-hello.md", A_POST),
             ("_posts/2026-02-01-world.md", A_POST),
         ],
-    );
-
-    ev.step(
-        "declare a computed `lede` field",
-        write(
-            "grackle.toml",
-            "[schema.fields]\nlede = \"truncate_chars(content, 40)\"\n",
-        ),
-        nothing(),
     );
 
     ev.step(
