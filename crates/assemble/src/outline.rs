@@ -6,7 +6,7 @@ use grackle_db::Heading;
 use grackle_markup::util::encode_url;
 use grackle_model::SiteDb;
 
-pub use grackle_model::OutlineNode as Node;
+pub(crate) use grackle_model::OutlineNode as Node;
 
 pub fn nearest<'a>(sections: &'a [PathBuf], rel: &Path) -> Option<&'a Path> {
     sections

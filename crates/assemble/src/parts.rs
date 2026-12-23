@@ -377,26 +377,7 @@ pub fn row(
     m
 }
 
-pub fn document(
-    p: &Row,
-    content: &str,
-    trail: Vec<(String, Option<String>)>,
-    relation_groups: Vec<PartMap>,
-) -> PartMap {
-    let mut m = row(
-        p.title.clone().unwrap_or_default(),
-        p.url.clone(),
-        false,
-        trail,
-        Vec::new(),
-        content,
-        relation_groups,
-    );
-    m.set_scope(scope_chain(&p.rel));
-    m
-}
-
-pub(crate) fn tree_trail(
+pub fn tree_trail(
     cfg: &grackle_config::Config,
     locale: &str,
     home: &str,
@@ -412,29 +393,6 @@ pub(crate) fn tree_trail(
     }
     v.push((title.to_string(), None));
     v
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn document_tree(
-    cfg: &grackle_config::Config,
-    locale: &str,
-    home: &str,
-    title: &str,
-    url: &str,
-    ancestors: &[(String, String)],
-    section: Vec<PartMap>,
-    relation_groups: Vec<PartMap>,
-    content: &str,
-) -> PartMap {
-    row(
-        title.to_string(),
-        url.to_string(),
-        true,
-        tree_trail(cfg, locale, home, title, ancestors),
-        section,
-        content,
-        relation_groups,
-    )
 }
 
 #[derive(Default)]

@@ -151,3 +151,19 @@ fn widget_heads_reach_pages() {
         assert!(text(&out, url).contains("/w.js"), "{url} lacks the script");
     }
 }
+
+#[test]
+fn front_matter_applies() {
+    let config = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n";
+    let home = "---\ntitle: H\ndescription: About.\nnoindex: true\n---\n{% view home %}\n";
+    let files = [
+        ("grackle.toml", config),
+        ("index.md", home),
+        ("_posts/2020-01-01-raw.md", "---\nshell: raw\n---\nHello.\n"),
+    ];
+    let out = render(&support::site("io-root", "front-matter", &files));
+    let landing = text(&out, "/");
+    assert!(landing.contains(r#"name="robots" content="noindex,follow""#));
+    assert!(landing.contains(r#"name="description" content="About.""#));
+    assert_eq!(text(&out, "/blog/2020/01/01/raw/").trim(), "<p>Hello.</p>");
+}
