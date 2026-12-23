@@ -13,7 +13,7 @@ use grackle_markup::markdown::Doc;
 use grackle_model::{Row, SiteDb};
 use grackle_source::store::split_front_matter;
 
-fn widget_heads(cfg: &Config, used: &std::collections::BTreeSet<String>) -> Vec<String> {
+pub(crate) fn widget_heads(cfg: &Config, used: &std::collections::BTreeSet<String>) -> Vec<String> {
     let mut heads = Vec::new();
     for name in used {
         if let Some(h) = cfg.widgets.get(name).and_then(|d| d.head.as_ref()) {
@@ -140,6 +140,7 @@ pub(crate) fn render_page_bodies(
                 PageBody {
                     frag: String::new(),
                     doc: None,
+                    heads: Vec::new(),
                     skipped: true,
                 },
             );
@@ -171,15 +172,12 @@ pub(crate) fn render_page_bodies(
                 None,
             )
         };
-        let doc = doc.map(|mut d| {
-            d.heads = widget_heads(cfg, &used);
-            d
-        });
         out.insert(
             r.url.clone(),
             PageBody {
                 frag,
                 doc,
+                heads: widget_heads(cfg, &used),
                 skipped: false,
             },
         );

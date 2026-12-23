@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::passes::preview;
 use crate::passes::Ctx;
+use crate::pipeline::bodies::widget_heads;
 use crate::pipeline::prepass;
 use crate::pipeline::types::{SiteOutput, Stats};
 use crate::tags;
@@ -91,15 +92,11 @@ pub(crate) fn post(ctx: &Ctx, r: &Route) -> Result<Option<String>> {
     let resolve_asset = |src: &str| ctx.asset_of(src);
     let lang = cfg.pairing_member(p);
     let site = ctx.site.with_title(cfg.site_title(lang.as_str()));
-    let mut head = render::head_for_post(p, &site, ctx.metas);
-    head.meta = render::eval_metas(ctx.metas, p, &site, &head.title, &p.url);
-    head.meta
-        .extend(prepass::head_fold_links(ctx.metas, &site, &head.title, db));
-    head.injected = ctx.bodies[&p.key].heads.clone();
+    let title = p.title.as_deref().unwrap_or_default();
+    let heads = &ctx.bodies[&p.key].heads;
+    let head = prepass::page_head(ctx, r, &site, title, &p.url, p, heads);
     let trail = grackle_graph::trails::post_trail(cfg, db, p);
     let whole = ctx.bodies[&p.key].whole.as_str();
-    head.alternates =
-        prepass::head_alternates(ctx.metas, &site, &head.title, cfg, db, r, &cfg.media_types);
     let (theme_name, subtheme) = preview::resolve_theme(ctx.themes, r, p.theme.as_deref());
     let row_thm = ctx.themes.get(theme_name)?;
     let groups = parts::relation_groups(
@@ -258,7 +255,10 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
         embed: Some((view.as_str(), SENTINEL)),
         ..tags::Ctx::new(db, &cfg.site.baseurl, src.display().to_string())
     };
-    let expanded = tags::expand(body, &cx)?;
+    let source = src.display().to_string();
+    let body = tags::desugar_math(body, &source, cfg.widgets.contains_key("math"))?;
+    let mut used = std::collections::BTreeSet::new();
+    let expanded = tags::expand_used(&body, &cx, &mut used)?;
     let dir = row.rel.parent().map(Path::to_path_buf).unwrap_or_default();
     let rel = row.rel.to_string_lossy().to_string();
     let resolve = |form: grackle_markup::Cite, href: &str| {
@@ -309,9 +309,8 @@ pub(crate) fn landing(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<
     );
     doc.set_scope(parts::scope_chain(&row.rel));
     let site = ctx.site.with_title(cfg.site_title(loc));
-    let mut head = render::head_for(&title, &r.url, &site, ctx.metas, r);
-    head.meta
-        .extend(prepass::head_fold_links(ctx.metas, &site, &title, db));
+    let heads = widget_heads(cfg, &used);
+    let head = prepass::page_head(ctx, r, &site, &title, &r.url, r, &heads);
     let dir = src.parent().unwrap_or(ctx.root_path());
     let (html_attrs, body_attrs) = (
         render::eval_attrs(&ctx.attrs.html, cfg, row, &site, &title, &r.url),
@@ -401,15 +400,10 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
     let lang = row.map(|p| cfg.pairing_member(p)).unwrap_or_default();
     let lang = lang.as_str();
     let site = ctx.site.with_title(cfg.site_title(lang));
-    let mut head = match row {
-        Some(p) => render::head_for(&title, &p.url, &site, ctx.metas, p),
-        None => render::head_for(&title, &r.url, &site, ctx.metas, r),
+    let head = match row {
+        Some(p) => prepass::page_head(ctx, r, &site, &title, &p.url, p, &pb.heads),
+        None => prepass::page_head(ctx, r, &site, &title, &r.url, r, &pb.heads),
     };
-    head.meta
-        .extend(prepass::head_fold_links(ctx.metas, &site, &title, db));
-    if let Some(doc) = &pb.doc {
-        head.injected = doc.heads.clone();
-    }
     let shell = preview::axis_field(r, "shell").or(row.and_then(|p| p.shell.as_deref()));
     if shell == Some("raw") {
         return Ok(Some(PageOut::Page(frag.clone().into_bytes())));
@@ -438,9 +432,6 @@ pub(crate) fn page(ctx: &Ctx, r: &Route, trees: &mut Trees) -> Result<Option<Pag
                 &resolve_asset,
                 ctx.rel_groups.get(&r.url).cloned().unwrap_or_default(),
             )?;
-            let mut head = head;
-            head.alternates =
-                prepass::head_alternates(ctx.metas, &site, &title, cfg, db, r, &cfg.media_types);
             let mut doc = parts::document_tree(
                 cfg,
                 lang,

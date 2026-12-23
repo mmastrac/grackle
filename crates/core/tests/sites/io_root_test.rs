@@ -131,3 +131,23 @@ fn orphaned_tokens_warn() {
         "the palette reaches no sheet"
     );
 }
+
+#[test]
+fn widget_heads_reach_pages() {
+    let config = "[site]\nurl = \"https://example.com\"\ntitle = \"T\"\nauthor = \"A\"\n\
+         [widgets.w]\ntemplate = \"<b>{body}</b>\"\n\
+         head = \"<script src=/w.js></script>\"\n";
+    let page = "---\ntitle: P\n---\n{% w %}hi{% endw %}\n";
+    let landing = format!("{page}\n{{% view home %}}\n");
+    let files = [
+        ("grackle.toml", config),
+        ("index.md", landing.as_str()),
+        ("about.md", page),
+        ("plain.html", page),
+        ("_posts/2020-01-01-hello.md", "Hello.\n"),
+    ];
+    let out = render(&support::site("io-heads", "widget", &files));
+    for url in ["/", "/about/", "/plain/"] {
+        assert!(text(&out, url).contains("/w.js"), "{url} lacks the script");
+    }
+}

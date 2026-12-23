@@ -37,7 +37,26 @@ pub(crate) fn axis_alternates(
         .collect()
 }
 
-pub(crate) fn head_alternates<'a>(
+/// Builds the head that every kind of page shares.
+pub(crate) fn page_head(
+    ctx: &crate::passes::Ctx,
+    r: &Route,
+    site: &grackle_assemble::render::Site,
+    title: &str,
+    url: &str,
+    row: &impl grackle_db::filter::Row,
+    widget_heads: &[String],
+) -> grackle_assemble::render::Head {
+    let (cfg, db) = (ctx.cfg, ctx.db);
+    let mut head = grackle_assemble::render::head_for(title, url, site, ctx.metas, row);
+    head.meta
+        .extend(head_fold_links(ctx.metas, site, title, db));
+    head.alternates = head_alternates(ctx.metas, site, title, cfg, db, r, &cfg.media_types);
+    head.injected = widget_heads.to_vec();
+    head
+}
+
+fn head_alternates<'a>(
     metas: &grackle_assemble::render::Metas,
     site: &grackle_assemble::render::Site,
     title: &str,
@@ -56,6 +75,9 @@ pub(crate) fn head_alternates<'a>(
                     member: m.member,
                 })
                 .collect();
+        if members.iter().all(|m| m.url == r.url) {
+            return Vec::new();
+        }
         members.sort_by_key(|m| m.url != r.url.as_str());
         members
     });
@@ -63,7 +85,7 @@ pub(crate) fn head_alternates<'a>(
     alternates
 }
 
-pub(crate) fn head_fold_links(
+fn head_fold_links(
     metas: &grackle_assemble::render::Metas,
     site: &grackle_assemble::render::Site,
     title: &str,

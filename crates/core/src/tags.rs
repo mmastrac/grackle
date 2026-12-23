@@ -264,11 +264,6 @@ fn prepend_baseurl(inner: &str, cx: &Ctx) -> Option<String> {
     Some(format!("{}{lit}", cx.baseurl))
 }
 
-pub fn expand(body: &str, cx: &Ctx) -> Result<String> {
-    let mut used = std::collections::BTreeSet::new();
-    expand_used(body, cx, &mut used)
-}
-
 pub(crate) fn desugar_math(body: &str, source: &str, has_math_widget: bool) -> Result<String> {
     if !body.contains("$$") {
         return Ok(body.to_string());
